@@ -1,0 +1,659 @@
+package com.example.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.core.QuickiPrefsDataStore
+import com.example.core.friendlyFirestoreMessage
+import com.example.core.safeEnum
+import com.example.data.model.Address
+import com.example.data.model.AppConfig
+import com.example.data.model.AppNotification
+import com.example.data.model.Banner
+import com.example.data.model.Booking
+import com.example.data.model.BookingStatus
+import com.example.data.model.CartItem
+import com.example.data.model.CartState
+import com.example.data.model.Coupon
+import com.example.data.model.ItemAddOn
+import com.example.data.model.Order
+import com.example.data.model.OrderStatus
+import com.example.data.model.PaymentMethod
+import com.example.data.model.Review
+import com.example.data.model.ServiceProvider
+import com.example.data.model.Store
+import com.example.data.model.StoreItem
+import com.example.data.model.UiState
+import com.example.data.model.UserProfile
+import com.example.data.model.Vertical
+import com.example.data.repository.QuickiRepository
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class PendingCartAdd(
+    val store: Store,
+    val item: StoreItem,
+    val addOns: List<ItemAddOn>,
+    val quantity: Int
+)
+
+class QuickiViewModel(
+    private val repository: QuickiRepository,
+    private val prefs: QuickiPrefsDataStore,
+    val currentUserId: String,
+    private val userEmail: String,
+    private val userDisplayName: String,
+    private val userPhotoUrl: String?
+) : ViewModel() {
+
+    companion object {
+        private const val STOP_TIMEOUT_MS = 5000L
+        const val DEMO_STEP_INTERVAL_MS = 20_000L
+    }
+
+    private val _activeVertical = MutableStateFlow(Vertical.FOOD)
+    val activeVertical: StateFlow<Vertical> = _activeVertical.asStateFlow()
+
+    private val _cart = MutableStateFlow(CartState())
+    val cart: StateFlow<CartState> = _cart.asStateFlow()
+
+    private val _pendingCartAdd = MutableStateFlow<PendingCartAdd?>(null)
+    val pendingCartAdd: StateFlow<PendingCartAdd?> = _pendingCartAdd.asStateFlow()
+
+    private val _isPlacingOrder = MutableStateFlow(false)
+    val isPlacingOrder: StateFlow<Boolean> = _isPlacingOrder.asStateFlow()
+
+    private val _isCreatingBooking = MutableStateFlow(false)
+    val isCreatingBooking: StateFlow<Boolean> = _isCreatingBooking.asStateFlow()
+
+    private val _isSeeding = MutableStateFlow(false)
+    val isSeeding: StateFlow<Boolean> = _isSeeding.asStateFlow()
+
+    private val _nowMs = MutableStateFlow(System.currentTimeMillis())
+    val nowMs: StateFlow<Long> = _nowMs.asStateFlow()
+
+    private val _retrySeed = MutableStateFlow(0)
+    private val _snackbar = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val snackbar: SharedFlow<String> = _snackbar.asSharedFlow()
+
+    private val advancingOrderIds = mutableSetOf<String>()
+    private val advancingBookingIds = mutableSetOf<String>()
+
+    private fun <T> Flow<T>.asUiState(fallback: String): StateFlow<UiState<T>> =
+        map<T, UiState<T>> { UiState.Success(it) }
+            .catch { error ->
+                val fsError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (fsError == null && error is CancellationException) throw error
+                val root = fsError ?: error
+                emit(UiState.Error(friendlyFirestoreMessage(root, fallback)))
+            }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
+
+    val config: StateFlow<AppConfig> = repository.observeConfig()
+        .catch { emit(AppConfig()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AppConfig())
+
+    val userProfile: StateFlow<UiState<UserProfile?>> =
+        repository.observeUserProfile(currentUserId).asUiState("Could not load profile.")
+
+    val addresses: StateFlow<UiState<List<Address>>> =
+        repository.observeAddresses(currentUserId).asUiState("Could not load addresses.")
+
+    val storesState: StateFlow<UiState<List<Store>>> =
+        repository.observeStores().asUiState("Could not load stores.")
+
+    val providersState: StateFlow<UiState<List<ServiceProvider>>> =
+        repository.observeProviders().asUiState("Could not load service providers.")
+
+    val bannersState: StateFlow<UiState<List<Banner>>> =
+        repository.observeBanners().asUiState("Could not load banners.")
+
+    val couponsState: StateFlow<UiState<List<Coupon>>> =
+        repository.observeCoupons().asUiState("Could not load coupons.")
+
+    val ordersState: StateFlow<UiState<List<Order>>> =
+        repository.observeOrders(currentUserId).asUiState("Could not load orders.")
+
+    val bookingsState: StateFlow<UiState<List<Booking>>> =
+        repository.observeBookings(currentUserId).asUiState("Could not load bookings.")
+
+    val notificationsState: StateFlow<UiState<List<AppNotification>>> =
+        repository.observeNotifications(currentUserId).asUiState("Could not load notifications.")
+
+    val recentSearches: StateFlow<List<String>> = prefs.recentSearches
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val onboardingDone: StateFlow<Boolean> = prefs.onboardingDone
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
+
+    private val _selectedStoreItems = MutableStateFlow<UiState<List<StoreItem>>>(UiState.Loading)
+    val selectedStoreItems: StateFlow<UiState<List<StoreItem>>> = _selectedStoreItems.asStateFlow()
+
+    private var storeItemsJob: kotlinx.coroutines.Job? = null
+    private var reviewsJob: kotlinx.coroutines.Job? = null
+
+    private val _targetReviews = MutableStateFlow<UiState<List<Review>>>(UiState.Loading)
+    val targetReviews: StateFlow<UiState<List<Review>>> = _targetReviews.asStateFlow()
+
+    private val _lockedSlots = MutableStateFlow<Set<String>>(emptySet())
+    val lockedSlots: StateFlow<Set<String>> = _lockedSlots.asStateFlow()
+    private val _loadingSlots = MutableStateFlow(false)
+    val loadingSlots: StateFlow<Boolean> = _loadingSlots.asStateFlow()
+
+    // Cached items from all stores for Favorites & Search
+    private val _storeItemsCache = MutableStateFlow<Map<String, List<StoreItem>>>(emptyMap())
+    val storeItemsCache: StateFlow<Map<String, List<StoreItem>>> = _storeItemsCache.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.ensureUserProfileExists(
+                name = userDisplayName.ifBlank { "Quicki User" },
+                email = userEmail,
+                photoUrl = userPhotoUrl
+            )
+        }
+        viewModelScope.launch {
+            prefs.lastVertical.collect { _activeVertical.value = it }
+        }
+        startDemoModeAutoAdvancer()
+    }
+
+    private fun startDemoModeAutoAdvancer() {
+        viewModelScope.launch {
+            while (isActive) {
+                val now = System.currentTimeMillis()
+                _nowMs.value = now
+                if (config.value.demoMode) {
+                    val orders = (ordersState.value as? UiState.Success)?.data.orEmpty()
+                    for (order in orders) {
+                        val status = safeEnum(order.status, OrderStatus.PLACED)
+                        val next = status.nextDemoStatus() ?: continue
+                        val elapsed = now - order.statusChangedAtMs
+                        if (order.statusChangedAtMs > 0L && elapsed >= DEMO_STEP_INTERVAL_MS && order.id !in advancingOrderIds) {
+                            advancingOrderIds.add(order.id)
+                            launch {
+                                repository.advanceOrderDemoStatus(order, next)
+                                advancingOrderIds.remove(order.id)
+                            }
+                        }
+                    }
+
+                    val bookings = (bookingsState.value as? UiState.Success)?.data.orEmpty()
+                    for (booking in bookings) {
+                        val status = safeEnum(booking.status, BookingStatus.REQUESTED)
+                        val next = status.nextDemoStatus() ?: continue
+                        val elapsed = now - booking.statusChangedAtMs
+                        if (booking.statusChangedAtMs > 0L && elapsed >= DEMO_STEP_INTERVAL_MS && booking.id !in advancingBookingIds) {
+                            advancingBookingIds.add(booking.id)
+                            launch {
+                                repository.advanceBookingDemoStatus(booking, next)
+                                advancingBookingIds.remove(booking.id)
+                            }
+                        }
+                    }
+                }
+                delay(1000L)
+            }
+        }
+    }
+
+    fun emitMessage(message: String) {
+        _snackbar.tryEmit(message)
+    }
+
+    fun setVertical(vertical: Vertical) {
+        _activeVertical.value = vertical
+        viewModelScope.launch { prefs.setLastVertical(vertical) }
+    }
+
+    fun loadStoreItems(storeId: String) {
+        storeItemsJob?.cancel()
+        _selectedStoreItems.value = UiState.Loading
+        storeItemsJob = viewModelScope.launch {
+            repository.observeStoreItems(storeId)
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    _selectedStoreItems.value = UiState.Error(
+                        friendlyFirestoreMessage(fsError ?: error, "Could not load menu.")
+                    )
+                }
+                .collect { items ->
+                    _selectedStoreItems.value = UiState.Success(items)
+                    _storeItemsCache.update { it + (storeId to items) }
+                }
+        }
+    }
+
+    fun loadReviewsForTarget(targetId: String) {
+        reviewsJob?.cancel()
+        _targetReviews.value = UiState.Loading
+        reviewsJob = viewModelScope.launch {
+            repository.observeReviewsForTarget(targetId)
+                .catch { error ->
+                    val fsError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (fsError == null && error is CancellationException) throw error
+                    _targetReviews.value = UiState.Error(
+                        friendlyFirestoreMessage(fsError ?: error, "Could not load reviews.")
+                    )
+                }
+                .collect { _targetReviews.value = UiState.Success(it) }
+        }
+    }
+
+    fun loadLockedSlots(providerId: String, dateKey: String) {
+        viewModelScope.launch {
+            _loadingSlots.value = true
+            repository.fetchLockedSlots(providerId, dateKey)
+                .onSuccess { _lockedSlots.value = it }
+                .onFailure { _snackbar.tryEmit(friendlyFirestoreMessage(it, "Could not check slots.")) }
+            _loadingSlots.value = false
+        }
+    }
+
+    // --- Search ---
+
+    fun saveRecentSearch(query: String) {
+        viewModelScope.launch { prefs.addRecentSearch(query) }
+    }
+
+    fun clearRecentSearches() {
+        viewModelScope.launch { prefs.clearRecentSearches() }
+    }
+
+    // --- Cart (Single-store enforced) ---
+
+    fun addToCart(
+        store: Store,
+        item: StoreItem,
+        selectedAddOns: List<ItemAddOn> = emptyList(),
+        quantity: Int = 1
+    ) {
+        if (item.stock <= 0L) {
+            emitMessage("${item.name} is currently out of stock.")
+            return
+        }
+        val current = _cart.value
+        if (current.storeId != null && current.storeId != store.id && current.items.isNotEmpty()) {
+            _pendingCartAdd.value = PendingCartAdd(store, item, selectedAddOns, quantity)
+            return
+        }
+        applyAddToCart(store, item, selectedAddOns, quantity, clearFirst = false)
+    }
+
+    fun confirmReplaceCartStore() {
+        val pending = _pendingCartAdd.value ?: return
+        _pendingCartAdd.value = null
+        applyAddToCart(pending.store, pending.item, pending.addOns, pending.quantity, clearFirst = true)
+    }
+
+    fun dismissReplaceCartStore() {
+        _pendingCartAdd.value = null
+    }
+
+    private fun applyAddToCart(
+        store: Store,
+        item: StoreItem,
+        selectedAddOns: List<ItemAddOn>,
+        quantity: Int,
+        clearFirst: Boolean
+    ) {
+        val addOnNames = selectedAddOns.map { it.name }.sorted()
+        val addOnTotal = selectedAddOns.sumOf { it.price.toInt() }
+        val cartKey = "${item.id}|${addOnNames.joinToString(",")}"
+        val vertical = safeEnum(store.vertical, Vertical.FOOD)
+        val maxStock = item.stock.toInt()
+
+        _cart.update { state ->
+            val baseItems = if (clearFirst || state.storeId != store.id) emptyList() else state.items
+            val existingTotalForItem = baseItems.filter { it.itemId == item.id }.sumOf { it.quantity }
+            val allowedToAdd = (maxStock - existingTotalForItem).coerceAtLeast(0)
+            if (allowedToAdd <= 0) {
+                emitMessage("Max stock ($maxStock) reached for ${item.name}.")
+                return@update state
+            }
+            val qtyToAdd = quantity.coerceAtMost(allowedToAdd)
+            val existing = baseItems.find { it.key == cartKey }
+            val updatedItems = if (existing != null) {
+                baseItems.map {
+                    if (it.key == cartKey) it.copy(quantity = it.quantity + qtyToAdd, maxStock = maxStock) else it
+                }
+            } else {
+                baseItems + CartItem(
+                    key = cartKey,
+                    itemId = item.id,
+                    name = item.name,
+                    unitPrice = item.price.toInt(),
+                    addOnTotal = addOnTotal,
+                    selectedAddOns = addOnNames,
+                    quantity = qtyToAdd,
+                    maxStock = maxStock,
+                    veg = item.veg,
+                    unitLabel = item.unitLabel.orEmpty()
+                )
+            }
+            val baseCoupon = if (clearFirst || state.storeId != store.id) null else state.appliedCoupon
+            CartState(
+                storeId = store.id,
+                storeName = store.name,
+                vertical = vertical,
+                items = updatedItems,
+                appliedCoupon = baseCoupon
+            )
+        }
+        emitMessage("Added ${item.name} to cart")
+    }
+
+    fun decrementCartItem(cartKey: String) {
+        _cart.update { state ->
+            val updated = state.items.mapNotNull {
+                if (it.key == cartKey) {
+                    if (it.quantity <= 1) null else it.copy(quantity = it.quantity - 1)
+                } else it
+            }
+            if (updated.isEmpty()) CartState() else state.copy(items = updated)
+        }
+    }
+
+    fun incrementCartItem(cartKey: String) {
+        _cart.update { state ->
+            val target = state.items.find { it.key == cartKey } ?: return@update state
+            val totalForItem = state.items.filter { it.itemId == target.itemId }.sumOf { it.quantity }
+            if (totalForItem >= target.maxStock) {
+                emitMessage("Only ${target.maxStock} in stock.")
+                return@update state
+            }
+            state.copy(
+                items = state.items.map {
+                    if (it.key == cartKey) it.copy(quantity = it.quantity + 1) else it
+                }
+            )
+        }
+    }
+
+    fun decrementItemById(itemId: String) {
+        val firstMatch = _cart.value.items.lastOrNull { it.itemId == itemId } ?: return
+        decrementCartItem(firstMatch.key)
+    }
+
+    fun quantityInCartForItem(itemId: String): Int =
+        _cart.value.items.filter { it.itemId == itemId }.sumOf { it.quantity }
+
+    fun applyCoupon(coupon: Coupon) {
+        val state = _cart.value
+        val discount = coupon.computeDiscount(state.subtotal, state.vertical.name)
+        if (discount <= 0) {
+            emitMessage("Add items worth ₹${coupon.minOrder} to apply ${coupon.code}.")
+            return
+        }
+        _cart.update { it.copy(appliedCoupon = coupon) }
+        emitMessage("${coupon.code} applied! Saved ₹$discount")
+    }
+
+    fun removeCoupon() {
+        _cart.update { it.copy(appliedCoupon = null) }
+    }
+
+    fun clearCart() {
+        _cart.value = CartState()
+    }
+
+    fun reorderFromOrder(order: Order, onReady: () -> Unit) {
+        val cartItems = order.items.mapIndexed { idx, line ->
+            CartItem(
+                key = "${line.itemId}|${line.addOnNames.sorted().joinToString(",")}|$idx",
+                itemId = line.itemId,
+                name = line.name,
+                unitPrice = line.unitPrice.toInt(),
+                addOnTotal = line.addOnTotal.toInt(),
+                selectedAddOns = line.addOnNames,
+                quantity = line.quantity.toInt().coerceAtLeast(1),
+                maxStock = 50,
+                veg = line.veg,
+                unitLabel = line.unitLabel
+            )
+        }
+        _cart.value = CartState(
+            storeId = order.storeId,
+            storeName = order.storeName,
+            vertical = safeEnum(order.vertical, Vertical.FOOD),
+            items = cartItems
+        )
+        emitMessage("Items from ${order.storeName} added to cart")
+        onReady()
+    }
+
+    // --- Mutations ---
+
+    fun placeOrder(
+        addressText: String,
+        paymentMethod: PaymentMethod,
+        onSuccess: (String) -> Unit
+    ) {
+        if (_isPlacingOrder.value) return
+        val currentCart = _cart.value
+        if (currentCart.empty) {
+            emitMessage("Your cart is empty.")
+            return
+        }
+        _isPlacingOrder.value = true
+        viewModelScope.launch {
+            repository.placeOrderTransaction(currentCart, addressText, paymentMethod, config.value)
+                .onSuccess { orderId ->
+                    _cart.value = CartState()
+                    _isPlacingOrder.value = false
+                    onSuccess(orderId)
+                }
+                .onFailure { err ->
+                    _isPlacingOrder.value = false
+                    emitMessage(friendlyFirestoreMessage(err, "Could not place order."))
+                }
+        }
+    }
+
+    fun cancelOrder(order: Order) {
+        viewModelScope.launch {
+            repository.cancelOrderTransaction(order)
+                .onSuccess { emitMessage("Order cancelled & stock restored.") }
+                .onFailure { err -> emitMessage(friendlyFirestoreMessage(err, "Could not cancel order.")) }
+        }
+    }
+
+    fun createBooking(
+        provider: ServiceProvider,
+        dateKey: String,
+        dateLabel: String,
+        slot: String,
+        addressText: String,
+        notes: String,
+        paymentMethod: PaymentMethod,
+        onSuccess: (String) -> Unit
+    ) {
+        if (_isCreatingBooking.value) return
+        _isCreatingBooking.value = true
+        viewModelScope.launch {
+            repository.createBookingTransaction(
+                provider, dateKey, dateLabel, slot, addressText, notes, paymentMethod, config.value
+            )
+                .onSuccess { bookingId ->
+                    _isCreatingBooking.value = false
+                    loadLockedSlots(provider.id, dateKey)
+                    onSuccess(bookingId)
+                }
+                .onFailure { err ->
+                    _isCreatingBooking.value = false
+                    loadLockedSlots(provider.id, dateKey)
+                    emitMessage(friendlyFirestoreMessage(err, "Could not book slot."))
+                }
+        }
+    }
+
+    fun cancelBooking(booking: Booking) {
+        viewModelScope.launch {
+            repository.cancelBookingTransaction(booking)
+                .onSuccess { emitMessage("Booking cancelled & slot released.") }
+                .onFailure { err -> emitMessage(friendlyFirestoreMessage(err, "Could not cancel booking.")) }
+        }
+    }
+
+    fun submitReview(
+        targetId: String,
+        targetName: String,
+        targetType: String,
+        sourceId: String,
+        rating: Int,
+        comment: String,
+        onSuccess: () -> Unit
+    ) {
+        val profile = (userProfile.value as? UiState.Success)?.data
+        viewModelScope.launch {
+            repository.submitReview(
+                userName = profile?.name ?: userDisplayName,
+                targetId = targetId,
+                targetName = targetName,
+                targetType = targetType,
+                sourceId = sourceId,
+                rating = rating,
+                comment = comment
+            )
+                .onSuccess {
+                    emitMessage("Thanks for your review!")
+                    onSuccess()
+                }
+                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not submit review.")) }
+        }
+    }
+
+    fun completeProfileSetup(
+        name: String,
+        phone: String,
+        label: String,
+        fullAddress: String,
+        landmark: String,
+        city: String,
+        pincode: String,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            repository.completeProfileSetup(name, phone, label, fullAddress, landmark, city, pincode)
+                .onSuccess {
+                    emitMessage("Profile saved!")
+                    onSuccess()
+                }
+                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not save profile.")) }
+        }
+    }
+
+    fun updateProfileBasic(name: String, phone: String, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            repository.updateProfileBasic(name, phone)
+                .onSuccess {
+                    emitMessage("Profile updated.")
+                    onSuccess()
+                }
+                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not update profile.")) }
+        }
+    }
+
+    fun saveAddress(
+        addressId: String?,
+        label: String,
+        fullAddress: String,
+        landmark: String,
+        city: String,
+        pincode: String,
+        makeDefault: Boolean,
+        onSuccess: () -> Unit
+    ) {
+        viewModelScope.launch {
+            repository.saveAddress(addressId, label, fullAddress, landmark, city, pincode, makeDefault)
+                .onSuccess {
+                    emitMessage("Address saved.")
+                    onSuccess()
+                }
+                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not save address.")) }
+        }
+    }
+
+    fun setDefaultAddress(address: Address) {
+        viewModelScope.launch {
+            repository.setDefaultAddress(address)
+                .onSuccess { emitMessage("Default address set to ${address.label}.") }
+                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not update default address.")) }
+        }
+    }
+
+    fun deleteAddress(addressId: String) {
+        viewModelScope.launch {
+            repository.deleteAddress(addressId)
+                .onSuccess { emitMessage("Address removed.") }
+                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not remove address.")) }
+        }
+    }
+
+    fun toggleFavoriteStore(storeId: String) {
+        val current = (userProfile.value as? UiState.Success)?.data?.favoriteStoreIds.orEmpty()
+        viewModelScope.launch {
+            repository.toggleFavoriteStore(storeId, current)
+                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not update favourites.")) }
+        }
+    }
+
+    fun toggleFavoriteItem(itemKey: String) {
+        val current = (userProfile.value as? UiState.Success)?.data?.favoriteItemKeys.orEmpty()
+        viewModelScope.launch {
+            repository.toggleFavoriteItem(itemKey, current)
+                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not update favourites.")) }
+        }
+    }
+
+    fun markNotificationRead(id: String) {
+        viewModelScope.launch { repository.markNotificationRead(id) }
+    }
+
+    fun seedDemoData() {
+        if (_isSeeding.value) return
+        _isSeeding.value = true
+        viewModelScope.launch {
+            repository.seedDemoData()
+                .onSuccess {
+                    emitMessage("Demo catalog loaded: 5 restaurants, 3 grocery stores & 12 pros!")
+                }
+                .onFailure {
+                    emitMessage(friendlyFirestoreMessage(it, "Could not seed demo data."))
+                }
+            _isSeeding.value = false
+        }
+    }
+
+    fun deleteAccount(onComplete: () -> Unit) {
+        viewModelScope.launch {
+            repository.deleteUserAccountData()
+                .onSuccess {
+                    clearCart()
+                    onComplete()
+                }
+                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not delete account data.")) }
+        }
+    }
+}

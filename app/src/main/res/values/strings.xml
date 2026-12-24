@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Quicki</string>
+    <string name="tagline">Food, Groceries &amp; Home Services</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_search">Search</string>
+    <string name="nav_orders">Orders</string>
+    <string name="nav_profile">Profile</string>
+    <string name="sign_in_google">Continue with Google</string>
+    <string name="sign_in_failed">Unable to sign in right now. Please try again.</string>
+    <string name="retry">Retry</string>
+    <string name="skip">Skip</string>
+    <string name="next">Next</string>
+    <string name="get_started">Get Started</string>
+    <string name="currency_symbol">₹</string>
+    <string name="seed_demo_data">Seed Demo Data</string>
+    <string name="logout">Log Out</string>
+    <string name="delete_account">Delete Account</string>
+    <string name="update_icon_cd">App update available</string>
+    <string name="update_available_title">Update Available</string>
+    <string name="update_default_message">A newer version of Quicki is ready with improvements and fixes.</string>
+    <string name="update_browser_hint">Opens the official HTTPS release page in your browser.</string>
+    <string name="update_required_badge">Required</string>
+    <string name="update_now">Update Now</string>
+    <string name="update_later">Later</string>
+    <string name="app_version_title">App Version &amp; Updates</string>
+</resources>

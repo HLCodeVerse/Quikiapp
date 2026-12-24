@@ -1,0 +1,403 @@
+package com.example.data.model
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+enum class Vertical(val label: String) {
+    FOOD("Food"),
+    GROCERY("Grocery"),
+    SERVICES("Services")
+}
+
+enum class OrderStatus(val label: String, val stepIndex: Int) {
+    PLACED("Placed", 0),
+    ACCEPTED("Accepted", 1),
+    PREPARING("Preparing", 2),
+    PICKED_UP("Picked Up", 3),
+    DELIVERED("Delivered", 4),
+    CANCELLED("Cancelled", -1);
+
+    val active: Boolean get() = this != DELIVERED && this != CANCELLED
+    fun nextDemoStatus(): OrderStatus? = when (this) {
+        PLACED -> ACCEPTED
+        ACCEPTED -> PREPARING
+        PREPARING -> PICKED_UP
+        PICKED_UP -> DELIVERED
+        else -> null
+    }
+}
+
+enum class BookingStatus(val label: String, val stepIndex: Int) {
+    REQUESTED("Requested", 0),
+    CONFIRMED("Confirmed", 1),
+    IN_PROGRESS("In Progress", 2),
+    COMPLETED("Completed", 3),
+    CANCELLED("Cancelled", -1);
+
+    val active: Boolean get() = this != COMPLETED && this != CANCELLED
+    fun nextDemoStatus(): BookingStatus? = when (this) {
+        REQUESTED -> CONFIRMED
+        CONFIRMED -> IN_PROGRESS
+        IN_PROGRESS -> COMPLETED
+        else -> null
+    }
+}
+
+enum class PaymentMethod(val label: String, val subtitle: String) {
+    CASH_ON_DELIVERY("Cash on Delivery", "Pay with cash at your doorstep"),
+    UPI_ON_DELIVERY("UPI on Delivery", "Scan rider QR code on arrival")
+}
+
+enum class ServiceType(val label: String, val subtitle: String, val accentHex: String) {
+    ELECTRICIAN("Electrician", "Wiring, switches, fans & repairs", "#5B4BDB"),
+    PLUMBER("Plumber", "Leaks, taps, pipes & fittings", "#1D70B8"),
+    AC_REPAIR("AC Repair", "Service, gas refill & cooling fix", "#0B8691"),
+    SALON("Salon", "Haircut, grooming & spa at home", "#C2407A"),
+    CLEANING("Cleaning", "Deep home, kitchen & bath clean", "#0B7A43"),
+    PANDIT("Pandit", "Puja, havan & housewarming rituals", "#C76B10")
+}
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AppConfig(
+    val deliveryFee: Long = 25L,
+    val freeDeliveryAbove: Long = 299L,
+    val platformFee: Long = 5L,
+    val demoMode: Boolean = true,
+    val latestVersionCode: Long = 1L,
+    val minVersionCode: Long = 1L,
+    val latestVersionName: String = "1.0",
+    val updateTitle: String = "Update Available",
+    val updateMessage: String = "You're on the latest version of Quicki.",
+    val updateUrl: String = "",
+    val forceUpdate: Boolean = false,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class UserProfile(
+    @DocumentId val id: String = "",
+    val uid: String = "",
+    val name: String = "",
+    val email: String = "",
+    val phone: String = "",
+    val photoUrl: String? = null,
+    val profileComplete: Boolean = false,
+    val defaultAddressId: String? = null,
+    val defaultAddressText: String? = null,
+    val favoriteStoreIds: List<String> = emptyList(),
+    val favoriteItemKeys: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Address(
+    @DocumentId val id: String = "",
+    val label: String = "Home",
+    val fullAddress: String = "",
+    val landmark: String? = null,
+    val city: String = "",
+    val pincode: String = "",
+    val defaultAddress: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val formattedLine: String
+        get() = listOfNotNull(
+            fullAddress.takeIf { it.isNotBlank() },
+            landmark?.takeIf { it.isNotBlank() },
+            "$city - $pincode".takeIf { city.isNotBlank() || pincode.isNotBlank() }
+        ).joinToString(", ")
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Store(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val vertical: String = Vertical.FOOD.name,
+    val tagline: String? = null,
+    val cuisineOrCategory: String = "",
+    val rating: Double = 4.2,
+    val reviewCount: Long = 0L,
+    val etaMinutes: Long = 25L,
+    val distanceKm: Double = 1.5,
+    val costForTwo: Long = 300L,
+    val vegOnly: Boolean = false,
+    val offerBadge: String? = null,
+    val imageKey: String = "food_biryani",
+    val accentHex: String? = null,
+    val address: String? = null,
+    val open: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ItemAddOn(
+    val name: String = "",
+    val price: Long = 0L
+)
+
+@Keep
+@IgnoreExtraProperties
+data class StoreItem(
+    @DocumentId val id: String = "",
+    val storeId: String = "",
+    val vertical: String = Vertical.FOOD.name,
+    val name: String = "",
+    val description: String? = null,
+    val category: String = "",
+    val unitLabel: String? = null,
+    val price: Long = 0L,
+    val mrp: Long = 0L,
+    val veg: Boolean = true,
+    val recommended: Boolean = false,
+    val stock: Long = 0L,
+    val rating: Double = 4.3,
+    val imageKey: String? = null,
+    val addOns: List<ItemAddOn> = emptyList(),
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val favoriteKey: String get() = "$storeId:$id"
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ServiceProvider(
+    @DocumentId val id: String = "",
+    val name: String = "",
+    val serviceType: String = ServiceType.ELECTRICIAN.name,
+    val serviceTypeLabel: String = "Electrician",
+    val rating: Double = 4.6,
+    val reviewCount: Long = 0L,
+    val experienceYears: Long = 5L,
+    val priceStart: Long = 199L,
+    val visitingFee: Long = 99L,
+    val etaMinutes: Long = 45L,
+    val bio: String? = null,
+    val skills: List<String> = emptyList(),
+    val verified: Boolean = true,
+    val imageKey: String? = null,
+    val accentHex: String? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class OrderLineItem(
+    val itemId: String = "",
+    val name: String = "",
+    val quantity: Long = 1L,
+    val unitPrice: Long = 0L,
+    val addOnTotal: Long = 0L,
+    val addOnNames: List<String> = emptyList(),
+    val veg: Boolean = true,
+    val unitLabel: String = ""
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Order(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val storeId: String = "",
+    val storeName: String = "",
+    val vertical: String = Vertical.FOOD.name,
+    val items: List<OrderLineItem> = emptyList(),
+    val subtotal: Long = 0L,
+    val deliveryFee: Long = 0L,
+    val platformFee: Long = 0L,
+    val discount: Long = 0L,
+    val couponCode: String? = null,
+    val total: Long = 0L,
+    val addressText: String = "",
+    val paymentMethod: String = PaymentMethod.CASH_ON_DELIVERY.name,
+    val status: String = OrderStatus.PLACED.name,
+    val deliveryOtp: String = "0000",
+    val etaMinutes: Long = 25L,
+    val statusChangedAtMs: Long = 0L,
+    val reviewed: Boolean = false,
+    val userRating: Long? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Booking(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val providerId: String = "",
+    val providerName: String = "",
+    val serviceType: String = ServiceType.ELECTRICIAN.name,
+    val serviceTypeLabel: String = "Electrician",
+    val dateKey: String = "",
+    val dateLabel: String = "",
+    val slot: String = "",
+    val slotKey: String = "",
+    val slotLockId: String = "",
+    val addressText: String = "",
+    val notes: String? = null,
+    val visitingFee: Long = 0L,
+    val estimatedPrice: Long = 0L,
+    val platformFee: Long = 0L,
+    val total: Long = 0L,
+    val paymentMethod: String = PaymentMethod.CASH_ON_DELIVERY.name,
+    val status: String = BookingStatus.REQUESTED.name,
+    val otp: String = "0000",
+    val statusChangedAtMs: Long = 0L,
+    val reviewed: Boolean = false,
+    val userRating: Long? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SlotLock(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val providerId: String = "",
+    val dateKey: String = "",
+    val slot: String = "",
+    val bookingId: String = "",
+    val locked: Boolean = false,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Coupon(
+    @DocumentId val id: String = "",
+    val code: String = "",
+    val title: String = "",
+    val description: String? = null,
+    val discountType: String = "FLAT",
+    val discountValue: Long = 0L,
+    val minOrder: Long = 0L,
+    val maxDiscount: Long = 0L,
+    val category: String = "ALL",
+    val active: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun computeDiscount(subtotal: Int, vertical: String): Int {
+        if (!active || subtotal < minOrder.toInt()) return 0
+        if (category != "ALL" && !category.equals(vertical, ignoreCase = true)) return 0
+        return if (discountType.equals("PERCENT", ignoreCase = true)) {
+            ((subtotal * discountValue.toInt()) / 100).coerceAtMost(maxDiscount.toInt())
+        } else {
+            discountValue.toInt().coerceAtMost(subtotal)
+        }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Banner(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val ctaLabel: String = "Explore",
+    val vertical: String = Vertical.FOOD.name,
+    val badge: String? = null,
+    val imageKey: String = "banner_food",
+    val accentHex: String? = null,
+    val couponCode: String? = null,
+    val sortOrder: Long = 0L,
+    val active: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Review(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val userName: String = "",
+    val targetId: String = "",
+    val targetName: String = "",
+    val targetType: String = "ORDER",
+    val sourceId: String = "",
+    val rating: Long = 5L,
+    val comment: String? = null,
+    val published: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AppNotification(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val body: String = "",
+    val type: String = "SYSTEM",
+    val referenceId: String? = null,
+    val read: Boolean = false,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+// --- Local Cart State ---
+
+data class CartItem(
+    val key: String,
+    val itemId: String,
+    val name: String,
+    val unitPrice: Int,
+    val addOnTotal: Int,
+    val selectedAddOns: List<String>,
+    val quantity: Int,
+    val maxStock: Int,
+    val veg: Boolean,
+    val unitLabel: String
+) {
+    val lineTotal: Int get() = (unitPrice + addOnTotal) * quantity
+}
+
+data class CartState(
+    val storeId: String? = null,
+    val storeName: String = "",
+    val vertical: Vertical = Vertical.FOOD,
+    val items: List<CartItem> = emptyList(),
+    val appliedCoupon: Coupon? = null
+) {
+    val itemCount: Int get() = items.sumOf { it.quantity }
+    val subtotal: Int get() = items.sumOf { it.lineTotal }
+    val empty: Boolean get() = items.isEmpty()
+
+    fun deliveryFee(config: AppConfig): Int {
+        if (empty) return 0
+        return if (subtotal >= config.freeDeliveryAbove.toInt()) 0 else config.deliveryFee.toInt()
+    }
+
+    fun platformFee(config: AppConfig): Int = if (empty) 0 else config.platformFee.toInt()
+
+    fun discount(config: AppConfig): Int =
+        appliedCoupon?.computeDiscount(subtotal, vertical.name) ?: 0
+
+    fun grandTotal(config: AppConfig): Int =
+        (subtotal + deliveryFee(config) + platformFee(config) - discount(config)).coerceAtLeast(0)
+}
+
+val DEFAULT_SERVICE_SLOTS = listOf(
+    "09:00 AM",
+    "11:00 AM",
+    "01:00 PM",
+    "03:00 PM",
+    "05:00 PM",
+    "07:00 PM"
+)

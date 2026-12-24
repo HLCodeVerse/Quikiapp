@@ -1,0 +1,157 @@
+name: Build & Publish Quicki Release APK
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      release_notes:
+        description: "Short update message shown inside the Quicki app"
+        required: false
+        default: "New improvements, bug fixes, and performance updates."
+      force_update:
+        description: "Require users to update immediately"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    name: Build Signed Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Read app version metadata
+        id: version
+        run: |
+          VERSION_CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
+          VERSION_NAME=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          TAG_NAME="v${VERSION_NAME}-b${VERSION_CODE}"
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG_NAME="${{ github.ref_name }}"
+          fi
+          echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=Quicki-${TAG_NAME}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Validate release signing secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" || -z "$STORE_PASSWORD" || -z "$KEY_PASSWORD" ]]; then
+            echo "::error::Missing GitHub signing secrets. Add KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD under Repository Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > "${{ github.workspace }}/my-upload-key.jks"
+
+      - name: Ensure Gradle wrapper is executable
+        run: |
+          if [[ -f ./gradlew ]]; then
+            chmod +x ./gradlew
+          fi
+
+      - name: Build release APK
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [[ -f ./gradlew ]]; then
+            ./gradlew assembleRelease --no-daemon
+          else
+            gradle assembleRelease --no-daemon
+          fi
+          ls -la app/build/outputs/apk/release/
+          cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/${{ steps.version.outputs.apk_name }}"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Quicki-release-apk
+          path: app/build/outputs/apk/release/${{ steps.version.outputs.apk_name }}
+          retention-days: 90
+
+      - name: Publish GitHub Release
+        id: release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: Quicki ${{ steps.version.outputs.tag }}
+          body: ${{ github.event.inputs.release_notes || 'New Quicki release build generated automatically on push.' }}
+          files: app/build/outputs/apk/release/${{ steps.version.outputs.apk_name }}
+          make_latest: true
+
+      - name: Trigger real-time Firestore update prompt (optional)
+        env:
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+          FIREBASE_PROJECT_ID: gen-lang-client-0208091625
+          FIRESTORE_DATABASE_ID: ai-studio-android-quicki-245be3f5-0108-45b1-8978-4d136c9f385c
+          LATEST_VERSION_CODE: ${{ steps.version.outputs.code }}
+          LATEST_VERSION_NAME: ${{ steps.version.outputs.name }}
+          UPDATE_URL: https://github.com/${{ github.repository }}/releases/download/${{ steps.version.outputs.tag }}/${{ steps.version.outputs.apk_name }}
+          UPDATE_MESSAGE: ${{ github.event.inputs.release_notes || 'A new version of Quicki is ready with improvements and fixes.' }}
+          FORCE_UPDATE: ${{ github.event.inputs.force_update || 'false' }}
+        run: |
+          if [[ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]]; then
+            echo "FIREBASE_SERVICE_ACCOUNT_JSON not set; skipping automatic Firestore update prompt."
+            echo "You can update config/app manually in the Firebase Console to notify users in real time."
+            exit 0
+          fi
+          npm install --no-save firebase-admin
+          node <<'EOF'
+          const admin = require("firebase-admin");
+          const { getFirestore, FieldValue } = require("firebase-admin/firestore");
+
+          const serviceAccount = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT_JSON);
+          const app = admin.initializeApp({
+            credential: admin.credential.cert(serviceAccount),
+            projectId: process.env.FIREBASE_PROJECT_ID,
+          });
+          const db = getFirestore(app, process.env.FIRESTORE_DATABASE_ID);
+
+          const latestVersionCode = parseInt(process.env.LATEST_VERSION_CODE, 10);
+          const forceUpdate = process.env.FORCE_UPDATE === "true";
+
+          db.collection("config").doc("app").set({
+            latestVersionCode,
+            latestVersionName: process.env.LATEST_VERSION_NAME,
+            updateTitle: "Update Available",
+            updateMessage: process.env.UPDATE_MESSAGE,
+            updateUrl: process.env.UPDATE_URL,
+            forceUpdate,
+            updatedAt: FieldValue.serverTimestamp(),
+          }, { merge: true }).then(() => {
+            console.log("Updated config/app to versionCode", latestVersionCode);
+            process.exit(0);
+          }).catch((err) => {
+            console.error("Failed to update config/app:", err);
+            process.exit(1);
+          });
+          EOF
+        continue-on-error: false
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${{ github.workspace }}/my-upload-key.jks"

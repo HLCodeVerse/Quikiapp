@@ -1,0 +1,331 @@
+{
+  "entities": {
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global Quicki fee and demo mode configuration.",
+      "type": "object",
+      "properties": {
+        "deliveryFee": { "type": "integer", "description": "Standard delivery fee in INR." },
+        "freeDeliveryAbove": { "type": "integer", "description": "Cart subtotal threshold for free delivery in INR." },
+        "platformFee": { "type": "integer", "description": "Platform fee per order in INR." },
+        "demoMode": { "type": "boolean", "description": "Enables demo catalog seeding and automatic status progression." },
+        "latestVersionCode": { "type": "integer", "description": "Latest published Android versionCode for real-time update prompts." },
+        "minVersionCode": { "type": "integer", "description": "Minimum supported Android versionCode; below this triggers a mandatory update prompt." },
+        "latestVersionName": { "type": "string", "description": "Latest human-readable version name (e.g. 1.1)." },
+        "updateTitle": { "type": "string", "description": "Dialog heading shown when a newer release is available." },
+        "updateMessage": { "type": "string", "description": "Release notes summary shown in the in-app update prompt." },
+        "updateUrl": { "type": "string", "description": "HTTPS URL to the GitHub Release or store page for the latest APK." },
+        "forceUpdate": { "type": "boolean", "description": "When true, blocks dismissal of the update dialog until updated." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Client submits FieldValue.serverTimestamp()." }
+      },
+      "required": ["deliveryFee", "freeDeliveryAbove", "platformFee", "demoMode", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated customer profile and favorites.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "profileComplete": { "type": "boolean" },
+        "defaultAddressId": { "type": "string" },
+        "defaultAddressText": { "type": "string" },
+        "favoriteStoreIds": { "type": "array" },
+        "favoriteItemKeys": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "phone", "profileComplete", "createdAt", "updatedAt"]
+    },
+    "Address": {
+      "title": "Address",
+      "description": "Saved customer delivery address.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string", "enum": ["Home", "Work", "Other"] },
+        "fullAddress": { "type": "string" },
+        "landmark": { "type": "string" },
+        "city": { "type": "string" },
+        "pincode": { "type": "string" },
+        "defaultAddress": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["label", "fullAddress", "city", "pincode", "defaultAddress", "createdAt", "updatedAt"]
+    },
+    "Store": {
+      "title": "Store",
+      "description": "Food restaurant or grocery dark store.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "vertical": { "type": "string", "enum": ["FOOD", "GROCERY"] },
+        "tagline": { "type": "string" },
+        "cuisineOrCategory": { "type": "string" },
+        "rating": { "type": "number" },
+        "reviewCount": { "type": "integer" },
+        "etaMinutes": { "type": "integer" },
+        "distanceKm": { "type": "number" },
+        "costForTwo": { "type": "integer" },
+        "vegOnly": { "type": "boolean" },
+        "offerBadge": { "type": "string" },
+        "imageKey": { "type": "string" },
+        "accentHex": { "type": "string" },
+        "address": { "type": "string" },
+        "open": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "vertical", "cuisineOrCategory", "rating", "reviewCount", "etaMinutes", "distanceKm", "costForTwo", "vegOnly", "imageKey", "open", "updatedAt"]
+    },
+    "StoreItem": {
+      "title": "StoreItem",
+      "description": "Menu dish or grocery product within a store.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string" },
+        "vertical": { "type": "string", "enum": ["FOOD", "GROCERY"] },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string" },
+        "unitLabel": { "type": "string" },
+        "price": { "type": "integer" },
+        "mrp": { "type": "integer" },
+        "veg": { "type": "boolean" },
+        "recommended": { "type": "boolean" },
+        "stock": { "type": "integer" },
+        "rating": { "type": "number" },
+        "imageKey": { "type": "string" },
+        "addOns": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "vertical", "name", "category", "price", "mrp", "veg", "stock", "updatedAt"]
+    },
+    "ServiceProvider": {
+      "title": "ServiceProvider",
+      "description": "Verified local service professional.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "serviceType": { "type": "string", "enum": ["ELECTRICIAN", "PLUMBER", "AC_REPAIR", "SALON", "CLEANING", "PANDIT"] },
+        "serviceTypeLabel": { "type": "string" },
+        "rating": { "type": "number" },
+        "reviewCount": { "type": "integer" },
+        "experienceYears": { "type": "integer" },
+        "priceStart": { "type": "integer" },
+        "visitingFee": { "type": "integer" },
+        "etaMinutes": { "type": "integer" },
+        "bio": { "type": "string" },
+        "skills": { "type": "array" },
+        "verified": { "type": "boolean" },
+        "imageKey": { "type": "string" },
+        "accentHex": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "serviceType", "serviceTypeLabel", "rating", "reviewCount", "experienceYears", "priceStart", "visitingFee", "verified", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer food or grocery order.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "storeId": { "type": "string" },
+        "storeName": { "type": "string" },
+        "vertical": { "type": "string", "enum": ["FOOD", "GROCERY"] },
+        "items": { "type": "array" },
+        "subtotal": { "type": "integer" },
+        "deliveryFee": { "type": "integer" },
+        "platformFee": { "type": "integer" },
+        "discount": { "type": "integer" },
+        "couponCode": { "type": "string" },
+        "total": { "type": "integer" },
+        "addressText": { "type": "string" },
+        "paymentMethod": { "type": "string", "enum": ["CASH_ON_DELIVERY", "UPI_ON_DELIVERY"] },
+        "status": { "type": "string", "enum": ["PLACED", "ACCEPTED", "PREPARING", "PICKED_UP", "DELIVERED", "CANCELLED"] },
+        "deliveryOtp": { "type": "string" },
+        "etaMinutes": { "type": "integer" },
+        "statusChangedAtMs": { "type": "integer" },
+        "reviewed": { "type": "boolean" },
+        "userRating": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "storeId", "storeName", "vertical", "items", "subtotal", "deliveryFee", "platformFee", "discount", "total", "addressText", "paymentMethod", "status", "deliveryOtp", "statusChangedAtMs", "reviewed", "createdAt", "updatedAt"]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "Customer home service booking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "providerId": { "type": "string" },
+        "providerName": { "type": "string" },
+        "serviceType": { "type": "string" },
+        "serviceTypeLabel": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "dateLabel": { "type": "string" },
+        "slot": { "type": "string" },
+        "slotKey": { "type": "string" },
+        "slotLockId": { "type": "string" },
+        "addressText": { "type": "string" },
+        "notes": { "type": "string" },
+        "visitingFee": { "type": "integer" },
+        "estimatedPrice": { "type": "integer" },
+        "platformFee": { "type": "integer" },
+        "total": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["CASH_ON_DELIVERY", "UPI_ON_DELIVERY"] },
+        "status": { "type": "string", "enum": ["REQUESTED", "CONFIRMED", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
+        "otp": { "type": "string" },
+        "statusChangedAtMs": { "type": "integer" },
+        "reviewed": { "type": "boolean" },
+        "userRating": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "providerId", "providerName", "serviceType", "serviceTypeLabel", "dateKey", "dateLabel", "slot", "slotKey", "slotLockId", "addressText", "visitingFee", "estimatedPrice", "platformFee", "total", "paymentMethod", "status", "otp", "statusChangedAtMs", "reviewed", "createdAt", "updatedAt"]
+    },
+    "SlotLock": {
+      "title": "SlotLock",
+      "description": "Atomic lock preventing double booking for a provider slot.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "providerId": { "type": "string" },
+        "dateKey": { "type": "string" },
+        "slot": { "type": "string" },
+        "bookingId": { "type": "string" },
+        "locked": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "providerId", "dateKey", "slot", "bookingId", "locked", "updatedAt"]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Promotional discount coupon.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "discountType": { "type": "string", "enum": ["FLAT", "PERCENT"] },
+        "discountValue": { "type": "integer" },
+        "minOrder": { "type": "integer" },
+        "maxDiscount": { "type": "integer" },
+        "category": { "type": "string", "enum": ["ALL", "FOOD", "GROCERY"] },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "title", "discountType", "discountValue", "minOrder", "maxDiscount", "category", "active", "updatedAt"]
+    },
+    "Banner": {
+      "title": "Banner",
+      "description": "Home carousel promotional banner.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "subtitle": { "type": "string" },
+        "ctaLabel": { "type": "string" },
+        "vertical": { "type": "string", "enum": ["FOOD", "GROCERY", "SERVICES"] },
+        "badge": { "type": "string" },
+        "imageKey": { "type": "string" },
+        "accentHex": { "type": "string" },
+        "couponCode": { "type": "string" },
+        "sortOrder": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subtitle", "ctaLabel", "vertical", "imageKey", "sortOrder", "active", "updatedAt"]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Customer rating and review for an order or service booking.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "userName": { "type": "string" },
+        "targetId": { "type": "string" },
+        "targetName": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["ORDER", "BOOKING"] },
+        "sourceId": { "type": "string" },
+        "rating": { "type": "integer" },
+        "comment": { "type": "string" },
+        "published": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userName", "targetId", "targetName", "targetType", "sourceId", "rating", "published", "createdAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "Per-user order, booking, and offer notifications.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "type": { "type": "string", "enum": ["ORDER", "BOOKING", "OFFER", "SYSTEM"] },
+        "referenceId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "body", "type", "read", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/config/{configId}": {
+      "schema": { "$ref": "#/entities/AppConfig" },
+      "description": "App configuration document (config/app)."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Customer profile document."
+    },
+    "/users/{uid}/addresses/{addressId}": {
+      "schema": { "$ref": "#/entities/Address" },
+      "description": "Customer saved delivery addresses."
+    },
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Food restaurants and grocery stores."
+    },
+    "/stores/{storeId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/StoreItem" },
+      "description": "Dishes or grocery SKUs inside a store."
+    },
+    "/providers/{providerId}": {
+      "schema": { "$ref": "#/entities/ServiceProvider" },
+      "description": "Local home service professionals."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer food and grocery orders."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "Customer local service bookings."
+    },
+    "/slotLocks/{lockId}": {
+      "schema": { "$ref": "#/entities/SlotLock" },
+      "description": "Slot locks preventing double booking."
+    },
+    "/coupons/{couponId}": {
+      "schema": { "$ref": "#/entities/Coupon" },
+      "description": "Promo coupons."
+    },
+    "/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/Banner" },
+      "description": "Home hero banners."
+    },
+    "/reviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/Review" },
+      "description": "Customer ratings and reviews."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Customer notification feed."
+    }
+  }
+}

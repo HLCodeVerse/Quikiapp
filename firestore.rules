@@ -1,0 +1,454 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isValidTs(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+    function isDemoModeActive() {
+      return !exists(/databases/$(database)/documents/config/app) ||
+             get(/databases/$(database)/documents/config/app).data.demoMode == true;
+    }
+
+    // --- Domain Validation Helpers ---
+    function isValidConfig(data) {
+      return data.deliveryFee is int && data.deliveryFee >= 0 && data.deliveryFee <= 500 &&
+             data.freeDeliveryAbove is int && data.freeDeliveryAbove >= 0 && data.freeDeliveryAbove <= 10000 &&
+             data.platformFee is int && data.platformFee >= 0 && data.platformFee <= 200 &&
+             data.demoMode is bool &&
+             (!('latestVersionCode' in data) || (data.latestVersionCode is int && data.latestVersionCode >= 1 && data.latestVersionCode <= 1000000)) &&
+             (!('minVersionCode' in data) || (data.minVersionCode is int && data.minVersionCode >= 1 && data.minVersionCode <= 1000000)) &&
+             (!('latestVersionName' in data) || (data.latestVersionName is string && data.latestVersionName.size() <= 30)) &&
+             (!('updateTitle' in data) || (data.updateTitle is string && data.updateTitle.size() <= 80)) &&
+             (!('updateMessage' in data) || (data.updateMessage is string && data.updateMessage.size() <= 400)) &&
+             (!('updateUrl' in data) || data.updateUrl == null || (data.updateUrl is string && data.updateUrl.size() <= 500 && (data.updateUrl == '' || data.updateUrl.matches('^https://.*')))) &&
+             (!('forceUpdate' in data) || data.forceUpdate is bool) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidUserProfile(data) {
+      return data.uid is string && data.uid == request.auth.uid &&
+             data.name is string && data.name.size() <= 80 &&
+             data.email is string && data.email.size() <= 160 &&
+             data.phone is string && data.phone.size() <= 20 &&
+             data.profileComplete is bool &&
+             (!('photoUrl' in data) || data.photoUrl == null || (data.photoUrl is string && data.photoUrl.size() <= 600)) &&
+             (!('defaultAddressId' in data) || data.defaultAddressId == null || (data.defaultAddressId is string && data.defaultAddressId.size() <= 128)) &&
+             (!('defaultAddressText' in data) || data.defaultAddressText == null || (data.defaultAddressText is string && data.defaultAddressText.size() <= 300)) &&
+             (!('favoriteStoreIds' in data) || (data.favoriteStoreIds is list && data.favoriteStoreIds.size() <= 50 && (data.favoriteStoreIds.size() == 0 || data.favoriteStoreIds[0] is string))) &&
+             (!('favoriteItemKeys' in data) || (data.favoriteItemKeys is list && data.favoriteItemKeys.size() <= 100 && (data.favoriteItemKeys.size() == 0 || data.favoriteItemKeys[0] is string))) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidAddress(data) {
+      return data.label is string && data.label in ['Home', 'Work', 'Other'] &&
+             data.fullAddress is string && data.fullAddress.size() >= 4 && data.fullAddress.size() <= 300 &&
+             (!('landmark' in data) || data.landmark == null || (data.landmark is string && data.landmark.size() <= 120)) &&
+             data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+             data.pincode is string && data.pincode.size() >= 4 && data.pincode.size() <= 12 &&
+             data.defaultAddress is bool &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidStore(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.vertical is string && data.vertical in ['FOOD', 'GROCERY'] &&
+             data.cuisineOrCategory is string && data.cuisineOrCategory.size() <= 120 &&
+             (!('tagline' in data) || data.tagline == null || (data.tagline is string && data.tagline.size() <= 160)) &&
+             data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+             data.reviewCount is int && data.reviewCount >= 0 &&
+             data.etaMinutes is int && data.etaMinutes >= 5 && data.etaMinutes <= 180 &&
+             data.distanceKm is number && data.distanceKm >= 0 && data.distanceKm <= 100 &&
+             data.costForTwo is int && data.costForTwo >= 0 && data.costForTwo <= 20000 &&
+             data.vegOnly is bool &&
+             (!('offerBadge' in data) || data.offerBadge == null || (data.offerBadge is string && data.offerBadge.size() <= 60)) &&
+             data.imageKey is string && data.imageKey.size() <= 80 &&
+             (!('accentHex' in data) || data.accentHex == null || (data.accentHex is string && data.accentHex.size() <= 16)) &&
+             (!('address' in data) || data.address == null || (data.address is string && data.address.size() <= 200)) &&
+             data.open is bool &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidStoreItem(data) {
+      return data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 128 &&
+             data.vertical is string && data.vertical in ['FOOD', 'GROCERY'] &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+             (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 400)) &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+             (!('unitLabel' in data) || data.unitLabel == null || (data.unitLabel is string && data.unitLabel.size() <= 40)) &&
+             data.price is int && data.price >= 1 && data.price <= 50000 &&
+             data.mrp is int && data.mrp >= data.price && data.mrp <= 100000 &&
+             data.veg is bool &&
+             (!('recommended' in data) || data.recommended is bool) &&
+             data.stock is int && data.stock >= 0 && data.stock <= 10000 &&
+             (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 5)) &&
+             (!('imageKey' in data) || data.imageKey == null || (data.imageKey is string && data.imageKey.size() <= 80)) &&
+             (!('addOns' in data) || (data.addOns is list && data.addOns.size() <= 12)) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidProvider(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+             data.serviceType is string && data.serviceType in ['ELECTRICIAN', 'PLUMBER', 'AC_REPAIR', 'SALON', 'CLEANING', 'PANDIT'] &&
+             data.serviceTypeLabel is string && data.serviceTypeLabel.size() >= 2 && data.serviceTypeLabel.size() <= 40 &&
+             data.rating is number && data.rating >= 0 && data.rating <= 5 &&
+             data.reviewCount is int && data.reviewCount >= 0 &&
+             data.experienceYears is int && data.experienceYears >= 0 && data.experienceYears <= 60 &&
+             data.priceStart is int && data.priceStart >= 0 && data.priceStart <= 50000 &&
+             data.visitingFee is int && data.visitingFee >= 0 && data.visitingFee <= 5000 &&
+             (!('etaMinutes' in data) || (data.etaMinutes is int && data.etaMinutes >= 10 && data.etaMinutes <= 360)) &&
+             (!('bio' in data) || data.bio == null || (data.bio is string && data.bio.size() <= 400)) &&
+             (!('skills' in data) || (data.skills is list && data.skills.size() <= 10 && (data.skills.size() == 0 || data.skills[0] is string))) &&
+             data.verified is bool &&
+             (!('imageKey' in data) || data.imageKey == null || (data.imageKey is string && data.imageKey.size() <= 80)) &&
+             (!('accentHex' in data) || data.accentHex == null || (data.accentHex is string && data.accentHex.size() <= 16)) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidOrder(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.storeId is string && data.storeId.size() >= 1 && data.storeId.size() <= 128 &&
+             data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 120 &&
+             data.vertical is string && data.vertical in ['FOOD', 'GROCERY'] &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 50 &&
+             data.subtotal is int && data.subtotal >= 0 && data.subtotal <= 500000 &&
+             data.deliveryFee is int && data.deliveryFee >= 0 && data.deliveryFee <= 500 &&
+             data.platformFee is int && data.platformFee >= 0 && data.platformFee <= 200 &&
+             data.discount is int && data.discount >= 0 && data.discount <= data.subtotal + data.deliveryFee + data.platformFee &&
+             (!('couponCode' in data) || data.couponCode == null || (data.couponCode is string && data.couponCode.size() <= 30)) &&
+             data.total is int && data.total >= 0 && data.total <= 500000 &&
+             data.addressText is string && data.addressText.size() >= 4 && data.addressText.size() <= 350 &&
+             data.paymentMethod is string && data.paymentMethod in ['CASH_ON_DELIVERY', 'UPI_ON_DELIVERY'] &&
+             data.status is string && data.status in ['PLACED', 'ACCEPTED', 'PREPARING', 'PICKED_UP', 'DELIVERED', 'CANCELLED'] &&
+             data.deliveryOtp is string && data.deliveryOtp.size() == 4 &&
+             (!('etaMinutes' in data) || (data.etaMinutes is int && data.etaMinutes >= 0 && data.etaMinutes <= 240)) &&
+             data.statusChangedAtMs is int && data.statusChangedAtMs >= 0 &&
+             data.reviewed is bool &&
+             (!('userRating' in data) || data.userRating == null || (data.userRating is int && data.userRating >= 1 && data.userRating <= 5)) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidOrderTransition(fromStatus, toStatus) {
+      return (fromStatus == 'PLACED' && toStatus == 'ACCEPTED') ||
+             (fromStatus == 'ACCEPTED' && toStatus == 'PREPARING') ||
+             (fromStatus == 'PREPARING' && toStatus == 'PICKED_UP') ||
+             (fromStatus == 'PICKED_UP' && toStatus == 'DELIVERED');
+    }
+
+    function isValidBooking(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 128 &&
+             data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 120 &&
+             data.serviceType is string && data.serviceType.size() <= 40 &&
+             data.serviceTypeLabel is string && data.serviceTypeLabel.size() <= 40 &&
+             data.dateKey is string && data.dateKey.size() == 10 &&
+             data.dateLabel is string && data.dateLabel.size() <= 40 &&
+             data.slot is string && data.slot.size() <= 40 &&
+             data.slotKey is string && data.slotKey.size() <= 20 &&
+             data.slotLockId is string && data.slotLockId.size() <= 128 &&
+             data.addressText is string && data.addressText.size() >= 4 && data.addressText.size() <= 350 &&
+             (!('notes' in data) || data.notes == null || (data.notes is string && data.notes.size() <= 300)) &&
+             data.visitingFee is int && data.visitingFee >= 0 && data.visitingFee <= 5000 &&
+             data.estimatedPrice is int && data.estimatedPrice >= 0 && data.estimatedPrice <= 50000 &&
+             data.platformFee is int && data.platformFee >= 0 && data.platformFee <= 200 &&
+             data.total is int && data.total >= 0 && data.total <= 60000 &&
+             data.paymentMethod is string && data.paymentMethod in ['CASH_ON_DELIVERY', 'UPI_ON_DELIVERY'] &&
+             data.status is string && data.status in ['REQUESTED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
+             data.otp is string && data.otp.size() == 4 &&
+             data.statusChangedAtMs is int && data.statusChangedAtMs >= 0 &&
+             data.reviewed is bool &&
+             (!('userRating' in data) || data.userRating == null || (data.userRating is int && data.userRating >= 1 && data.userRating <= 5)) &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidBookingTransition(fromStatus, toStatus) {
+      return (fromStatus == 'REQUESTED' && toStatus == 'CONFIRMED') ||
+             (fromStatus == 'CONFIRMED' && toStatus == 'IN_PROGRESS') ||
+             (fromStatus == 'IN_PROGRESS' && toStatus == 'COMPLETED');
+    }
+
+    function isValidSlotLock(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.providerId is string && data.providerId.size() >= 1 && data.providerId.size() <= 128 &&
+             data.dateKey is string && data.dateKey.size() == 10 &&
+             data.slot is string && data.slot.size() <= 40 &&
+             data.bookingId is string && data.bookingId.size() <= 128 &&
+             data.locked is bool &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidCoupon(data) {
+      return data.code is string && data.code.size() >= 2 && data.code.size() <= 30 &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+             (!('description' in data) || data.description == null || (data.description is string && data.description.size() <= 200)) &&
+             data.discountType is string && data.discountType in ['FLAT', 'PERCENT'] &&
+             data.discountValue is int && data.discountValue >= 1 && data.discountValue <= 5000 &&
+             data.minOrder is int && data.minOrder >= 0 && data.minOrder <= 50000 &&
+             data.maxDiscount is int && data.maxDiscount >= 0 && data.maxDiscount <= 5000 &&
+             data.category is string && data.category in ['ALL', 'FOOD', 'GROCERY'] &&
+             data.active is bool &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidBanner(data) {
+      return data.title is string && data.title.size() >= 2 && data.title.size() <= 80 &&
+             data.subtitle is string && data.subtitle.size() <= 140 &&
+             data.ctaLabel is string && data.ctaLabel.size() <= 30 &&
+             data.vertical is string && data.vertical in ['FOOD', 'GROCERY', 'SERVICES'] &&
+             (!('badge' in data) || data.badge == null || (data.badge is string && data.badge.size() <= 30)) &&
+             data.imageKey is string && data.imageKey.size() <= 60 &&
+             (!('accentHex' in data) || data.accentHex == null || (data.accentHex is string && data.accentHex.size() <= 16)) &&
+             (!('couponCode' in data) || data.couponCode == null || (data.couponCode is string && data.couponCode.size() <= 30)) &&
+             data.sortOrder is int && data.sortOrder >= 0 && data.sortOrder <= 100 &&
+             data.active is bool &&
+             isValidTs(data.updatedAt);
+    }
+
+    function isValidReview(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 80 &&
+             data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+             data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 120 &&
+             data.targetType is string && data.targetType in ['ORDER', 'BOOKING'] &&
+             data.sourceId is string && data.sourceId.size() >= 1 && data.sourceId.size() <= 128 &&
+             data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+             (!('comment' in data) || data.comment == null || (data.comment is string && data.comment.size() <= 500)) &&
+             data.published is bool &&
+             isValidTs(data.createdAt);
+    }
+
+    function isValidNotification(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 300 &&
+             data.type is string && data.type in ['ORDER', 'BOOKING', 'OFFER', 'SYSTEM'] &&
+             (!('referenceId' in data) || data.referenceId == null || (data.referenceId is string && data.referenceId.size() <= 128)) &&
+             data.read is bool &&
+             isValidTs(data.createdAt) &&
+             isValidTs(data.updatedAt);
+    }
+
+    // --- Collection Rules ---
+
+    // config/app: read-only for customers; creatable during initial demo seeding
+    match /config/{configId} {
+      allow get: if isSignedIn() && configId == 'app';
+      allow list: if false;
+      allow create: if isSignedIn() && configId == 'app' && isValidConfig(incoming()) &&
+                       incoming().keys().hasAll(['deliveryFee', 'freeDeliveryAbove', 'platformFee', 'demoMode', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['deliveryFee', 'freeDeliveryAbove', 'platformFee', 'demoMode', 'latestVersionCode', 'minVersionCode', 'latestVersionName', 'updateTitle', 'updateMessage', 'updateUrl', 'forceUpdate', 'updatedAt']);
+      allow update: if isSignedIn() && configId == 'app' && isValidConfig(incoming()) && isDemoModeActive() &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['deliveryFee', 'freeDeliveryAbove', 'platformFee', 'demoMode', 'latestVersionCode', 'minVersionCode', 'latestVersionName', 'updateTitle', 'updateMessage', 'updateUrl', 'forceUpdate', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // users/{uid}: strictly isolated to owner
+    match /users/{uid} {
+      allow get: if isOwner(uid) && isValidId(uid);
+      allow list: if false;
+      allow create: if isOwner(uid) && isValidId(uid) && isValidUserProfile(incoming()) &&
+                       incoming().keys().hasAll(['uid', 'name', 'email', 'phone', 'profileComplete', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['uid', 'name', 'email', 'phone', 'photoUrl', 'profileComplete', 'defaultAddressId', 'defaultAddressText', 'favoriteStoreIds', 'favoriteItemKeys', 'createdAt', 'updatedAt']);
+      allow update: if isOwner(uid) && isValidId(uid) && isValidUserProfile(incoming()) &&
+                       incoming().uid == existing().uid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'photoUrl', 'profileComplete', 'defaultAddressId', 'defaultAddressText', 'favoriteStoreIds', 'favoriteItemKeys', 'updatedAt']);
+      allow delete: if isOwner(uid) && isValidId(uid);
+
+      match /addresses/{addressId} {
+        allow get: if isOwner(uid) && isValidId(addressId);
+        allow list: if isOwner(uid);
+        allow create: if isOwner(uid) && isValidId(addressId) && isValidAddress(incoming()) &&
+                         incoming().keys().hasAll(['label', 'fullAddress', 'city', 'pincode', 'defaultAddress', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['label', 'fullAddress', 'landmark', 'city', 'pincode', 'defaultAddress', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(uid) && isValidId(addressId) && isValidAddress(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['label', 'fullAddress', 'landmark', 'city', 'pincode', 'defaultAddress', 'updatedAt']);
+        allow delete: if isOwner(uid) && isValidId(addressId);
+      }
+    }
+
+    // stores & store items: read-only catalog except demo seeding & atomic stock updates
+    match /stores/{storeId} {
+      allow get: if isSignedIn() && isValidId(storeId);
+      allow list: if isSignedIn() && resource.data.open is bool;
+      allow create, update: if isSignedIn() && isValidId(storeId) && isValidStore(incoming()) && isDemoModeActive();
+      allow delete: if false;
+
+      match /items/{itemId} {
+        allow get: if isSignedIn() && isValidId(storeId) && isValidId(itemId);
+        allow list: if isSignedIn() && resource.data.storeId == storeId;
+        allow create: if isSignedIn() && isValidId(storeId) && isValidId(itemId) &&
+                         isValidStoreItem(incoming()) && incoming().storeId == storeId && isDemoModeActive();
+        allow update: if isSignedIn() && isValidId(storeId) && isValidId(itemId) &&
+                         isValidStoreItem(incoming()) && incoming().storeId == existing().storeId && (
+                           isDemoModeActive() ||
+                           incoming().diff(existing()).affectedKeys().hasOnly(['stock', 'updatedAt'])
+                         );
+        allow delete: if false;
+      }
+    }
+
+    // providers: read-only catalog except demo seeding
+    match /providers/{providerId} {
+      allow get: if isSignedIn() && isValidId(providerId);
+      allow list: if isSignedIn() && resource.data.verified is bool;
+      allow create, update: if isSignedIn() && isValidId(providerId) && isValidProvider(incoming()) && isDemoModeActive();
+      allow delete: if false;
+    }
+
+    // coupons & banners: read-only catalog except demo seeding
+    match /coupons/{couponId} {
+      allow get: if isSignedIn() && isValidId(couponId);
+      allow list: if isSignedIn() && resource.data.active == true;
+      allow create, update: if isSignedIn() && isValidId(couponId) && isValidCoupon(incoming()) && isDemoModeActive();
+      allow delete: if false;
+    }
+
+    match /banners/{bannerId} {
+      allow get: if isSignedIn() && isValidId(bannerId);
+      allow list: if isSignedIn() && resource.data.active == true;
+      allow create, update: if isSignedIn() && isValidId(bannerId) && isValidBanner(incoming()) && isDemoModeActive();
+      allow delete: if false;
+    }
+
+    // orders: strictly isolated to owner, state-machine guarded
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(orderId) && isValidOrder(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PLACED' &&
+                       incoming().reviewed == false &&
+                       incoming().keys().hasAll(['userId', 'storeId', 'storeName', 'vertical', 'items', 'subtotal', 'deliveryFee', 'platformFee', 'discount', 'total', 'addressText', 'paymentMethod', 'status', 'deliveryOtp', 'statusChangedAtMs', 'reviewed', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'storeId', 'storeName', 'vertical', 'items', 'subtotal', 'deliveryFee', 'platformFee', 'discount', 'couponCode', 'total', 'addressText', 'paymentMethod', 'status', 'deliveryOtp', 'etaMinutes', 'statusChangedAtMs', 'reviewed', 'userRating', 'createdAt', 'updatedAt']);
+      allow update: if isSignedIn() && isValidId(orderId) && isValidOrder(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action: Cancel only while PLACED
+                         (existing().status == 'PLACED' &&
+                          incoming().status == 'CANCELLED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusChangedAtMs', 'updatedAt'])) ||
+                         // Action: Demo mode auto-advance status step-by-step
+                         (isDemoModeActive() &&
+                          isValidOrderTransition(existing().status, incoming().status) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'etaMinutes', 'statusChangedAtMs', 'updatedAt'])) ||
+                         // Action: Submit customer review after DELIVERED
+                         (existing().status == 'DELIVERED' &&
+                          existing().reviewed == false &&
+                          incoming().reviewed == true &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['reviewed', 'userRating', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidId(orderId) && existing().userId == request.auth.uid;
+    }
+
+    // bookings: strictly isolated to owner, state-machine guarded
+    match /bookings/{bookingId} {
+      allow get: if isSignedIn() && isValidId(bookingId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(bookingId) && isValidBooking(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'REQUESTED' &&
+                       incoming().reviewed == false &&
+                       incoming().keys().hasAll(['userId', 'providerId', 'providerName', 'serviceType', 'serviceTypeLabel', 'dateKey', 'dateLabel', 'slot', 'slotKey', 'slotLockId', 'addressText', 'visitingFee', 'estimatedPrice', 'platformFee', 'total', 'paymentMethod', 'status', 'otp', 'statusChangedAtMs', 'reviewed', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'providerId', 'providerName', 'serviceType', 'serviceTypeLabel', 'dateKey', 'dateLabel', 'slot', 'slotKey', 'slotLockId', 'addressText', 'notes', 'visitingFee', 'estimatedPrice', 'platformFee', 'total', 'paymentMethod', 'status', 'otp', 'statusChangedAtMs', 'reviewed', 'userRating', 'createdAt', 'updatedAt']);
+      allow update: if isSignedIn() && isValidId(bookingId) && isValidBooking(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action: Cancel while REQUESTED or CONFIRMED
+                         ((existing().status == 'REQUESTED' || existing().status == 'CONFIRMED') &&
+                          incoming().status == 'CANCELLED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusChangedAtMs', 'updatedAt'])) ||
+                         // Action: Demo mode auto-advance status step-by-step
+                         (isDemoModeActive() &&
+                          isValidBookingTransition(existing().status, incoming().status) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusChangedAtMs', 'updatedAt'])) ||
+                         // Action: Submit customer review after COMPLETED
+                         (existing().status == 'COMPLETED' &&
+                          existing().reviewed == false &&
+                          incoming().reviewed == true &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['reviewed', 'userRating', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidId(bookingId) && existing().userId == request.auth.uid;
+    }
+
+    // slotLocks: point-gets only on deterministic slot IDs to prevent double booking without exposing PII lists
+    match /slotLocks/{lockId} {
+      allow get: if isSignedIn() && isValidId(lockId);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(lockId) && isValidSlotLock(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().locked == true;
+      allow update: if isSignedIn() && isValidId(lockId) && isValidSlotLock(incoming()) && (
+                         // Release own lock on cancel
+                         (existing().userId == request.auth.uid &&
+                          incoming().userId == existing().userId &&
+                          incoming().locked == false &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['locked', 'bookingId', 'updatedAt'])) ||
+                         // Claim a previously released slot
+                         (existing().locked == false &&
+                          incoming().userId == request.auth.uid &&
+                          incoming().locked == true &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['userId', 'bookingId', 'locked', 'updatedAt']))
+                       );
+      allow delete: if isSignedIn() && isValidId(lockId) && existing().userId == request.auth.uid;
+    }
+
+    // reviews: published reviews readable by signed-in users; authors manage their own
+    match /reviews/{reviewId} {
+      allow get: if isSignedIn() && isValidId(reviewId) && (existing().published == true || existing().userId == request.auth.uid);
+      allow list: if isSignedIn() && (resource.data.published == true || resource.data.userId == request.auth.uid);
+      allow create: if isSignedIn() && isValidId(reviewId) && isValidReview(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'userName', 'targetId', 'targetName', 'targetType', 'sourceId', 'rating', 'published', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'userName', 'targetId', 'targetName', 'targetType', 'sourceId', 'rating', 'comment', 'published', 'createdAt']);
+      allow update: if isSignedIn() && isValidId(reviewId) && isValidReview(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt;
+      allow delete: if isSignedIn() && isValidId(reviewId) && existing().userId == request.auth.uid;
+    }
+
+    // notifications: strictly isolated to owner
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'title', 'body', 'type', 'read', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'body', 'type', 'referenceId', 'read', 'createdAt', 'updatedAt']);
+      allow update: if isSignedIn() && isValidId(notificationId) && isValidNotification(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidId(notificationId) && existing().userId == request.auth.uid;
+    }
+  }
+}
