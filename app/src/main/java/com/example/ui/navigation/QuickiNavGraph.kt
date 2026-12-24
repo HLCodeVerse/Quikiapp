@@ -106,6 +106,7 @@ import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.QuickiTheme
 import com.example.ui.viewmodel.QuickiViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -165,15 +166,23 @@ fun QuickiAppRoot(
     val savedMobilePhone by prefs.verifiedPhone.collectAsStateWithLifecycle(initialValue = "")
     val savedMobileName by prefs.pendingSignUpName.collectAsStateWithLifecycle(initialValue = "")
 
+    val firebaseReady = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
     var showSplash by remember { mutableStateOf(true) }
-    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var currentUser by remember {
+        mutableStateOf(if (firebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null)
+    }
 
-    DisposableEffect(Unit) {
-        val listener = FirebaseAuth.AuthStateListener { auth ->
-            currentUser = auth.currentUser
+    DisposableEffect(firebaseReady) {
+        if (!firebaseReady) {
+            onDispose { }
+        } else {
+            val authInstance = runCatching { Firebase.auth }.getOrNull()
+            val listener = FirebaseAuth.AuthStateListener { auth ->
+                currentUser = auth.currentUser
+            }
+            authInstance?.addAuthStateListener(listener)
+            onDispose { authInstance?.removeAuthStateListener(listener) }
         }
-        Firebase.auth.addAuthStateListener(listener)
-        onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
     val isMobileMode = currentUser == null && mobileSessionActive && savedMobilePhone.length == 10
@@ -191,7 +200,9 @@ fun QuickiAppRoot(
         }
         currentUser == null && !isMobileMode -> QuickiTheme(Vertical.FOOD) {
             GoogleSignInScreen(
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                onAuthSuccess = {
+                    currentUser = if (firebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null
+                },
                 onMobileVerified = { phone, name ->
                     prefs.startMobileSession(phone, name)
                 }
