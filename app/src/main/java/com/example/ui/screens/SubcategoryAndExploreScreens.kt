@@ -19,8 +19,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LocalOffer
@@ -76,11 +81,14 @@ import com.example.ui.components.QuickiTopBar
 import com.example.ui.components.RatingBadge
 import com.example.ui.components.StickyCartBar
 import com.example.ui.components.StoreVisualTile
+import com.example.ui.components.TopBar
 import com.example.ui.components.VegIndicator
 import com.example.ui.theme.FoodPrimary
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.GroceryPrimary
 import com.example.ui.theme.GroceryTint
+import com.example.ui.theme.QuickiRadius
+import com.example.ui.theme.QuickiSpacing
 
 @Composable
 fun CatalogItemRowCard(
@@ -260,10 +268,10 @@ fun SubcategoryExplorerScreen(
 
     Box(modifier = Modifier.fillMaxSize().background(accent.background)) {
         Column(modifier = Modifier.fillMaxSize()) {
-            QuickiTopBar(
+            TopBar(
                 title = selectedSubcat?.label ?: vertical.label,
-                subtitle = selectedSubcat?.subtitle ?: "Browse items & prices",
-                onBack = onBack
+                onBack = onBack,
+                showBottomDivider = true
             )
 
             // Horizontal Subcategory Switcher inside sub-screen
@@ -481,45 +489,125 @@ fun DealsAndOffersScreen(
     var detailPair by remember { mutableStateOf<Pair<Store, StoreItem>?>(null) }
     val favItems = userProfile?.favoriteItemKeys.orEmpty()
 
-    Box(modifier = Modifier.fillMaxSize().background(accent.background)) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    Box(modifier = Modifier.fillMaxSize().background(Color.White)) {
         Column(modifier = Modifier.fillMaxSize()) {
-            QuickiTopBar(
-                title = "Deals & Promo Coupons",
-                subtitle = "Price drops & instant savings across Quicki",
-                onBack = onBack
+            TopBar(
+                title = "Offers",
+                onBack = onBack,
+                showBottomDivider = true
             )
 
             LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 110.dp),
+                contentPadding = PaddingValues(
+                    start = QuickiSpacing.screenHorizontal,
+                    end = QuickiSpacing.screenHorizontal,
+                    top = 14.dp,
+                    bottom = 110.dp
+                ),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (couponsState is UiState.Success && couponsState.data.isNotEmpty()) {
                     item {
-                        Text("Active Coupon Codes", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Available Coupons",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = accent.textPrimary
+                        )
                     }
-                    item {
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            items(couponsState.data, key = { it.id }) { coupon ->
-                                Card(
-                                    shape = RoundedCornerShape(16.dp),
-                                    colors = CardDefaults.cardColors(containerColor = accent.offerTint),
-                                    border = BorderStroke(1.dp, accent.offer),
-                                    elevation = CardDefaults.cardElevation(0.dp),
-                                    modifier = Modifier.width(260.dp)
+                    items(couponsState.data, key = { it.id }) { coupon ->
+                        Card(
+                            shape = RoundedCornerShape(QuickiRadius.card),
+                            colors = CardDefaults.cardColors(containerColor = accent.tint),
+                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.22f)),
+                            elevation = CardDefaults.cardElevation(0.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Icon(Icons.Filled.LocalOffer, contentDescription = null, tint = accent.offerText, modifier = Modifier.size(16.dp))
-                                            OfferPill(coupon.code)
+                                    Surface(
+                                        color = Color.White,
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.4f))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.LocalOffer,
+                                                contentDescription = null,
+                                                tint = accent.primary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = coupon.code,
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = accent.primary
+                                            )
                                         }
-                                        Text(coupon.title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = accent.offerText)
-                                        Text(coupon.description.orEmpty(), style = MaterialTheme.typography.bodySmall, color = accent.offerText.copy(alpha = 0.85f), maxLines = 2)
-                                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                            Text("Min ${formatRupees(coupon.minOrder)}", style = MaterialTheme.typography.labelSmall, color = accent.offerText)
-                                            TextButton(onClick = { onApplyCoupon(coupon) }) {
-                                                Text(if (cart.empty) "Save Code" else "Apply", fontWeight = FontWeight.Bold, color = accent.primary)
-                                            }
+                                    }
+                                    Text(
+                                        text = "Min ${formatRupees(coupon.minOrder)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = accent.textMuted
+                                    )
+                                }
+                                Text(
+                                    text = coupon.title,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.textPrimary
+                                )
+                                if (!coupon.description.isNullOrBlank()) {
+                                    Text(
+                                        text = coupon.description,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = accent.textMuted
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            cm?.setPrimaryClip(ClipData.newPlainText("Quicki Coupon", coupon.code))
+                                            Toast.makeText(context, "Copied ${coupon.code}", Toast.LENGTH_SHORT).show()
+                                        },
+                                        shape = RoundedCornerShape(QuickiRadius.pill),
+                                        color = Color.White,
+                                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
+                                        modifier = Modifier.weight(1f).height(42.dp).testTag("coupon_copy_${coupon.code}")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(Icons.Filled.ContentCopy, contentDescription = null, tint = accent.primary, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(5.dp))
+                                            Text("Copy", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = accent.primary)
                                         }
+                                    }
+                                    Button(
+                                        onClick = { onApplyCoupon(coupon) },
+                                        shape = RoundedCornerShape(QuickiRadius.pill),
+                                        colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
+                                        modifier = Modifier.weight(1f).height(42.dp).testTag("coupon_apply_${coupon.code}")
+                                    ) {
+                                        Text(
+                                            text = if (cart.empty) "Use Code" else "Apply",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                                        )
                                     }
                                 }
                             }
@@ -528,14 +616,28 @@ fun DealsAndOffersScreen(
                 }
 
                 item {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Price Drops",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = accent.textPrimary
+                    )
+                    Spacer(Modifier.height(6.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(null to "All Deals", Vertical.FOOD to "Food", Vertical.GROCERY to "Grocery").forEach { (v, label) ->
-                            FilterChip(
-                                selected = filterVert == v,
+                        listOf(null to "All", Vertical.FOOD to "Food", Vertical.GROCERY to "Grocery").forEach { (v, label) ->
+                            val selected = filterVert == v
+                            Surface(
                                 onClick = { filterVert = v },
-                                label = { Text(label) },
-                                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.tint, selectedLabelColor = accent.primary)
-                            )
+                                shape = RoundedCornerShape(QuickiRadius.pill),
+                                color = if (selected) accent.primary else accent.surfaceSoft
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (selected) Color.White else accent.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -632,7 +734,7 @@ fun CatalogModeScreen(
 
     Box(modifier = Modifier.fillMaxSize().background(accent.background)) {
         Column(modifier = Modifier.fillMaxSize()) {
-            QuickiTopBar(title = title, subtitle = "Transparent prices & live stock", onBack = onBack)
+            TopBar(title = title, onBack = onBack, showBottomDivider = true)
 
             when {
                 storesState is UiState.Loading || allItemsState is UiState.Loading -> ListLoadingSkeleton(4)
@@ -740,13 +842,13 @@ fun ServicePackagesScreen(
     val bestPro = pros.maxByOrNull { it.rating } ?: pros.firstOrNull()
 
     Column(modifier = Modifier.fillMaxSize().background(accent.background)) {
-        QuickiTopBar(
+        TopBar(
             title = "${serviceType.label} Packages",
-            subtitle = "Transparent rate card & verified pros",
             onBack = onBack,
+            showBottomDivider = true,
             trailing = {
                 TextButton(onClick = onViewAllPros) {
-                    Text("All Pros (${pros.size})", color = GroceryPrimary, fontWeight = FontWeight.Bold)
+                    Text("All (${pros.size})", color = accent.primary, fontWeight = FontWeight.Bold)
                 }
             }
         )

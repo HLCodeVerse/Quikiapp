@@ -81,7 +81,7 @@ import kotlin.math.abs
  * Free, open-source, API-key-free Google Maps-style raster cartography powered by
  * OpenStreetMap + CartoDB Voyager tiles via OSMDroid.
  */
-private val CartoVoyagerTiles = object : OnlineTileSourceBase(
+internal val CartoVoyagerTiles = object : OnlineTileSourceBase(
     "CartoVoyager",
     0,
     19,
@@ -466,7 +466,7 @@ private fun routeSlice(points: List<GeoPoint>, progress: Float): List<GeoPoint> 
 }
 
 @SuppressLint("MissingPermission")
-private fun readLastKnownGeoPoint(context: Context): GeoPoint? {
+internal fun readLastKnownGeoPoint(context: Context): GeoPoint? {
     if (!QuickiNotificationHelper.hasLocationPermission(context)) return null
     return runCatching {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return@runCatching null

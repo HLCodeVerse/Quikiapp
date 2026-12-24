@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.ui.platform.LocalContext
@@ -89,6 +90,7 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ListLoadingSkeleton
 import com.example.ui.components.QuickiTopBar
+import com.example.ui.components.TopBar
 import com.example.ui.theme.FoodDark
 import com.example.ui.theme.FoodPrimary
 import com.example.ui.theme.FoodTint
@@ -98,6 +100,8 @@ import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.OfferGold
 import com.example.ui.theme.OfferGoldText
 import com.example.ui.theme.OfferGoldTint
+import com.example.ui.theme.QuickiRadius
+import com.example.ui.theme.QuickiSpacing
 import androidx.compose.ui.res.stringResource
 
 @Composable
@@ -127,389 +131,264 @@ fun ProfileScreen(
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
 
+    val coins = profile?.coinsBalance ?: 50L
+    val currentCode = BuildConfig.VERSION_CODE.toLong()
+    val hasUpdate = config.latestVersionCode > currentCode
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize().background(accent.background),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 110.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.White),
+        contentPadding = PaddingValues(bottom = 110.dp)
     ) {
-        // Zomato / Swiggy Food-Crimson Hero Profile Card
+        // Centered IMAGE 2 Profile Header with top-right settings icon
         item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(Color(0xFF1F1215), FoodDark, FoodPrimary)
-                        )
-                    )
-                    .padding(18.dp)
+                    .padding(top = 8.dp, bottom = 18.dp, start = 16.dp, end = 8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
+                IconButton(
+                    onClick = { showEditDialog = true },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .testTag("profile_edit_button")
                 ) {
-                    Surface(shape = CircleShape, color = Color.White, modifier = Modifier.size(62.dp)) {
+                    Icon(
+                        imageVector = Icons.Filled.Settings,
+                        contentDescription = "Edit profile settings",
+                        tint = accent.textPrimary,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = accent.tint,
+                        border = BorderStroke(3.dp, Color.White),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier.size(88.dp)
+                    ) {
                         Box(contentAlignment = Alignment.Center) {
                             Text(
                                 text = (profile?.name?.firstOrNull() ?: 'Q').uppercase(),
-                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = FoodPrimary
+                                style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = accent.primary
                             )
                         }
                     }
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = profile?.name?.ifBlank { "Quicki Customer" } ?: "Quicki Customer",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (profile != null && profile.email.isNotBlank()) {
-                            Text(
-                                text = profile.email,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.85f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (profile != null && profile.phone.isNotBlank()) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "+91 ${profile.phone}",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = Color.White.copy(alpha = 0.92f)
-                            )
-                        }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color.White.copy(alpha = 0.18f),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { showEditDialog = true }
-                            .testTag("profile_edit_button")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(Icons.Filled.Edit, contentDescription = "Edit profile", tint = Color.White, modifier = Modifier.size(15.dp))
-                            Text("Edit", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = Color.White)
-                        }
-                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = profile?.name?.ifBlank { "Quicki Customer" } ?: "Quicki Customer",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = accent.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    val contactLine = listOfNotNull(
+                        profile?.email?.takeIf { it.isNotBlank() },
+                        profile?.phone?.takeIf { it.isNotBlank() }?.let { "+91 $it" }
+                    ).firstOrNull() ?: "Quicki Member"
+                    Text(
+                        text = contactLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = accent.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
+            HorizontalDivider(color = accent.divider)
         }
 
-        // 3 Quick-Action Bento Tiles (Orders, Favourites, Addresses)
+        // Flat divider-separated IMAGE 2 menu rows
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ProfileQuickBento(
-                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                    title = "Orders",
-                    iconTint = FoodPrimary,
-                    iconBg = FoodTint,
-                    onClick = onOpenOrders,
-                    modifier = Modifier.weight(1f).testTag("profile_quick_orders")
-                )
-                ProfileQuickBento(
-                    icon = Icons.Filled.Favorite,
-                    title = "Favourites",
-                    iconTint = FoodPrimary,
-                    iconBg = FoodTint,
-                    onClick = onOpenFavorites,
-                    modifier = Modifier.weight(1f).testTag("profile_quick_favs")
-                )
-                ProfileQuickBento(
-                    icon = Icons.Filled.LocationOn,
-                    title = "Addresses",
-                    iconTint = GroceryPrimary,
-                    iconBg = GroceryTint,
-                    onClick = onOpenAddresses,
-                    modifier = Modifier.weight(1f).testTag("profile_quick_addresses")
-                )
-            }
+            ProfileFlatRow(
+                icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                title = "My Orders",
+                onClick = onOpenOrders,
+                modifier = Modifier.testTag("profile_quick_orders")
+            )
+            ProfileFlatRow(
+                icon = Icons.Filled.LocationOn,
+                title = "Addresses",
+                onClick = onOpenAddresses,
+                modifier = Modifier.testTag("profile_quick_addresses")
+            )
+            ProfileFlatRow(
+                icon = Icons.Filled.Stars,
+                title = "Offers & Rewards",
+                badgeText = "$coins pts",
+                badgeBg = OfferGoldTint,
+                badgeColor = OfferGoldText,
+                onClick = onOpenRewards,
+                modifier = Modifier.testTag("profile_rewards_row")
+            )
+            ProfileFlatRow(
+                icon = Icons.Filled.LocalOffer,
+                title = "Deals & Coupons",
+                onClick = onOpenDeals
+            )
+            ProfileFlatRow(
+                icon = Icons.Filled.Favorite,
+                title = "Favourites",
+                badgeText = ((profile?.favoriteStoreIds?.size ?: 0) + (profile?.favoriteItemKeys?.size ?: 0))
+                    .takeIf { it > 0 }?.toString(),
+                onClick = onOpenFavorites,
+                modifier = Modifier.testTag("profile_quick_favs")
+            )
+            ProfileFlatRow(
+                icon = Icons.Filled.Notifications,
+                title = "Notifications",
+                badgeText = unreadNotifications.takeIf { it > 0 }?.let { "$it new" },
+                badgeBg = accent.tint,
+                badgeColor = accent.primary,
+                onClick = onOpenNotifications
+            )
+            ProfileFlatRow(
+                icon = Icons.AutoMirrored.Filled.HelpOutline,
+                title = "Help & Support",
+                onClick = onOpenHelp
+            )
+            ProfileFlatRow(
+                icon = Icons.Filled.PrivacyTip,
+                title = "About Quicki & Privacy",
+                onClick = onOpenPrivacy
+            )
+            ProfileFlatRow(
+                icon = Icons.Filled.SystemUpdate,
+                title = stringResource(R.string.app_version_title),
+                badgeText = if (hasUpdate) "Update v${config.latestVersionName}" else "v${BuildConfig.VERSION_NAME}",
+                badgeBg = if (hasUpdate) accent.tint else accent.surfaceSoft,
+                badgeColor = if (hasUpdate) accent.primary else accent.textMuted,
+                onClick = onOpenUpdate,
+                modifier = Modifier.testTag("profile_update_row")
+            )
+            ProfileFlatRow(
+                icon = Icons.AutoMirrored.Filled.Logout,
+                title = "Log Out",
+                tintColor = accent.danger,
+                showChevron = false,
+                onClick = onLogout,
+                modifier = Modifier.testTag("logout_button")
+            )
         }
 
-        // Quicki Coins & Refer & Earn Gold Card
+        // Cloud Sync / Demo Mode compact footer strips
         item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = OfferGoldTint),
-                border = BorderStroke(1.dp, OfferGold.copy(alpha = 0.55f)),
-                elevation = CardDefaults.cardElevation(0.dp),
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable(onClick = onOpenRewards)
-                    .testTag("profile_rewards_card")
+                    .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(shape = CircleShape, color = Color.White, modifier = Modifier.size(44.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Stars, contentDescription = null, tint = OfferGold, modifier = Modifier.size(24.dp))
-                            }
-                        }
-                        Column {
-                            Text(
-                                text = "${profile?.coinsBalance ?: 50L} Quicki Coins",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = OfferGoldText
-                            )
-                            Text(
-                                text = "Refer & Earn +50 Coins • Daily check-in +20",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = OfferGoldText.copy(alpha = 0.8f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Open rewards", tint = OfferGoldText)
-                }
-            }
-        }
-
-        // Cloud Database Sync Banner
-        item {
-            if (isCloudAccount) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = GroceryTint,
-                    border = BorderStroke(1.dp, GroceryPrimary.copy(alpha = 0.25f)),
-                    modifier = Modifier.fillMaxWidth().testTag("profile_cloud_synced_card")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(Icons.Filled.CloudDone, contentDescription = "Cloud synced", tint = GroceryPrimary, modifier = Modifier.size(22.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Cloud Firestore Synced", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = GroceryPrimary)
-                            Text(
-                                "Profile, addresses, favourites, orders & bookings are live in Firebase Firestore.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = accent.textMuted
-                            )
-                        }
-                    }
-                }
-            } else {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    border = BorderStroke(1.dp, FoodPrimary.copy(alpha = 0.35f)),
-                    elevation = CardDefaults.cardElevation(0.dp),
-                    modifier = Modifier.fillMaxWidth().testTag("profile_local_sync_card")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                if (isCloudAccount) {
+                    Surface(
+                        shape = RoundedCornerShape(QuickiRadius.image),
+                        color = GroceryTint,
+                        modifier = Modifier.fillMaxWidth().testTag("profile_cloud_synced_card")
                     ) {
                         Row(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Surface(shape = CircleShape, color = FoodTint, modifier = Modifier.size(38.dp)) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.CloudUpload, contentDescription = null, tint = FoodPrimary, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Filled.CloudDone, contentDescription = "Cloud synced", tint = GroceryPrimary, modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "Cloud Firestore Synced",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = GroceryPrimary
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(QuickiRadius.image),
+                        color = accent.surfaceSoft,
+                        modifier = Modifier.fillMaxWidth().testTag("profile_local_sync_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.CloudUpload, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                                Text("Local Mode Only", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = accent.textPrimary)
+                            }
+                            Button(
+                                onClick = onConnectGoogleSync,
+                                enabled = !isLinkingGoogle,
+                                shape = RoundedCornerShape(QuickiRadius.pill),
+                                colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("profile_connect_google_button")
+                            ) {
+                                if (isLinkingGoogle) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                                } else {
+                                    Text("Sync Cloud", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                                 }
                             }
-                            Column {
-                                Text("Local Mode Only", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = FoodPrimary)
-                                Text("Sign in with Google to save & sync your data to Cloud Firestore.", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
-                            }
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Button(
-                            onClick = onConnectGoogleSync,
-                            enabled = !isLinkingGoogle,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = FoodPrimary),
-                            modifier = Modifier.testTag("profile_connect_google_button")
-                        ) {
-                            if (isLinkingGoogle) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
-                            } else {
-                                Text("Sync Cloud", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
-                            }
                         }
                     }
                 }
-            }
-        }
 
-        // Demo Seed Data card (Grocery Emerald highlight)
-        if (config.demoMode) {
-            item {
-                Card(
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = GroceryTint),
-                    border = BorderStroke(1.dp, GroceryPrimary.copy(alpha = 0.28f)),
-                    elevation = CardDefaults.cardElevation(0.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                if (config.demoMode) {
+                    Surface(
+                        shape = RoundedCornerShape(QuickiRadius.image),
+                        color = accent.surfaceSoft,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
-                                Text("Demo Mode Active", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = GroceryPrimary)
-                            }
-                            Text("Load 5 restaurants, 3 grocery stores, 64 items, pros, banners & coupons.", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Button(
-                            onClick = onSeedDemo,
-                            enabled = !isSeeding,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = GroceryPrimary),
-                            modifier = Modifier.testTag("profile_seed_demo_button")
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            if (isSeeding) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                            } else {
-                                Text("Seed")
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
+                                Text("Demo Catalog Ready", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), color = accent.textPrimary)
+                            }
+                            Button(
+                                onClick = onSeedDemo,
+                                enabled = !isSeeding,
+                                shape = RoundedCornerShape(QuickiRadius.pill),
+                                colors = ButtonDefaults.buttonColors(containerColor = GroceryPrimary),
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                modifier = Modifier.testTag("profile_seed_demo_button")
+                            ) {
+                                if (isSeeding) {
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                                } else {
+                                    Text("Seed", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
+                                }
                             }
                         }
                     }
                 }
-            }
-        }
 
-        item {
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                border = BorderStroke(1.dp, accent.border),
-                elevation = CardDefaults.cardElevation(0.dp)
-            ) {
-                Column {
-                    ProfileMenuRow(
-                        icon = Icons.Filled.LocationOn,
-                        title = "Saved Addresses",
-                        subtitle = profile?.defaultAddressText ?: "Manage delivery addresses",
-                        iconTint = GroceryPrimary,
-                        iconBg = GroceryTint,
-                        onClick = onOpenAddresses
-                    )
-                    HorizontalDivider(color = accent.border)
-                    ProfileMenuRow(
-                        icon = Icons.Filled.Favorite,
-                        title = "Favourites",
-                        subtitle = "${profile?.favoriteStoreIds?.size ?: 0} places • ${profile?.favoriteItemKeys?.size ?: 0} items saved",
-                        iconTint = FoodPrimary,
-                        iconBg = FoodTint,
-                        onClick = onOpenFavorites
-                    )
-                    HorizontalDivider(color = accent.border)
-                    ProfileMenuRow(
-                        icon = Icons.Filled.Stars,
-                        title = "Quicki Coins & Referrals",
-                        subtitle = "${profile?.coinsBalance ?: 50L} Coins • Code: ${profile?.referralCode?.takeIf { it.isNotBlank() } ?: "Quicki Wallet"}",
-                        iconTint = OfferGoldText,
-                        iconBg = OfferGoldTint,
-                        onClick = onOpenRewards,
-                        modifier = Modifier.testTag("profile_rewards_row")
-                    )
-                    HorizontalDivider(color = accent.border)
-                    ProfileMenuRow(
-                        icon = Icons.Filled.LocalOffer,
-                        title = "Deals & Coupons",
-                        subtitle = "Active promo codes & price drops",
-                        iconTint = accent.offerText,
-                        iconBg = accent.offerTint,
-                        onClick = onOpenDeals
-                    )
-                    HorizontalDivider(color = accent.border)
-                    ProfileMenuRow(
-                        icon = Icons.Filled.Notifications,
-                        title = "Notifications",
-                        subtitle = if (unreadNotifications > 0) "$unreadNotifications unread updates" else "All caught up",
-                        iconTint = FoodPrimary,
-                        iconBg = FoodTint,
-                        onClick = onOpenNotifications
-                    )
-                    HorizontalDivider(color = accent.border)
-                    ProfileMenuRow(
-                        icon = Icons.AutoMirrored.Filled.HelpOutline,
-                        title = "Help & Support",
-                        subtitle = "FAQs & order help",
-                        iconTint = GroceryPrimary,
-                        iconBg = GroceryTint,
-                        onClick = onOpenHelp
-                    )
-                    HorizontalDivider(color = accent.border)
-                    ProfileMenuRow(
-                        icon = Icons.Filled.PrivacyTip,
-                        title = "Privacy Policy",
-                        subtitle = "How Quicki protects your data",
-                        iconTint = GroceryPrimary,
-                        iconBg = GroceryTint,
-                        onClick = onOpenPrivacy
-                    )
-                    HorizontalDivider(color = accent.border)
-                    val currentCode = BuildConfig.VERSION_CODE.toLong()
-                    val hasUpdate = config.latestVersionCode > currentCode
-                    val versionSubtitle = if (hasUpdate) {
-                        "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) • Update available: v${config.latestVersionName}"
-                    } else {
-                        "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) • Up to date"
-                    }
-                    ProfileMenuRow(
-                        icon = Icons.Filled.SystemUpdate,
-                        title = stringResource(R.string.app_version_title),
-                        subtitle = versionSubtitle,
-                        iconTint = FoodPrimary,
-                        iconBg = FoodTint,
-                        onClick = onOpenUpdate,
-                        modifier = Modifier.testTag("profile_update_row")
-                    )
-                }
-            }
-        }
-
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                    onClick = onLogout,
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, FoodPrimary.copy(alpha = 0.45f)),
-                    modifier = Modifier.fillMaxWidth().height(50.dp).testTag("logout_button")
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = FoodPrimary, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Log Out", fontWeight = FontWeight.Bold, color = FoodPrimary)
-                }
                 TextButton(
                     onClick = { showDeleteDialog = true },
                     modifier = Modifier.fillMaxWidth().testTag("delete_account_button")
                 ) {
-                    Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = accent.error, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = accent.textMuted, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Delete Account & Data", color = accent.error)
+                    Text("Delete Account & Data", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
                 }
             }
         }
@@ -598,73 +477,70 @@ fun ProfileScreen(
 }
 
 @Composable
-private fun ProfileQuickBento(
+private fun ProfileFlatRow(
     icon: ImageVector,
     title: String,
-    iconTint: Color,
-    iconBg: Color,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    badgeText: String? = null,
+    badgeBg: Color? = null,
+    badgeColor: Color? = null,
+    tintColor: Color? = null,
+    showChevron: Boolean = true
 ) {
     val accent = LocalQuickiAccent.current
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, accent.border),
-        elevation = CardDefaults.cardElevation(0.dp),
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(shape = CircleShape, color = iconBg, modifier = Modifier.size(40.dp)) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(icon, contentDescription = title, tint = iconTint, modifier = Modifier.size(20.dp))
-                }
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = accent.textPrimary,
-                maxLines = 1
-            )
-        }
-    }
-}
-
-@Composable
-private fun ProfileMenuRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    iconTint: Color,
-    iconBg: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val accent = LocalQuickiAccent.current
-    Row(
+    val fg = tintColor ?: accent.textPrimary
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Surface(shape = RoundedCornerShape(10.dp), color = iconBg, modifier = Modifier.size(40.dp)) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tintColor ?: accent.textPrimary,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.width(16.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = fg,
+                modifier = Modifier.weight(1f)
+            )
+            if (!badgeText.isNullOrBlank()) {
+                Surface(
+                    color = badgeBg ?: accent.surfaceSoft,
+                    shape = RoundedCornerShape(QuickiRadius.pill)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = badgeColor ?: accent.textMuted,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+            }
+            if (showChevron) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = accent.textMuted,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
-        Spacer(Modifier.width(12.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = accent.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = accent.textMuted)
+        HorizontalDivider(
+            color = accent.divider,
+            modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)
+        )
     }
 }
 
@@ -679,11 +555,13 @@ fun AddressesScreen(
 ) {
     val accent = LocalQuickiAccent.current
     var showAddDialog by remember { mutableStateOf(false) }
+    var showMapPicker by remember { mutableStateOf(false) }
 
-    Column(modifier = Modifier.fillMaxSize().background(accent.background)) {
-        QuickiTopBar(
-            title = "Saved Addresses",
+    Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+        TopBar(
+            title = "Addresses",
             onBack = onBack,
+            showBottomDivider = true,
             trailing = {
                 IconButton(onClick = { showAddDialog = true }, modifier = Modifier.testTag("add_address_button")) {
                     Icon(Icons.Filled.Add, contentDescription = "Add address", tint = accent.primary)
@@ -710,15 +588,36 @@ fun AddressesScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         item {
-                            OutlinedButton(
-                                onClick = { showAddDialog = true },
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(1.dp, GroceryPrimary.copy(alpha = 0.5f)),
-                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("add_new_address_inline")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(Icons.Filled.Add, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Add New Delivery Address", color = GroceryPrimary, fontWeight = FontWeight.Bold)
+                                OutlinedButton(
+                                    onClick = { showMapPicker = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, accent.primary),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("pick_on_map_button")
+                                ) {
+                                    Icon(Icons.Filled.LocationOn, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Pick on Map", color = accent.primary, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { showAddDialog = true },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, GroceryPrimary.copy(alpha = 0.5f)),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("add_new_address_inline")
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(5.dp))
+                                    Text("Add Manually", color = GroceryPrimary, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
                             }
                         }
                         items(list, key = { it.id }) { addr ->
@@ -762,7 +661,7 @@ fun AddressesScreen(
         var label by remember { mutableStateOf("Home") }
         var fullAddr by remember { mutableStateOf("") }
         var landmark by remember { mutableStateOf("") }
-        var city by remember { mutableStateOf("Bengaluru") }
+        var city by remember { mutableStateOf("") }
         var pin by remember { mutableStateOf("") }
         var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -792,23 +691,29 @@ fun AddressesScreen(
                         modifier = Modifier.fillMaxWidth().testTag("addr_landmark_input")
                     )
                     OutlinedTextField(
+                        value = pin,
+                        onValueChange = {
+                            val clean = it.filter { ch -> ch.isDigit() }.take(6)
+                            pin = clean
+                            if (clean.length == 6 && city.isBlank()) {
+                                com.example.core.inferRegionFromPin(clean)?.let { info ->
+                                    city = info.suggestedCity
+                                }
+                            }
+                            errorMsg = null
+                        },
+                        label = { Text("Pincode (6 digits)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth().testTag("addr_pin_input")
+                    )
+                    OutlinedTextField(
                         value = city,
                         onValueChange = {
                             city = it
                             errorMsg = null
                         },
-                        label = { Text("City") },
+                        label = { Text("City / Town") },
                         modifier = Modifier.fillMaxWidth().testTag("addr_city_input")
-                    )
-                    OutlinedTextField(
-                        value = pin,
-                        onValueChange = {
-                            pin = it.filter { ch -> ch.isDigit() }.take(6)
-                            errorMsg = null
-                        },
-                        label = { Text("Pincode") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        modifier = Modifier.fillMaxWidth().testTag("addr_pin_input")
                     )
                     if (!errorMsg.isNullOrBlank()) {
                         Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = accent.error)
@@ -818,10 +723,10 @@ fun AddressesScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
+                        val pinErr = com.example.core.validateCityForPin(city, pin)
                         when {
                             fullAddr.trim().length < 4 -> errorMsg = "Enter at least 4 characters for street / flat."
-                            city.trim().length < 2 -> errorMsg = "Enter a valid city name."
-                            pin.length < 4 -> errorMsg = "Enter a valid 4–6 digit pincode."
+                            pinErr != null -> errorMsg = pinErr
                             else -> {
                                 onSaveAddress(null, label, fullAddr.trim(), landmark.trim(), city.trim(), pin, true)
                                 showAddDialog = false
@@ -829,9 +734,30 @@ fun AddressesScreen(
                         }
                     },
                     modifier = Modifier.testTag("add_address_dialog_save")
-                ) { Text("Save", color = GroceryPrimary, fontWeight = FontWeight.Bold) }
+                ) { Text("Save", color = accent.primary, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { showAddDialog = false }) { Text("Cancel") } }
+        )
+    }
+
+    if (showMapPicker) {
+        val currentDefault = (addressesState as? UiState.Success)?.data
+            ?.firstOrNull { it.defaultAddress }?.formattedLine
+        com.example.ui.components.LocationPickerSheet(
+            initialAddressText = currentDefault,
+            onDismiss = { showMapPicker = false },
+            onConfirmLocation = { picked ->
+                onSaveAddress(
+                    null,
+                    picked.label,
+                    picked.streetLine,
+                    picked.landmark,
+                    picked.city,
+                    picked.pincode,
+                    true
+                )
+                showMapPicker = false
+            }
         )
     }
 }
@@ -864,8 +790,8 @@ fun NotificationsScreen(
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(accent.background)) {
-        QuickiTopBar(title = "Notifications & Permissions", onBack = onBack)
+    Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+        TopBar(title = "Notifications", onBack = onBack, showBottomDivider = true)
 
         Card(
             shape = RoundedCornerShape(16.dp),
@@ -981,8 +907,8 @@ fun InfoPageScreen(
     onBack: () -> Unit
 ) {
     val accent = LocalQuickiAccent.current
-    Column(modifier = Modifier.fillMaxSize().background(accent.background)) {
-        QuickiTopBar(title = title, onBack = onBack)
+    Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+        TopBar(title = title, onBack = onBack, showBottomDivider = true)
         LazyColumn(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)

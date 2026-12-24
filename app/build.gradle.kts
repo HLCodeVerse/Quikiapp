@@ -13,11 +13,18 @@ android {
   compileSdk { version = release(37) { minorApiLevel = 0 } }
 
   defaultConfig {
+    val propVersionCode = (project.findProperty("quickiVersionCode") as String?)?.toIntOrNull()
+    val propVersionName = (project.findProperty("quickiVersionName") as String?)?.takeIf { it.isNotBlank() }
+    val propGithubRepo = (project.findProperty("quickiGithubRepo") as String?)
+      ?.takeIf { it.matches(Regex("^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")) }
+      ?: "HLCodeVerse/Quikiapp"
+
     applicationId = "com.aistudio.quicki.mkrvqp"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = propVersionCode ?: 1
+    versionName = propVersionName ?: "1.0"
+    buildConfigField("String", "GITHUB_REPO", "\"$propGithubRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

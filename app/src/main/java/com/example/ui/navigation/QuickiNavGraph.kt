@@ -15,11 +15,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LocalOffer
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -75,6 +75,8 @@ import com.example.data.repository.LocalQuickiStore
 import com.example.data.repository.QuickiRepository
 import com.example.data.repository.launchInteractiveGoogleSignIn
 import com.example.data.repository.performSafeSignOut
+import com.example.ui.components.QuickiBottomNav
+import com.example.ui.components.QuickiNavTabItem
 import com.example.ui.components.StickyCartBar
 import com.example.ui.components.UpdatePromptDialog
 import com.example.ui.components.openExternalUpdateUrl
@@ -162,18 +164,11 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
-private data class BottomTab(
-    val route: String,
-    val label: String,
-    val selectedIcon: ImageVector,
-    val unselectedIcon: ImageVector
-)
-
 private val bottomTabs = listOf(
-    BottomTab(Routes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
-    BottomTab(Routes.SEARCH, "Search", Icons.Filled.Search, Icons.Outlined.Search),
-    BottomTab(Routes.ORDERS, "Orders", Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
-    BottomTab(Routes.PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person)
+    QuickiNavTabItem(Routes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
+    QuickiNavTabItem(Routes.ORDERS, "Orders", Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
+    QuickiNavTabItem(Routes.DEALS, "Offers", Icons.Filled.LocalOffer, Icons.Outlined.LocalOffer),
+    QuickiNavTabItem(Routes.PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person)
 )
 
 @Composable
@@ -484,45 +479,20 @@ private fun AuthenticatedQuickiApp(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             bottomBar = {
                 if (showBottomBar) {
-                    NavigationBar(
-                        containerColor = Color.White,
-                        contentColor = accent.primary
-                    ) {
-                        bottomTabs.forEach { tab ->
-                            val selected = navBackStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = {
-                                    navController.navigate(tab.route) {
-                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                        contentDescription = tab.label
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        tab.label,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    )
-                                },
-                                colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = accent.primary,
-                                    selectedTextColor = accent.primary,
-                                    indicatorColor = accent.tint,
-                                    unselectedIconColor = accent.textMuted,
-                                    unselectedTextColor = accent.textMuted
-                                )
-                            )
+                    val activeTabRoute = bottomTabs.firstOrNull { tab ->
+                        navBackStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
+                    }?.route
+                    QuickiBottomNav(
+                        items = bottomTabs,
+                        selectedRoute = activeTabRoute,
+                        onSelect = { tab ->
+                            navController.navigate(tab.route) {
+                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
                         }
-                    }
+                    )
                 }
             },
             modifier = Modifier.fillMaxSize()
@@ -552,12 +522,22 @@ private fun AuthenticatedQuickiApp(
                                 demoMode = config.demoMode,
                                 onSelectVertical = { vm.setVertical(it) },
                                 onOpenAddresses = { navController.navigate(Routes.ADDRESSES) },
+                                onSavePickedLocation = { label, streetLine, landmark, city, pincode ->
+                                    vm.saveAddress(
+                                        addressId = null,
+                                        label = label,
+                                        fullAddress = streetLine,
+                                        landmark = landmark,
+                                        city = city,
+                                        pincode = pincode,
+                                        makeDefault = true,
+                                        onSuccess = {}
+                                    )
+                                },
                                 onOpenRewards = { navController.navigate(Routes.REWARDS) },
                                 onOpenSearch = {
                                     navController.navigate(Routes.SEARCH) {
-                                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                                         launchSingleTop = true
-                                        restoreState = true
                                     }
                                 },
                                 onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
@@ -626,7 +606,8 @@ private fun AuthenticatedQuickiApp(
                                 onDecrementItem = { vm.decrementItemById(it) },
                                 onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                                 onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
-                                onRetry = { vm.emitMessage("Retrying search...") }
+                                onRetry = { vm.emitMessage("Retrying search...") },
+                                onBack = { navController.popBackStack() }
                             )
                             StickyCartBar(
                                 cart = cart,
@@ -708,7 +689,13 @@ private fun AuthenticatedQuickiApp(
                                     dismissedVersionCode = 0L
                                     showUpdateManually = true
                                 } else {
-                                    vm.emitMessage("Quicki v${BuildConfig.VERSION_NAME} is up to date.")
+                                    vm.emitMessage("Checking GitHub Releases for updates...")
+                                    vm.checkForUpdates(manual = true) { foundUpdate ->
+                                        if (foundUpdate) {
+                                            dismissedVersionCode = 0L
+                                            showUpdateManually = true
+                                        }
+                                    }
                                 }
                             },
                             onSeedDemo = { vm.seedDemoData() },
@@ -840,7 +827,10 @@ private fun AuthenticatedQuickiApp(
                         val storeId = backStack.arguments?.getString("storeId").orEmpty()
                         val store = (storesState as? UiState.Success)?.data?.find { it.id == storeId }
                         LaunchedEffect(storeId) {
-                            if (storeId.isNotBlank()) vm.loadStoreItems(storeId)
+                            if (storeId.isNotBlank()) {
+                                vm.loadStoreItems(storeId)
+                                vm.loadReviewsForTarget(storeId)
+                            }
                         }
                         if (store != null) {
                             if (safeEnum(store.vertical, Vertical.FOOD) == Vertical.GROCERY) {
@@ -870,7 +860,11 @@ private fun AuthenticatedQuickiApp(
                                     onAddItem = { item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
                                     onDecrementItem = { vm.decrementItemById(it) },
                                     onOpenCart = { navController.navigate(Routes.CART) },
-                                    onRetry = { vm.loadStoreItems(storeId) }
+                                    onRetry = {
+                                        vm.loadStoreItems(storeId)
+                                        vm.loadReviewsForTarget(storeId)
+                                    },
+                                    reviewsState = targetReviews
                                 )
                             }
                         }
@@ -941,9 +935,9 @@ private fun AuthenticatedQuickiApp(
                     ) { backStack ->
                         val orderId = backStack.arguments?.getString("orderId").orEmpty()
                         OrderSuccessScreen(
-                            title = "Order Placed!",
-                            subtitle = "Stock verified and reserved. Track your live timeline and delivery OTP right now.",
-                            primaryLabel = "Track Live Order",
+                            title = "Order Placed Successfully!",
+                            subtitle = "Your delicious food is on the way!",
+                            primaryLabel = "Track Order",
                             onPrimary = {
                                 navController.navigate("order_track/$orderId") {
                                     popUpTo(Routes.HOME) { inclusive = false }

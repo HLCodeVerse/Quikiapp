@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,17 +22,19 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -39,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -54,9 +58,13 @@ import com.example.data.seed.ServicePackage
 import com.example.ui.components.CategoryThumbnailImage
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ListLoadingSkeleton
-import com.example.ui.components.OfferPill
+import com.example.ui.components.QuickiSearchBar
 import com.example.ui.components.QuickiShowcaseImage
+import com.example.ui.components.StoreVisualTile
 import com.example.ui.theme.LocalQuickiAccent
+import com.example.ui.theme.PriceTextStyle
+import com.example.ui.theme.QuickiRadius
+import com.example.ui.theme.QuickiSpacing
 import com.example.ui.theme.ServicesDark
 import com.example.ui.theme.ServicesPrimary
 import com.example.ui.theme.ServicesTint
@@ -88,125 +96,91 @@ fun ServicesAppHome(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(accent.background),
+            .background(Color.White),
         contentPadding = PaddingValues(bottom = 110.dp)
     ) {
-        // Services Trust Strip + Search Pill
+        // 1. Clean grey borderless search bar
         item {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(colors = listOf(ServicesTint, accent.background))
-                    )
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    ServiceTrustChip(
-                        icon = Icons.Filled.Verified,
-                        text = "${providers.size.coerceAtLeast(12)} Verified Pros",
-                        modifier = Modifier.weight(1f)
-                    )
-                    ServiceTrustChip(
-                        icon = Icons.Filled.Star,
-                        text = "${String.format("%.1f", avgRating)}★ Rated",
-                        modifier = Modifier.weight(1f)
-                    )
-                    ServiceTrustChip(
-                        icon = Icons.Filled.Shield,
-                        text = "30-Day Warranty",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable(onClick = onOpenSearch)
-                        .testTag("home_search_bar"),
-                    color = Color.White,
-                    shape = RoundedCornerShape(14.dp),
-                    shadowElevation = 2.dp,
-                    border = BorderStroke(1.dp, ServicesPrimary.copy(alpha = 0.25f))
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Filled.Search, contentDescription = "Search home pros", tint = ServicesPrimary, modifier = Modifier.size(20.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "Search AC repair, electrician, salon, cleaning...",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = accent.textMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
+            QuickiSearchBar(
+                query = "",
+                onQueryChange = {},
+                placeholder = "Search AC repair, electrician, cleaning...",
+                onClickInsteadOfEdit = onOpenSearch,
+                testTag = "home_search_bar",
+                modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 8.dp)
+            )
         }
 
-        // Studio Workbench Showcase Hero Card (Deep Forest-Slate, zero purple)
+        // 2. Indigo gradient Hero Banner with service kit bleeding off right edge
         item {
-            Spacer(Modifier.height(4.dp))
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = Color(0xFF0E2521),
-                shadowElevation = 3.dp,
+            Spacer(Modifier.height(6.dp))
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(20.dp))
+                    .padding(horizontal = QuickiSpacing.screenHorizontal)
+                    .height(148.dp)
+                    .clip(RoundedCornerShape(QuickiRadius.card))
+                    .background(Brush.horizontalGradient(listOf(ServicesPrimary, ServicesDark)))
                     .clickable(onClick = onOpenAllServices)
                     .testTag("services_workbench_showcase")
             ) {
-                Box(modifier = Modifier.fillMaxWidth().height(152.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .size(160.dp)
+                        .align(Alignment.CenterEnd)
+                        .offset(x = 34.dp, y = 4.dp)
+                ) {
                     QuickiShowcaseImage(
-                        drawableRes = R.drawable.img_banner_services,
-                        contentDescription = "Quicki Pros home service tools and experts",
+                        drawableRes = R.drawable.img_onboard_services_kit,
+                        contentDescription = "Verified home service professionals",
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    0.0f to Color(0xFF071A17).copy(alpha = 0.94f),
-                                    0.62f to Color(0xFF071A17).copy(alpha = 0.78f),
-                                    1.0f to Color(0xFF071A17).copy(alpha = 0.22f)
-                                )
-                            )
-                    )
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(16.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth(0.64f)
+                        .fillMaxSize()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column {
+                        Text(
+                            text = "Home Experts\nin 45 Mins",
+                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White,
+                            maxLines = 2
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "${providers.size.coerceAtLeast(1)} verified pros · ${String.format("%.1f", avgRating)}★ avg",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.90f),
+                            maxLines = 1
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(QuickiRadius.pill),
+                        color = Color.White
                     ) {
-                        OfferPill("QUICKI PROS • ATOMIC SLOT LOCK")
-                        Column(modifier = Modifier.fillMaxWidth(0.76f)) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Text(
-                                text = "Home Experts in 45 Mins",
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                color = Color.White
+                                text = "Book Now",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = ServicesPrimary
                             )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "Standardized rate cards • Visits from ₹49 • Background checked",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.88f)
-                            )
-                        }
-                        Surface(color = ServicesPrimary, shape = RoundedCornerShape(50)) {
-                            Text(
-                                text = "Explore 6 Service Apps",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                tint = ServicesPrimary,
+                                modifier = Modifier.size(13.dp)
                             )
                         }
                     }
@@ -214,67 +188,115 @@ fun ServicesAppHome(
             }
         }
 
-        // 2x3 Book a Service Grid with Pro Counts & Starting Fees
+        // 3. Compact trust strip
+        item {
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = QuickiSpacing.screenHorizontal),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ServiceTrustBadge(
+                    icon = Icons.Filled.Verified,
+                    text = "Verified Pros",
+                    modifier = Modifier.weight(1f)
+                )
+                ServiceTrustBadge(
+                    icon = Icons.Filled.Star,
+                    text = "${String.format("%.1f", avgRating)}★ Rated",
+                    modifier = Modifier.weight(1f)
+                )
+                ServiceTrustBadge(
+                    icon = Icons.Filled.Shield,
+                    text = "30-Day Care",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        // 4. Book a Service 3×2 Category Grid
         item {
             Spacer(Modifier.height(18.dp))
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Book a Verified Service", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Book a Service",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = accent.textPrimary
+                )
                 TextButton(onClick = onOpenAllServices) {
-                    Text("All 6", color = ServicesPrimary, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "See All",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = ServicesPrimary
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = ServicesPrimary,
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
             val rows = ServiceType.entries.chunked(3)
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 rows.forEach { rowTypes ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         rowTypes.forEach { type ->
                             val pkgs = QuickiSeedData.packagesForService(type)
                             val minPrice = pkgs.minOfOrNull { it.price } ?: 199
-                            val prosCount = proCountByType[type.name] ?: 2
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = Color.White,
-                                border = BorderStroke(1.dp, accent.border),
+                            val prosCount = proCountByType[type.name] ?: 0
+                            Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(QuickiRadius.image))
                                     .clickable { onOpenServiceType(type) }
-                                    .testTag("home_service_chip_${type.name}")
+                                    .testTag("home_service_chip_${type.name}"),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = ServicesTint.copy(alpha = 0.65f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(76.dp)
                                 ) {
-                                    CategoryThumbnailImage(
-                                        imageKey = type.name.lowercase(),
-                                        contentDescription = type.label,
-                                        cornerRadius = 14.dp,
-                                        modifier = Modifier.size(56.dp)
-                                    )
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = type.label,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "$prosCount pros • ${formatRupees(minPrice)}+",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = ServicesPrimary,
-                                        maxLines = 1
-                                    )
+                                    Box(contentAlignment = Alignment.Center) {
+                                        CategoryThumbnailImage(
+                                            imageKey = type.name.lowercase(),
+                                            contentDescription = type.label,
+                                            cornerRadius = 14.dp,
+                                            modifier = Modifier.size(60.dp)
+                                        )
+                                    }
                                 }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = type.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = accent.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (prosCount > 0) "From ${formatRupees(minPrice)}" else "From ${formatRupees(minPrice)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ServicesPrimary,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
@@ -282,22 +304,32 @@ fun ServicesAppHome(
             }
         }
 
-        // Transparent Rate Card Packages
+        // 5. Standard Rate Card Packages (horizontal carousel)
         item {
             Spacer(Modifier.height(18.dp))
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Standard Rate Card Packages", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Popular Packages",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = accent.textPrimary
+                )
                 TextButton(onClick = onOpenAllServices) {
-                    Text("See all", color = ServicesPrimary, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "See All",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = ServicesPrimary
+                    )
                 }
             }
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(topPackages, key = { it.id }) { pkg ->
                     ServiceRateCardTile(
@@ -308,24 +340,27 @@ fun ServicesAppHome(
             }
         }
 
-        // Top-Rated Verified Professionals
+        // 6. Verified Local Pros (clean divider-separated rows with indigo Book pill)
         item {
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(22.dp))
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = QuickiSpacing.screenHorizontal),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Verified Local Pros (${providers.size})", style = MaterialTheme.typography.titleMedium)
-                if (demoMode) {
-                    Surface(color = ServicesTint, shape = RoundedCornerShape(50)) {
-                        Text(
-                            text = "LIVE SLOTS",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = ServicesPrimary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
+                Text(
+                    text = "Verified Pros",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = accent.textPrimary
+                )
+                if (providers.isNotEmpty()) {
+                    Text(
+                        text = "${providers.size} available",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = accent.textMuted
+                    )
                 }
             }
             Spacer(Modifier.height(6.dp))
@@ -339,10 +374,9 @@ fun ServicesAppHome(
                     item { SeedPromptCard(isSeeding = isSeeding, onSeedDemo = onSeedDemo) }
                 } else {
                     items(providers, key = { it.id }) { provider ->
-                        ProviderSummaryCard(
+                        ServiceProviderListRow(
                             provider = provider,
-                            onClick = { onOpenProvider(provider) },
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            onClick = { onOpenProvider(provider) }
                         )
                     }
                 }
@@ -352,19 +386,18 @@ fun ServicesAppHome(
 }
 
 @Composable
-private fun ServiceTrustChip(
+private fun ServiceTrustBadge(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     text: String,
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = Color.White,
-        border = BorderStroke(1.dp, ServicesPrimary.copy(alpha = 0.22f)),
+        shape = RoundedCornerShape(QuickiRadius.pill),
+        color = ServicesTint,
         modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -388,35 +421,40 @@ private fun ServiceRateCardTile(
 ) {
     val accent = LocalQuickiAccent.current
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(QuickiRadius.card),
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, accent.border),
+        border = BorderStroke(1.dp, accent.divider),
         elevation = CardDefaults.cardElevation(0.dp),
         modifier = Modifier
-            .width(204.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .width(208.dp)
+            .clip(RoundedCornerShape(QuickiRadius.card))
             .clickable(onClick = onClick)
             .testTag("home_pkg_${pkg.id}")
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(color = ServicesTint, shape = RoundedCornerShape(50)) {
+                Surface(color = ServicesTint, shape = RoundedCornerShape(QuickiRadius.pill)) {
                     Text(
                         text = pkg.serviceType.label,
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = ServicesPrimary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                     )
                 }
-                Text("${pkg.durationMins}m", style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
+                Text(
+                    text = "${pkg.durationMins} min",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent.textMuted
+                )
             }
             Text(
                 text = pkg.name,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = accent.textPrimary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 minLines = 2
@@ -429,29 +467,125 @@ private fun ServiceRateCardTile(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         text = formatRupees(pkg.price),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = ServicesPrimary
+                        style = PriceTextStyle,
+                        color = accent.textPrimary
                     )
                     if (pkg.mrp > pkg.price) {
                         Text(
                             text = formatRupees(pkg.mrp),
-                            style = MaterialTheme.typography.bodySmall.copy(textDecoration = TextDecoration.LineThrough),
+                            style = MaterialTheme.typography.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
                             color = accent.textMuted
                         )
                     }
                 }
                 Surface(
                     color = ServicesPrimary,
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(QuickiRadius.pill)
                 ) {
                     Text(
                         text = "Book",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                     )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ServiceProviderListRow(
+    provider: ServiceProvider,
+    onClick: () -> Unit
+) {
+    val accent = LocalQuickiAccent.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag("provider_card_${provider.id}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StoreVisualTile(
+                imageKey = provider.imageKey ?: provider.serviceType.lowercase(),
+                accentHex = provider.accentHex ?: "#4F46E5",
+                iconSize = 26.dp,
+                cornerRadius = QuickiRadius.image,
+                modifier = Modifier.size(72.dp)
+            )
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = provider.name,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = accent.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (provider.verified) {
+                        Icon(
+                            imageVector = Icons.Filled.Verified,
+                            contentDescription = "Verified pro",
+                            tint = ServicesPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Text(
+                    text = "${provider.serviceTypeLabel} · ${provider.experienceYears} yrs exp",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = accent.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(5.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Filled.Star, contentDescription = null, tint = accent.offer, modifier = Modifier.size(14.dp))
+                    Text(
+                        text = String.format("%.1f", provider.rating),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = accent.textPrimary
+                    )
+                    Text("·", color = accent.textMuted)
+                    Text(
+                        text = "From ${formatRupees(provider.priceStart)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = ServicesPrimary
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                onClick = onClick,
+                color = ServicesPrimary,
+                shape = RoundedCornerShape(QuickiRadius.pill),
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Text(
+                    text = "Book",
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
+        }
+        HorizontalDivider(
+            color = accent.divider,
+            modifier = Modifier.padding(start = QuickiSpacing.screenHorizontal + 84.dp, end = QuickiSpacing.screenHorizontal)
+        )
     }
 }

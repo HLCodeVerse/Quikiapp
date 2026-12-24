@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - master
     tags:
       - "v*"
   workflow_dispatch:
@@ -20,6 +21,10 @@ on:
 
 permissions:
   contents: write
+
+concurrency:
+  group: quicki-android-release-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-release:
@@ -80,30 +85,36 @@ jobs:
             echo "Linked android-37.0 -> android-37"
           fi
 
-          echo "Installed platforms:"
-          ls -la "$SDK_DIR/platforms" 2>/dev/null || true
-          echo "Installed build-tools:"
-          ls -la "$SDK_DIR/build-tools" 2>/dev/null || true
-
-      - name: Read app version metadata
+      - name: Compute unique version & release tag
         id: version
         run: |
           set -euo pipefail
-          VERSION_CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
-          VERSION_NAME=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-          if [[ -z "$VERSION_CODE" || -z "$VERSION_NAME" ]]; then
-            echo "::error::Could not parse versionCode or versionName from app/build.gradle.kts"
-            exit 1
+          BASE_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | grep -oE '[0-9]+' || echo "1")
+          BASE_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/' || echo "1.0")
+          if [[ -z "$BASE_CODE" || ! "$BASE_CODE" =~ ^[0-9]+$ ]]; then
+            BASE_CODE=1
           fi
-          TAG_NAME="v${VERSION_NAME}-b${VERSION_CODE}"
+          if [[ -z "$BASE_NAME" ]]; then
+            BASE_NAME="1.0"
+          fi
+
+          # Increment versionCode on every workflow run so each push creates a new release
+          # and Android allows installing the update over previous APKs.
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          VERSION_CODE=$(( BASE_CODE + RUN_NUM ))
+          VERSION_NAME="${BASE_NAME}.${RUN_NUM}"
+          TAG_NAME="v${VERSION_NAME}"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG_NAME="${{ github.ref_name }}"
+            CLEAN_TAG="${TAG_NAME#v}"
+            VERSION_NAME="${CLEAN_TAG}"
           fi
-          echo "Version: $VERSION_NAME (code $VERSION_CODE), tag: $TAG_NAME"
+          APK_NAME="Quicki-${TAG_NAME}-b${VERSION_CODE}.apk"
+          echo "Auto-versioned build: ${VERSION_NAME} (versionCode=${VERSION_CODE}), tag=${TAG_NAME}"
           echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
-          echo "apk_name=Quicki-${TAG_NAME}.apk" >> "$GITHUB_OUTPUT"
+          echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Configure signing keystore
         id: signing
@@ -124,7 +135,7 @@ jobs:
             echo "apk_path=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
             echo "build_variant=release (upload key)" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD not set. Falling back to the project's Firebase-registered debug keystore so an installable APK (with working Google Sign-In) is still released."
+            echo "::notice::KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD not set. Using the project's Firebase-registered debug keystore so updates install seamlessly with working Google Sign-In."
             if [[ -f "debug.keystore.base64" ]]; then
               tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
             else
@@ -140,22 +151,77 @@ jobs:
             echo "build_variant=debug-signed (Firebase SHA-1)" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Restore google-services.json (optional)
+      - name: Restore & validate google-services.json
+        id: firebase
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         run: |
           set -euo pipefail
+          SOURCE="missing"
           if [[ -n "${GOOGLE_SERVICES_JSON:-}" ]]; then
-            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
-            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            TRIMMED="$(printf '%s' "$GOOGLE_SERVICES_JSON" | sed -e 's/^[[:space:]]*//')"
+            if [[ "$TRIMMED" == \{* ]]; then
+              printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+              SOURCE="secret:GOOGLE_SERVICES_JSON"
+            else
+              # Handle accidental base64 pasted into GOOGLE_SERVICES_JSON
+              printf '%s' "$GOOGLE_SERVICES_JSON" | tr -d '[:space:]' | base64 --decode > app/google-services.json
+              SOURCE="secret:GOOGLE_SERVICES_JSON (base64-decoded)"
+            fi
           elif [[ -n "${GOOGLE_SERVICES_JSON_BASE64:-}" ]]; then
             printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 --decode > app/google-services.json
-            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+            SOURCE="secret:GOOGLE_SERVICES_JSON_BASE64"
           elif [[ -f "app/google-services.json" ]]; then
-            echo "Using committed app/google-services.json."
+            SOURCE="repo:app/google-services.json"
+          fi
+
+          if [[ "$SOURCE" != "missing" ]]; then
+            node <<'EOF'
+          const fs = require("fs");
+          const raw = fs.readFileSync("app/google-services.json", "utf8");
+          let parsed;
+          try {
+            parsed = JSON.parse(raw);
+          } catch (e) {
+            console.error("::error::app/google-services.json is not valid JSON:", e.message);
+            process.exit(1);
+          }
+          const projectId = parsed?.project_info?.project_id || "";
+          const clients = Array.isArray(parsed?.client) ? parsed.client : [];
+          const match = clients.find(c => c?.client_info?.android_client_info?.package_name === "com.aistudio.quicki.mkrvqp");
+          if (!match) {
+            console.error("::error::app/google-services.json does not contain package com.aistudio.quicki.mkrvqp");
+            process.exit(1);
+          }
+          const hasWebClient = (match.oauth_client || []).some(o => o.client_type === 3 && o.client_id);
+          console.log(`Firebase config OK: project_id=${projectId}, package=com.aistudio.quicki.mkrvqp, web_client_id=${hasWebClient ? "present" : "MISSING"}`);
+          if (!hasWebClient) {
+            console.log("::warning::oauth_client type 3 (Web Client ID) missing in google-services.json; Google Sign-In may fail.");
+          }
+          EOF
+            echo "status=Configured (${SOURCE})" >> "$GITHUB_OUTPUT"
+            echo "### Firebase Configuration: Configured (\`${SOURCE}\`)" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "::notice::app/google-services.json not present in repo; building in mobile-auth / offline-ready mode."
+            echo "::warning::app/google-services.json is MISSING! Google Sign-In and Cloud Firestore will NOT be initialized in this APK. Commit app/google-services.json or add the GOOGLE_SERVICES_JSON secret under Settings -> Secrets and variables -> Actions."
+            echo "status=MISSING (add GOOGLE_SERVICES_JSON secret)" >> "$GITHUB_OUTPUT"
+            {
+              echo "### :warning: Firebase NOT Configured in This Build"
+              echo "No \`app/google-services.json\` was found in the repo or in GitHub Secrets (\`GOOGLE_SERVICES_JSON\` / \`GOOGLE_SERVICES_JSON_BASE64\`)."
+              echo "Add your \`app/google-services.json\` contents as a repository secret named **\`GOOGLE_SERVICES_JSON\`** and re-run this workflow to enable Firebase Auth & Cloud Firestore."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Configure optional Razorpay public key
+        env:
+          RAZORPAY_KEY_ID: ${{ secrets.RAZORPAY_KEY_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${RAZORPAY_KEY_ID:-}" ]]; then
+            printf 'RAZORPAY_KEY_ID=%s\n' "$RAZORPAY_KEY_ID" > .env
+            echo "Injected RAZORPAY_KEY_ID into .env for BuildConfig."
+          else
+            echo "::notice::RAZORPAY_KEY_ID secret not set; using placeholder from .env.example."
           fi
 
       - name: Build APK
@@ -168,13 +234,13 @@ jobs:
           set -euo pipefail
           TASK="${{ steps.signing.outputs.build_task }}"
           APK_PATH="${{ steps.signing.outputs.apk_path }}"
-          java -version
-          free -h || true
-          ls -la gradle/wrapper/ || true
           GRADLE_FLAGS=(
             --no-daemon
             --no-configuration-cache
             --stacktrace
+            "-PquickiVersionCode=${{ steps.version.outputs.code }}"
+            "-PquickiVersionName=${{ steps.version.outputs.name }}"
+            "-PquickiGithubRepo=${{ github.repository }}"
             "-Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
             "-Dorg.gradle.workers.max=2"
             "-Dorg.gradle.parallel=false"
@@ -202,25 +268,25 @@ jobs:
           retention-days: 90
 
       - name: Publish GitHub Release
-        id: release
-        continue-on-error: true
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: Quicki ${{ steps.version.outputs.tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          make_latest: "true"
           body: |
+            <!-- quicki-version-code: ${{ steps.version.outputs.code }} -->
+            <!-- quicki-version-name: ${{ steps.version.outputs.name }} -->
+            <!-- quicki-force-update: ${{ github.event.inputs.force_update || 'false' }} -->
             ${{ github.event.inputs.release_notes || 'New Quicki APK built automatically on push.' }}
 
             - **Version:** `${{ steps.version.outputs.name }}` (build `${{ steps.version.outputs.code }}`)
+            - **Firebase:** `${{ steps.firebase.outputs.status }}`
             - **Signing:** `${{ steps.signing.outputs.build_variant }}`
             - **Commit:** `${{ github.sha }}`
           files: dist/${{ steps.version.outputs.apk_name }}
-          make_latest: "true"
-
-      - name: Warn if Release permission missing
-        if: steps.release.outcome == 'failure'
-        run: |
-          echo "::warning::APK built and uploaded to Actions Artifacts, but creating the GitHub Release failed. Enable Settings -> Actions -> General -> Workflow permissions -> Read and write permissions, then re-run."
 
       - name: Trigger real-time Firestore update prompt (optional)
         env:
@@ -234,8 +300,7 @@ jobs:
           FORCE_UPDATE: ${{ github.event.inputs.force_update || 'false' }}
         run: |
           if [[ -z "${FIREBASE_SERVICE_ACCOUNT_JSON:-}" ]]; then
-            echo "FIREBASE_SERVICE_ACCOUNT_JSON not set; skipping automatic Firestore update prompt."
-            echo "Update config/app in the Firebase Console to notify users in real time."
+            echo "FIREBASE_SERVICE_ACCOUNT_JSON not set; installed apps will still detect this release automatically via GitHub Releases API."
             exit 0
           fi
           npm install --no-save firebase-admin
@@ -270,8 +335,9 @@ jobs:
           });
           EOF
 
-      - name: Clean up temporary keystores
+      - name: Clean up temporary secrets & keystores
         if: always()
         run: |
           rm -f "${{ github.workspace }}/my-upload-key.jks"
           rm -f "${{ github.workspace }}/debug.keystore"
+          rm -f "${{ github.workspace }}/.env"

@@ -186,13 +186,12 @@ fun QuantityStepper(
         Surface(
             modifier = modifier
                 .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(50))
                 .clickable(enabled = maxStock > 0, onClick = onAdd)
                 .testTag("${testTagPrefix}_add"),
-            color = if (maxStock > 0) Color.White else MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(10.dp),
-            shadowElevation = if (maxStock > 0) 2.dp else 0.dp,
-            border = BorderStroke(1.dp, if (maxStock > 0) GroceryPrimary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline)
+            color = if (maxStock > 0) accent.tint else accent.surfaceSoft,
+            shape = RoundedCornerShape(50),
+            border = BorderStroke(1.dp, if (maxStock > 0) accent.primary.copy(alpha = 0.4f) else accent.border)
         ) {
             Box(
                 modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
@@ -201,15 +200,15 @@ fun QuantityStepper(
                 Text(
                     text = if (maxStock > 0) "ADD" else "OUT",
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = if (maxStock > 0) GroceryPrimary else accent.textMuted
+                    color = if (maxStock > 0) accent.primary else accent.textMuted
                 )
             }
         }
     } else {
         Surface(
             modifier = modifier,
-            color = GroceryPrimary,
-            shape = RoundedCornerShape(10.dp),
+            color = accent.primary,
+            shape = RoundedCornerShape(50),
             shadowElevation = 2.dp
         ) {
             Row(
@@ -257,66 +256,43 @@ fun StickyCartBar(
     modifier: Modifier = Modifier,
     availableCoins: Long = 50L
 ) {
+    val accent = LocalQuickiAccent.current
     AnimatedVisibility(
         visible = !cart.empty,
-        enter = slideInVertically { it } + fadeIn(),
-        exit = slideOutVertically { it } + fadeOut(),
+        enter = slideInVertically(tween(200)) { it } + fadeIn(tween(200)),
+        exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(200)),
         modifier = modifier
     ) {
-        Surface(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(50))
+                .background(accent.primaryGradient)
                 .clickable(onClick = onOpenCart)
-                .testTag("sticky_cart_bar"),
-            color = GroceryPrimary,
-            shape = RoundedCornerShape(16.dp),
-            shadowElevation = 8.dp
+                .testTag("sticky_cart_bar")
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${cart.itemCount} item${if (cart.itemCount > 1) "s" else ""} • ${formatRupees(cart.payableTotal(config, availableCoins))}",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color.White
-                    )
-                    Text(
-                        text = cart.storeName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.88f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Surface(
-                    color = Color.White.copy(alpha = 0.18f),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Text(
-                            text = "View Cart",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
-                        )
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = "Open cart",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
+                Text(
+                    text = "View Cart · ${cart.itemCount} item${if (cart.itemCount > 1) "s" else ""} · ${formatRupees(cart.payableTotal(config, availableCoins))}",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "Open cart",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -407,14 +383,12 @@ fun EmptyStateView(
         )
         if (!actionLabel.isNullOrBlank() && onAction != null) {
             Spacer(Modifier.height(18.dp))
-            Button(
+            PrimaryButton(
+                text = actionLabel,
                 onClick = onAction,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
-                modifier = Modifier.testTag("empty_state_action")
-            ) {
-                Text(actionLabel)
-            }
+                testTag = "empty_state_action",
+                modifier = Modifier.fillMaxWidth(0.72f)
+            )
         }
     }
 }
@@ -451,15 +425,13 @@ fun ErrorStateView(
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(16.dp))
-        Button(
+        PrimaryButton(
+            text = "Retry",
             onClick = onRetry,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.testTag("error_retry_button")
-        ) {
-            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text("Retry")
-        }
+            leadingIcon = Icons.Filled.Refresh,
+            testTag = "error_retry_button",
+            modifier = Modifier.fillMaxWidth(0.6f)
+        )
     }
 }
 

@@ -63,7 +63,7 @@ import com.example.data.model.UserProfile
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ListLoadingSkeleton
-import com.example.ui.components.QuickiTopBar
+import com.example.ui.components.TopBar
 import com.example.ui.theme.DealAmber
 import com.example.ui.theme.FoodDark
 import com.example.ui.theme.FoodPrimary
@@ -97,10 +97,10 @@ fun RewardsAndReferralScreen(
             .fillMaxSize()
             .background(accent.background)
     ) {
-        QuickiTopBar(
-            title = "Quicki Coins & Referrals",
-            subtitle = "Earn on every order & invite friends",
-            onBack = onBack
+        TopBar(
+            title = "Offers & Rewards",
+            onBack = onBack,
+            showBottomDivider = true
         )
 
         LazyColumn(

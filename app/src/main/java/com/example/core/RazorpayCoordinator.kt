@@ -52,7 +52,7 @@ object RazorpayCoordinator {
                 put("description", description.take(120))
                 put("currency", "INR")
                 put("amount", paise)
-                put("theme", JSONObject().put("color", "#E23744"))
+                put("theme", JSONObject().put("color", "#FF7A0F"))
                 val prefill = JSONObject()
                 if (customerName.isNotBlank()) prefill.put("name", customerName)
                 if (customerEmail.isNotBlank()) prefill.put("email", customerEmail)

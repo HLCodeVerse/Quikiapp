@@ -31,21 +31,18 @@ import androidx.compose.material.icons.filled.HomeRepairService
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalGroceryStore
 import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,22 +72,23 @@ import com.example.data.model.StoreItem
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
+import com.example.ui.components.AddButton
+import com.example.ui.components.LocationPickerSheet
 import com.example.ui.components.OfferPill
-import com.example.ui.components.QuantityStepper
+import com.example.ui.components.PrimaryButton
+import com.example.ui.components.QtyStepper
 import com.example.ui.components.RatingBadge
 import com.example.ui.components.StoreVisualTile
 import com.example.ui.components.VegIndicator
-import androidx.compose.material3.minimumInteractiveComponentSize
 import com.example.ui.theme.FoodPrimary
-import com.example.ui.theme.FoodTint
 import com.example.ui.theme.GroceryPrimary
-import com.example.ui.theme.GroceryTint
 import com.example.ui.theme.LocalQuickiAccent
-import com.example.ui.theme.OfferGold
 import com.example.ui.theme.OfferGoldText
 import com.example.ui.theme.OfferGoldTint
+import com.example.ui.theme.PriceTextStyle
+import com.example.ui.theme.QuickiRadius
+import com.example.ui.theme.QuickiSpacing
 import com.example.ui.theme.ServicesPrimary
-import com.example.ui.theme.ServicesTint
 
 @Composable
 fun HomeScreen(
@@ -107,6 +105,7 @@ fun HomeScreen(
     demoMode: Boolean,
     onSelectVertical: (Vertical) -> Unit,
     onOpenAddresses: () -> Unit,
+    onSavePickedLocation: ((label: String, streetLine: String, landmark: String, city: String, pincode: String) -> Unit)? = null,
     onOpenRewards: () -> Unit = {},
     onOpenSearch: () -> Unit,
     onOpenNotifications: () -> Unit,
@@ -128,139 +127,142 @@ fun HomeScreen(
     val accent = LocalQuickiAccent.current
     val favStores = userProfile?.favoriteStoreIds.orEmpty()
     val favItems = userProfile?.favoriteItemKeys.orEmpty()
-    val addressLine = userProfile?.defaultAddressText?.takeIf { it.isNotBlank() } ?: "Add your delivery address"
+
+    // Extract locality cleanly from saved address (never hardcoded Bengaluru)
+    val addressLine = userProfile?.defaultAddressText?.takeIf { it.isNotBlank() } ?: "Set delivery address"
+    val localityTitle = remember(addressLine) {
+        if (addressLine == "Set delivery address") {
+            addressLine
+        } else {
+            val parts = addressLine.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            if (parts.size >= 2) parts.last().substringBefore("-").trim() else parts.first().take(24)
+        }
+    }
+
     var detailPair by remember { mutableStateOf<Pair<Store, StoreItem>?>(null) }
     var pureVegOnly by remember { mutableStateOf(false) }
-
-    val storesList = (storesState as? UiState.Success)?.data.orEmpty()
-    val foodCount = remember(storesList) { storesList.count { it.vertical == Vertical.FOOD.name }.coerceAtLeast(5) }
-    val groceryItemsCount = remember(allItemsState) {
-        (allItemsState as? UiState.Success)?.data?.count { it.vertical == Vertical.GROCERY.name }?.coerceAtLeast(24) ?: 24
-    }
-    val prosCount = remember(providersState) {
-        (providersState as? UiState.Success)?.data?.size?.coerceAtLeast(12) ?: 12
-    }
+    var showLocationPicker by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(accent.background)
+            .background(Color.White)
     ) {
-        // Sticky Top Location Header + Separate Mini-App Top Tabs (Food | Grocery | Services)
-        Surface(
-            color = Color.White,
-            shadowElevation = 2.dp
+        // Minimal IMAGE 2 top bar: orange pin + locality chevron + coins pill + bell with red dot
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color.White)
+                .padding(top = 6.dp)
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp, top = 2.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Row(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            if (onSavePickedLocation != null) showLocationPicker = true else onOpenAddresses()
+                        }
+                        .padding(vertical = 6.dp)
+                        .testTag("home_address_bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.LocationOn,
+                        contentDescription = "Location",
+                        tint = accent.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = localityTitle,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = accent.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "Change address",
+                        tint = accent.textPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                // Compact coins wallet badge
+                Surface(
+                    shape = RoundedCornerShape(QuickiRadius.pill),
+                    color = OfferGoldTint,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(QuickiRadius.pill))
+                        .clickable(onClick = onOpenRewards)
+                        .testTag("home_coins_pill")
                 ) {
                     Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(onClick = onOpenAddresses)
-                            .padding(vertical = 4.dp)
-                            .testTag("home_address_bar"),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = accent.primary.copy(alpha = 0.14f),
-                            modifier = Modifier.size(36.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.LocationOn, contentDescription = "Delivery address", tint = accent.primary, modifier = Modifier.size(19.dp))
-                            }
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "Delivering to",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = accent.textPrimary
-                                )
-                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp), tint = accent.primary)
-                            }
-                            Text(
-                                text = addressLine,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = accent.textMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = OfferGoldTint,
-                        border = BorderStroke(1.dp, OfferGold.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(50))
-                            .clickable(onClick = onOpenRewards)
-                            .testTag("home_coins_pill")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(Icons.Filled.Stars, contentDescription = "Quicki Coins", tint = OfferGoldText, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = (userProfile?.coinsBalance ?: 50L).toString(),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                color = OfferGoldText
-                            )
-                        }
-                    }
-
-                    IconButton(onClick = onOpenFavorites, modifier = Modifier.testTag("home_favorites_button")) {
-                        Icon(Icons.Filled.FavoriteBorder, contentDescription = "Favourites", tint = accent.textPrimary)
-                    }
-                    Box {
-                        IconButton(onClick = onOpenNotifications, modifier = Modifier.testTag("home_notifications_button")) {
-                            Icon(Icons.Filled.Notifications, contentDescription = "Notifications", tint = accent.textPrimary)
-                        }
-                        if (unreadNotifications > 0) {
-                            Surface(
-                                color = FoodPrimary,
-                                shape = CircleShape,
-                                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(16.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = unreadNotifications.coerceAtMost(9).toString(),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White
-                                    )
-                                }
-                            }
-                        }
+                        Icon(
+                            Icons.Filled.Stars,
+                            contentDescription = "Quicki Coins",
+                            tint = OfferGoldText,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = (userProfile?.coinsBalance ?: 50L).toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = OfferGoldText
+                        )
                     }
                 }
 
-                TopMiniAppTabs(
-                    selected = activeVertical,
-                    foodStat = "24m • $foodCount Kitchens",
-                    groceryStat = "12m • $groceryItemsCount SKUs",
-                    servicesStat = "$prosCount Pros • 4.8★",
-                    onSelect = onSelectVertical
-                )
-                HorizontalDivider(color = accent.border)
+                Box {
+                    IconButton(
+                        onClick = onOpenNotifications,
+                        modifier = Modifier.testTag("home_notifications_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsNone,
+                            contentDescription = "Notifications",
+                            tint = accent.textPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    if (unreadNotifications > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 11.dp, end = 12.dp)
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(accent.danger)
+                        )
+                    }
+                }
             }
+
+            // Compact Food / Grocery / Services segmented control
+            VerticalSegmentedControl(
+                selected = activeVertical,
+                onSelect = onSelectVertical,
+                modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 4.dp)
+            )
+            Spacer(Modifier.height(6.dp))
         }
 
-        // Mini-Application Body: Switching Top Tabs Loads a Complete Separate App Experience
+        // Mini-Application Body: Switching Top Tabs Loads Each Accent Flow
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AnimatedContent(
                 targetState = activeVertical,
-                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
                 label = "mini_app_host"
             ) { vertical ->
                 when (vertical) {
@@ -336,92 +338,93 @@ fun HomeScreen(
             }
         )
     }
+
+    if (showLocationPicker && onSavePickedLocation != null) {
+        LocationPickerSheet(
+            initialAddressText = userProfile?.defaultAddressText,
+            onDismiss = { showLocationPicker = false },
+            onOpenSavedAddresses = onOpenAddresses,
+            onConfirmLocation = { picked ->
+                onSavePickedLocation(
+                    picked.label,
+                    picked.streetLine,
+                    picked.landmark,
+                    picked.city,
+                    picked.pincode
+                )
+                showLocationPicker = false
+            }
+        )
+    }
 }
 
-private data class MiniAppTabMeta(
-    val vertical: Vertical,
-    val title: String,
-    val stat: String,
-    val icon: androidx.compose.ui.graphics.vector.ImageVector,
-    val activeColor: Color,
-    val activeTint: Color
-)
-
 @Composable
-private fun TopMiniAppTabs(
+private fun VerticalSegmentedControl(
     selected: Vertical,
-    foodStat: String,
-    groceryStat: String,
-    servicesStat: String,
-    onSelect: (Vertical) -> Unit
+    onSelect: (Vertical) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val tabs = listOf(
-        MiniAppTabMeta(Vertical.FOOD, stringResource(R.string.tab_food), foodStat, Icons.Filled.Restaurant, FoodPrimary, FoodTint),
-        MiniAppTabMeta(Vertical.GROCERY, stringResource(R.string.tab_grocery), groceryStat, Icons.Filled.LocalGroceryStore, GroceryPrimary, GroceryTint),
-        MiniAppTabMeta(Vertical.SERVICES, stringResource(R.string.tab_services), servicesStat, Icons.Filled.HomeRepairService, ServicesPrimary, ServicesTint)
+    val accent = LocalQuickiAccent.current
+    val items = listOf(
+        Triple(Vertical.FOOD, stringResource(R.string.tab_food), Icons.Filled.Restaurant to FoodPrimary),
+        Triple(Vertical.GROCERY, stringResource(R.string.tab_grocery), Icons.Filled.LocalGroceryStore to GroceryPrimary),
+        Triple(Vertical.SERVICES, stringResource(R.string.tab_services), Icons.Filled.HomeRepairService to ServicesPrimary)
     )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Surface(
+        color = accent.surfaceSoft,
+        shape = RoundedCornerShape(QuickiRadius.pill),
+        modifier = modifier.fillMaxWidth()
     ) {
-        tabs.forEach { tab ->
-            val isSelected = selected == tab.vertical
-            val containerColor by animateColorAsState(
-                targetValue = if (isSelected) tab.activeTint else Color(0xFFF6F6F9),
-                animationSpec = tween(220),
-                label = "tab_bg_${tab.vertical.name}"
-            )
-            val contentColor by animateColorAsState(
-                targetValue = if (isSelected) tab.activeColor else Color(0xFF4F5362),
-                animationSpec = tween(220),
-                label = "tab_fg_${tab.vertical.name}"
-            )
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = containerColor,
-                border = if (isSelected) BorderStroke(1.5.dp, tab.activeColor.copy(alpha = 0.45f)) else null,
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable { onSelect(tab.vertical) }
-                    .testTag("vertical_tab_${tab.vertical.name}")
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 0.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+        Row(
+            modifier = Modifier.padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            items.forEach { (vertical, label, iconAndColor) ->
+                val (icon, brandColor) = iconAndColor
+                val isSelected = selected == vertical
+                val bg by animateColorAsState(
+                    targetValue = if (isSelected) Color.White else Color.Transparent,
+                    animationSpec = tween(200),
+                    label = "seg_bg_${vertical.name}"
+                )
+                val fg by animateColorAsState(
+                    targetValue = if (isSelected) brandColor else accent.textMuted,
+                    animationSpec = tween(200),
+                    label = "seg_fg_${vertical.name}"
+                )
+                Surface(
+                    shape = RoundedCornerShape(QuickiRadius.pill),
+                    color = bg,
+                    shadowElevation = if (isSelected) 2.dp else 0.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(QuickiRadius.pill))
+                        .clickable { onSelect(vertical) }
+                        .testTag("vertical_tab_${vertical.name}")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 6.dp)
                     ) {
-                        Icon(tab.icon, contentDescription = tab.title, tint = contentColor, modifier = Modifier.size(16.dp))
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = fg,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
                         Text(
-                            text = tab.title,
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                             ),
-                            color = contentColor,
-                            maxLines = 1
+                            color = fg,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = tab.stat,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (isSelected) tab.activeColor.copy(alpha = 0.88f) else Color(0xFF7B8090),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(0.55f)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
-                            .background(if (isSelected) tab.activeColor else Color.Transparent)
-                    )
                 }
             }
         }
@@ -443,27 +446,31 @@ fun HomeItemPriceCard(
     } else 0
 
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(QuickiRadius.card),
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, accent.border),
+        border = BorderStroke(1.dp, accent.divider),
         elevation = CardDefaults.cardElevation(0.dp),
         modifier = Modifier
-            .width(172.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .width(156.dp)
+            .clip(RoundedCornerShape(QuickiRadius.card))
             .clickable(onClick = onOpenDetail)
             .testTag("home_item_${item.id}")
     ) {
-        Column(modifier = Modifier.padding(11.dp)) {
-            Box(modifier = Modifier.fillMaxWidth().height(76.dp)) {
+        Column(modifier = Modifier.padding(8.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp)
+            ) {
                 StoreVisualTile(
                     imageKey = item.imageKey ?: store?.imageKey ?: "food_curry",
-                    accentHex = store?.accentHex ?: if (item.veg) "#0B7A43" else "#D93A24",
+                    accentHex = store?.accentHex ?: "#FF7A0F",
                     iconSize = 26.dp,
-                    cornerRadius = 12.dp,
+                    cornerRadius = QuickiRadius.image,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(modifier = Modifier.align(Alignment.TopStart).padding(6.dp)) {
-                    VegIndicator(veg = item.veg, size = 14.dp)
+                    VegIndicator(veg = item.veg, size = 13.dp)
                 }
                 if (pctOff >= 10) {
                     OfferPill(
@@ -475,44 +482,55 @@ fun HomeItemPriceCard(
             Spacer(Modifier.height(8.dp))
             Text(
                 text = item.name,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = accent.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = store?.name ?: item.category,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = accent.textMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.height(6.dp))
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Text(
-                    text = formatRupees(item.price),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = accent.textPrimary
-                )
-                if (item.mrp > item.price) {
+                Column {
                     Text(
-                        text = formatRupees(item.mrp),
-                        style = MaterialTheme.typography.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
-                        color = accent.textMuted
+                        text = formatRupees(item.price),
+                        style = PriceTextStyle,
+                        color = accent.textPrimary
+                    )
+                    if (item.mrp > item.price) {
+                        Text(
+                            text = formatRupees(item.mrp),
+                            style = MaterialTheme.typography.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
+                            color = accent.textMuted
+                        )
+                    }
+                }
+                if (qtyInCart > 0) {
+                    QtyStepper(
+                        quantity = qtyInCart,
+                        maxQuantity = item.stock.toInt(),
+                        onDecrement = onDecrement,
+                        onIncrement = onAdd,
+                        testTagPrefix = "home_qty_${item.id}"
+                    )
+                } else {
+                    AddButton(
+                        onClick = onAdd,
+                        enabled = item.stock > 0L,
+                        contentDescription = "Add ${item.name}",
+                        testTag = "home_qty_${item.id}_add"
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            QuantityStepper(
-                quantity = qtyInCart,
-                maxStock = item.stock.toInt(),
-                onAdd = onAdd,
-                onRemove = onDecrement,
-                modifier = Modifier.fillMaxWidth(),
-                testTagPrefix = "home_qty_${item.id}"
-            )
         }
     }
 }
@@ -530,20 +548,20 @@ fun StoreSummaryCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(QuickiRadius.card))
             .clickable(onClick = onClick)
             .testTag("store_card_${store.id}"),
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(QuickiRadius.card),
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, accent.border),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        border = BorderStroke(1.dp, accent.divider),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column {
-            Box(modifier = Modifier.fillMaxWidth().height(134.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().height(138.dp)) {
                 StoreVisualTile(
                     imageKey = store.imageKey,
                     accentHex = store.accentHex,
-                    iconSize = 44.dp,
+                    iconSize = 40.dp,
                     cornerRadius = 0.dp,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -554,7 +572,7 @@ fun StoreSummaryCard(
                             Brush.verticalGradient(
                                 0.0f to Color.Black.copy(alpha = 0.14f),
                                 0.6f to Color.Transparent,
-                                1.0f to Color.Black.copy(alpha = 0.48f)
+                                1.0f to Color.Black.copy(alpha = 0.52f)
                             )
                         )
                 )
@@ -567,7 +585,7 @@ fun StoreSummaryCard(
                             Icon(
                                 imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                 contentDescription = "Favourite ${store.name}",
-                                tint = if (isFavorite) FoodPrimary else accent.textPrimary,
+                                tint = if (isFavorite) accent.danger else accent.textPrimary,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -587,9 +605,9 @@ fun StoreSummaryCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Filled.AccessTime, contentDescription = null, modifier = Modifier.size(13.dp), tint = GroceryPrimary)
+                            Icon(Icons.Filled.AccessTime, contentDescription = null, modifier = Modifier.size(13.dp), tint = accent.primary)
                             Text(
-                                text = "${store.etaMinutes} mins • ${String.format("%.1f", store.distanceKm)} km",
+                                text = "${store.etaMinutes} mins · ${String.format("%.1f", store.distanceKm)} km",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = accent.textPrimary
                             )
@@ -612,7 +630,8 @@ fun StoreSummaryCard(
                     }
                     Text(
                         text = store.name,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = accent.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -635,8 +654,8 @@ fun StoreSummaryCard(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (minItemPrice != null) "Items from ${formatRupees(minItemPrice)}" else "${formatRupees(store.costForTwo)} for two",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        text = if (minItemPrice != null) "From ${formatRupees(minItemPrice)}" else "${formatRupees(store.costForTwo)} for two",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
                         color = accent.primary
                     )
                 }
@@ -655,12 +674,12 @@ fun ProviderSummaryCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(QuickiRadius.card))
             .clickable(onClick = onClick)
             .testTag("provider_card_${provider.id}"),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(QuickiRadius.card),
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, accent.border),
+        border = BorderStroke(1.dp, accent.divider),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
@@ -671,7 +690,7 @@ fun ProviderSummaryCard(
                 imageKey = provider.imageKey ?: provider.serviceType.lowercase(),
                 accentHex = provider.accentHex,
                 iconSize = 28.dp,
-                cornerRadius = 14.dp,
+                cornerRadius = QuickiRadius.image,
                 modifier = Modifier.size(72.dp)
             )
             Spacer(Modifier.width(12.dp))
@@ -679,7 +698,7 @@ fun ProviderSummaryCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = provider.name,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -689,7 +708,7 @@ fun ProviderSummaryCard(
                     }
                 }
                 Text(
-                    text = "${provider.serviceTypeLabel} • ${provider.experienceYears} yrs exp",
+                    text = "${provider.serviceTypeLabel} · ${provider.experienceYears} yrs exp",
                     style = MaterialTheme.typography.bodySmall,
                     color = accent.textMuted
                 )
@@ -701,12 +720,12 @@ fun ProviderSummaryCard(
                     RatingBadge(rating = provider.rating, compact = true)
                     Text(
                         text = "Starts ${formatRupees(provider.priceStart)}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
                         color = ServicesPrimary
                     )
                     Text(
-                        text = "• ${provider.etaMinutes}m ETA",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "· ${provider.etaMinutes}m ETA",
+                        style = MaterialTheme.typography.bodySmall,
                         color = accent.textMuted
                     )
                 }
@@ -719,10 +738,10 @@ fun ProviderSummaryCard(
 fun SeedPromptCard(isSeeding: Boolean, onSeedDemo: () -> Unit) {
     val accent = LocalQuickiAccent.current
     Card(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(QuickiRadius.card),
         colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.25f)),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
+        border = BorderStroke(1.dp, accent.divider),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp)
     ) {
         Column(
             modifier = Modifier.padding(22.dp),
@@ -737,26 +756,18 @@ fun SeedPromptCard(isSeeding: Boolean, onSeedDemo: () -> Unit) {
             Text("Catalog is empty", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Load Quicki demo data with 5 restaurants, 3 grocery stores (64 items), 12 service pros, 3 banners & 2 coupons.",
+                "Load Quicki kitchens, grocery stores, service pros, banners & coupons.",
                 style = MaterialTheme.typography.bodySmall,
                 color = accent.textMuted
             )
-            Spacer(Modifier.height(14.dp))
-            Button(
+            Spacer(Modifier.height(16.dp))
+            PrimaryButton(
+                text = if (isSeeding) "Seeding catalog..." else "Load Demo Catalog",
                 onClick = onSeedDemo,
                 enabled = !isSeeding,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
-                modifier = Modifier.testTag("home_seed_button")
-            ) {
-                if (isSeeding) {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Color.White, strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Seeding catalog...")
-                } else {
-                    Text("Seed Demo Data")
-                }
-            }
+                loading = isSeeding,
+                testTag = "home_seed_button"
+            )
         }
     }
 }

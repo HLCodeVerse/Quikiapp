@@ -2,7 +2,9 @@ package com.example.ui.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.GitHubReleaseUpdateChecker
 import com.example.core.QuickiPrefsDataStore
+import com.example.core.RemoteAppRelease
 import com.example.core.friendlyFirestoreMessage
 import com.example.core.safeEnum
 import com.example.data.model.Address
@@ -118,9 +120,17 @@ class QuickiViewModel(
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
-    val config: StateFlow<AppConfig> = repository.observeConfig()
-        .catch { emit(AppConfig()) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AppConfig())
+    private val _githubRelease = MutableStateFlow<RemoteAppRelease?>(null)
+
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
+
+    val config: StateFlow<AppConfig> = combine(
+        repository.observeConfig().catch { emit(AppConfig()) },
+        _githubRelease
+    ) { remoteConfig, ghRelease ->
+        GitHubReleaseUpdateChecker.mergeWithConfig(remoteConfig, ghRelease)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), AppConfig())
 
     val userProfile: StateFlow<UiState<UserProfile?>> =
         repository.observeUserProfile(currentUserId).asUiState("Could not load profile.")
@@ -273,6 +283,33 @@ class QuickiViewModel(
             }
         }
         startDemoModeAutoAdvancer()
+        checkForUpdates(manual = false)
+    }
+
+    fun checkForUpdates(
+        manual: Boolean = true,
+        onResult: ((hasUpdate: Boolean) -> Unit)? = null
+    ) {
+        if (_isCheckingUpdate.value) return
+        _isCheckingUpdate.value = true
+        viewModelScope.launch {
+            val latest = runCatching { GitHubReleaseUpdateChecker.fetchLatestRelease() }.getOrNull()
+            if (latest != null) {
+                _githubRelease.value = latest
+            }
+            val merged = GitHubReleaseUpdateChecker.mergeWithConfig(config.value, latest)
+            val currentCode = com.example.BuildConfig.VERSION_CODE.toLong()
+            val hasUpdate = merged.latestVersionCode > currentCode
+            if (manual && !hasUpdate) {
+                if (latest == null) {
+                    emitMessage("Could not reach GitHub Releases. Quicki v${com.example.BuildConfig.VERSION_NAME} is currently installed.")
+                } else {
+                    emitMessage("Quicki v${com.example.BuildConfig.VERSION_NAME} (build $currentCode) is up to date.")
+                }
+            }
+            onResult?.invoke(hasUpdate)
+            _isCheckingUpdate.value = false
+        }
     }
 
     private fun persistCartAsync() {

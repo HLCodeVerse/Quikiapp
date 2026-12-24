@@ -1369,25 +1369,27 @@ class QuickiRepository(
 
     suspend fun seedDemoData(): Result<Unit> = localStore?.reseedCatalog() ?: runFirestoreWrite(OperationType.WRITE, "seed") {
         requireUid()
+        val cfgRef = db.collection("config").document("app")
+        val existingCfg = cfgRef.get().await()
         // Batch 1: config, banners, coupons, providers, stores
         val b1 = db.batch()
-        b1.set(
-            db.collection("config").document("app"),
-            mapOf(
-                "deliveryFee" to 25L,
-                "freeDeliveryAbove" to 299L,
-                "platformFee" to 5L,
-                "demoMode" to true,
-                "latestVersionCode" to 1L,
-                "minVersionCode" to 1L,
-                "latestVersionName" to "1.0",
-                "updateTitle" to "Update Available",
-                "updateMessage" to "You're on the latest version of Quicki.",
-                "updateUrl" to "",
-                "forceUpdate" to false,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
+        val cfgData = mutableMapOf<String, Any>(
+            "deliveryFee" to 25L,
+            "freeDeliveryAbove" to 299L,
+            "platformFee" to 5L,
+            "demoMode" to true,
+            "updatedAt" to FieldValue.serverTimestamp()
         )
+        if (!existingCfg.exists()) {
+            cfgData["latestVersionCode"] = 1L
+            cfgData["minVersionCode"] = 1L
+            cfgData["latestVersionName"] = "1.0"
+            cfgData["updateTitle"] = "Update Available"
+            cfgData["updateMessage"] = "You're on the latest version of Quicki."
+            cfgData["updateUrl"] = ""
+            cfgData["forceUpdate"] = false
+        }
+        b1.set(cfgRef, cfgData, com.google.firebase.firestore.SetOptions.merge())
         for (banner in QuickiSeedData.banners) {
             b1.set(
                 db.collection("banners").document(banner.id),
@@ -1562,11 +1564,13 @@ class QuickiRepository(
                 }
                 val newRef = userRef.collection("addresses").document(safeId)
                 val makeDefault = addr.defaultAddress && !hasCloudDefault && migratedDefaultAddrId == null
+                val cleanPin = addr.pincode.trim().take(12)
+                val inferredCity = com.example.core.inferRegionFromPin(cleanPin)?.suggestedCity.orEmpty()
                 val payload = hashMapOf<String, Any>(
                     "label" to (if (addr.label in listOf("Home", "Work", "Other")) addr.label else "Home"),
                     "fullAddress" to cleanFull,
-                    "city" to addr.city.trim().ifBlank { "Bengaluru" }.take(80),
-                    "pincode" to addr.pincode.trim().ifBlank { "560001" }.take(12),
+                    "city" to addr.city.trim().ifBlank { inferredCity }.ifBlank { "India" }.take(80),
+                    "pincode" to cleanPin,
                     "defaultAddress" to makeDefault,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()

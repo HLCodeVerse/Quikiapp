@@ -23,10 +23,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.HomeRepairService
 import androidx.compose.material.icons.filled.LocationOn
@@ -35,15 +35,14 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Verified
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
@@ -58,10 +57,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.formatRupees
 import com.example.core.nextBookingDates
@@ -74,18 +75,22 @@ import com.example.data.model.ServiceProvider
 import com.example.data.model.ServiceType
 import com.example.data.model.UiState
 import com.example.data.seed.QuickiSeedData
+import com.example.ui.components.BillSummary
 import com.example.ui.components.CategoryThumbnailImage
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ListLoadingSkeleton
-import com.example.ui.components.OfferPill
-import com.example.ui.components.QuickiTopBar
+import com.example.ui.components.PrimaryButton
 import com.example.ui.components.RatingBadge
+import com.example.ui.components.SecondaryButton
 import com.example.ui.components.StoreVisualTile
+import com.example.ui.components.TopBar
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.OfferGold
-import com.example.ui.theme.GroceryPrimary
-import com.example.ui.theme.GroceryTint
+import com.example.ui.theme.QuickiRadius
+import com.example.ui.theme.QuickiSpacing
+import com.example.ui.theme.ServicesPrimary
+import com.example.ui.theme.ServicesTint
 
 @Composable
 fun ServicesTypesScreen(
@@ -93,11 +98,11 @@ fun ServicesTypesScreen(
     onSelectType: (ServiceType) -> Unit
 ) {
     val accent = LocalQuickiAccent.current
-    Column(modifier = Modifier.fillMaxSize().background(accent.background)) {
-        QuickiTopBar(title = "Local Services", subtitle = "Choose a verified home pro category", onBack = onBack)
+    Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+        TopBar(title = "Home Services", onBack = onBack, showBottomDivider = true)
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(QuickiSpacing.screenHorizontal),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -105,32 +110,54 @@ fun ServicesTypesScreen(
                 val pkgs = QuickiSeedData.packagesForService(type)
                 val minPrice = pkgs.minOfOrNull { it.price } ?: 199
                 Card(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(QuickiRadius.card),
                     colors = CardDefaults.cardColors(containerColor = Color.White),
-                    border = BorderStroke(1.dp, accent.border),
+                    border = BorderStroke(1.dp, accent.divider),
                     elevation = CardDefaults.cardElevation(0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(QuickiRadius.card))
                         .clickable { onSelectType(type) }
                         .testTag("service_type_${type.name}")
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        CategoryThumbnailImage(
-                            imageKey = type.name.lowercase(),
-                            contentDescription = type.label,
-                            cornerRadius = 16.dp,
-                            modifier = Modifier.size(64.dp)
-                        )
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(QuickiRadius.image),
+                            color = ServicesTint,
+                            modifier = Modifier.size(68.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                CategoryThumbnailImage(
+                                    imageKey = type.name.lowercase(),
+                                    contentDescription = type.label,
+                                    cornerRadius = 12.dp,
+                                    modifier = Modifier.size(58.dp)
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(12.dp))
-                        Text(type.label, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = type.label,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = accent.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Spacer(Modifier.height(4.dp))
-                        Text(type.subtitle, style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                        Text(
+                            text = type.subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = accent.textMuted,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            minLines = 2
+                        )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "Starts ${formatRupees(minPrice)} • ${pkgs.size} options",
+                            text = "Starts ${formatRupees(minPrice)} · ${pkgs.size} options",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = GroceryPrimary
+                            color = ServicesPrimary,
+                            maxLines = 1
                         )
                     }
                 }
@@ -149,8 +176,8 @@ fun ProvidersListScreen(
     onRetry: () -> Unit
 ) {
     val accent = LocalQuickiAccent.current
-    Column(modifier = Modifier.fillMaxSize().background(accent.background)) {
-        QuickiTopBar(title = serviceType.label, subtitle = serviceType.subtitle, onBack = onBack)
+    Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+        TopBar(title = serviceType.label, onBack = onBack, showBottomDivider = true)
         when (providersState) {
             is UiState.Loading -> ListLoadingSkeleton(3)
             is UiState.Error -> ErrorStateView(providersState.message, onRetry)
@@ -161,7 +188,7 @@ fun ProvidersListScreen(
                     EmptyStateView(
                         icon = Icons.Filled.HomeRepairService,
                         title = "No pros available yet",
-                        subtitle = "Seed demo data from Profile to load ${serviceType.label} specialists."
+                        subtitle = "Check back soon or load demo data from Profile for ${serviceType.label} pros."
                     )
                 } else {
                     LazyColumn(
@@ -171,12 +198,12 @@ fun ProvidersListScreen(
                         if (pkgs.isNotEmpty()) {
                             item {
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = GroceryTint,
-                                    border = BorderStroke(1.dp, GroceryPrimary.copy(alpha = 0.28f)),
+                                    shape = RoundedCornerShape(QuickiRadius.card),
+                                    color = ServicesTint,
+                                    border = BorderStroke(1.dp, ServicesPrimary.copy(alpha = 0.25f)),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .clip(RoundedCornerShape(QuickiRadius.card))
                                         .clickable(onClick = onOpenPackages)
                                         .testTag("providers_rate_card_banner")
                                 ) {
@@ -187,9 +214,9 @@ fun ProvidersListScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "Inspect ${serviceType.label} Rate Card",
+                                                text = "View ${serviceType.label} Rate Card",
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                color = GroceryPrimary
+                                                color = ServicesPrimary
                                             )
                                             Text(
                                                 text = "${pkgs.size} fixed-price tasks starting ${formatRupees(pkgs.minOf { it.price })}",
@@ -197,7 +224,17 @@ fun ProvidersListScreen(
                                                 color = accent.textMuted
                                             )
                                         }
-                                        OfferPill("PACKAGES")
+                                        Surface(
+                                            color = ServicesPrimary,
+                                            shape = RoundedCornerShape(QuickiRadius.pill)
+                                        ) {
+                                            Text(
+                                                text = "PACKAGES",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -247,60 +284,68 @@ fun ProviderDetailAndBookingScreen(
         onDateChanged(selectedDate.dateKey)
     }
 
-    val serviceCharge = selectedPackage?.price ?: provider.priceStart.toInt()
-    val estimatedTotal = serviceCharge + provider.visitingFee.toInt() + config.platformFee.toInt()
+    val serviceCharge = (selectedPackage?.price?.toLong() ?: provider.priceStart)
+    val estimatedTotal = serviceCharge + provider.visitingFee + config.platformFee
 
-    Column(modifier = Modifier.fillMaxSize().background(accent.background)) {
-        QuickiTopBar(title = provider.name, subtitle = provider.serviceTypeLabel, onBack = onBack)
+    Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
+        TopBar(title = "Service Booking", onBack = onBack, showBottomDivider = true)
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             LazyColumn(
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(top = 12.dp, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Provider Profile Card
+                // Provider header
                 item {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        border = BorderStroke(1.dp, accent.border),
-                        elevation = CardDefaults.cardElevation(0.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                StoreVisualTile(
-                                    imageKey = provider.imageKey ?: provider.serviceType.lowercase(),
-                                    accentHex = provider.accentHex,
-                                    iconSize = 32.dp,
-                                    cornerRadius = 16.dp,
-                                    modifier = Modifier.size(72.dp)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(provider.name, style = MaterialTheme.typography.titleLarge)
-                                        if (provider.verified) {
-                                            Icon(Icons.Filled.Verified, contentDescription = "Verified", tint = GroceryPrimary, modifier = Modifier.size(18.dp))
-                                        }
-                                    }
-                                    Text("${provider.serviceTypeLabel} • ${provider.experienceYears} years experience", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
-                                    Spacer(Modifier.height(6.dp))
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        RatingBadge(provider.rating, compact = true)
-                                        Text("${provider.reviewCount} reviews", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                    Column(modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            StoreVisualTile(
+                                imageKey = provider.imageKey ?: provider.serviceType.lowercase(),
+                                accentHex = provider.accentHex ?: "#4F46E5",
+                                iconSize = 30.dp,
+                                cornerRadius = QuickiRadius.image,
+                                modifier = Modifier.size(72.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                    Text(
+                                        text = provider.name,
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = accent.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (provider.verified) {
+                                        Icon(Icons.Filled.Verified, contentDescription = "Verified", tint = ServicesPrimary, modifier = Modifier.size(18.dp))
                                     }
                                 }
+                                Text(
+                                    text = "${provider.serviceTypeLabel} · ${provider.experienceYears} yrs experience",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accent.textMuted
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    RatingBadge(provider.rating, compact = true)
+                                    Text("${provider.reviewCount} reviews", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                                }
                             }
-                            if (!provider.bio.isNullOrBlank()) {
-                                Text(provider.bio, style = MaterialTheme.typography.bodyMedium, color = accent.textMuted)
-                            }
+                        }
+                        if (!provider.bio.isNullOrBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Text(provider.bio, style = MaterialTheme.typography.bodyMedium, color = accent.textMuted)
+                        }
+                        if (provider.skills.isNotEmpty()) {
+                            Spacer(Modifier.height(10.dp))
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 provider.skills.forEach { skill ->
-                                    Surface(color = GroceryTint, shape = RoundedCornerShape(50)) {
+                                    Surface(color = ServicesTint, shape = RoundedCornerShape(QuickiRadius.pill)) {
                                         Text(
                                             text = skill,
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = GroceryPrimary,
+                                            color = ServicesPrimary,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                         )
                                     }
@@ -308,59 +353,62 @@ fun ProviderDetailAndBookingScreen(
                             }
                         }
                     }
+                    HorizontalDivider(color = accent.divider, thickness = 6.dp)
                 }
 
-                // Sub-service / Rate Card Selection
+                // Service package list
                 if (packages.isNotEmpty()) {
                     item {
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            border = BorderStroke(1.dp, accent.border),
-                            elevation = CardDefaults.cardElevation(0.dp)
+                        Column(
+                            modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text("Select Service Subcategory / Rate", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                                packages.forEach { pkg ->
-                                    val isSel = selectedPackage?.id == pkg.id
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (isSel) GroceryTint else accent.background,
-                                        border = BorderStroke(1.dp, if (isSel) GroceryPrimary else accent.border),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable {
-                                                selectedPackage = if (isSel) null else pkg
-                                                if (!isSel) {
-                                                    notes = "Task: ${pkg.name} (${formatRupees(pkg.price)})"
-                                                }
+                            Text(
+                                text = "Select Service",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textPrimary
+                            )
+                            packages.forEach { pkg ->
+                                val isSel = selectedPackage?.id == pkg.id
+                                Surface(
+                                    shape = RoundedCornerShape(QuickiRadius.image),
+                                    color = if (isSel) ServicesTint else Color.White,
+                                    border = BorderStroke(if (isSel) 1.5.dp else 1.dp, if (isSel) ServicesPrimary else accent.divider),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(QuickiRadius.image))
+                                        .clickable {
+                                            selectedPackage = if (isSel) null else pkg
+                                            if (!isSel) {
+                                                notes = "Task: ${pkg.name} (${formatRupees(pkg.price)})"
                                             }
-                                            .testTag("booking_pkg_${pkg.id}")
+                                        }
+                                        .testTag("booking_pkg_${pkg.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = pkg.name,
-                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                    color = if (isSel) GroceryPrimary else accent.textPrimary
-                                                )
-                                                Text(
-                                                    text = "${pkg.categoryTag} • ${pkg.durationMins} mins",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = accent.textMuted
-                                                )
-                                            }
-                                            Spacer(Modifier.width(8.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = pkg.name,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (isSel) ServicesPrimary else accent.textPrimary
+                                            )
+                                            Text(
+                                                text = "${pkg.categoryTag} · ${pkg.durationMins} mins",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = accent.textMuted
+                                            )
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             Column(horizontalAlignment = Alignment.End) {
                                                 Text(
                                                     text = formatRupees(pkg.price),
                                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = GroceryPrimary
+                                                    color = ServicesPrimary
                                                 )
                                                 if (pkg.mrp > pkg.price) {
                                                     Text(
@@ -370,196 +418,182 @@ fun ProviderDetailAndBookingScreen(
                                                     )
                                                 }
                                             }
+                                            if (isSel) {
+                                                Icon(Icons.Filled.CheckCircle, contentDescription = "Selected", tint = ServicesPrimary, modifier = Modifier.size(20.dp))
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
+                        HorizontalDivider(color = accent.divider, thickness = 6.dp)
                     }
                 }
 
-                // Date Picker
+                // Date chips & time slots
                 item {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        border = BorderStroke(1.dp, accent.border),
-                        elevation = CardDefaults.cardElevation(0.dp)
+                    Column(
+                        modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Filled.CalendarToday, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
-                                Text("Select Date", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                            }
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(dateOptions) { opt ->
-                                    val isSel = selectedDate.dateKey == opt.dateKey
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (isSel) GroceryPrimary else accent.background,
-                                        border = BorderStroke(1.dp, if (isSel) GroceryPrimary else accent.border),
-                                        modifier = Modifier
-                                            .width(68.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable { selectedDate = opt }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Filled.CalendarToday, contentDescription = null, tint = ServicesPrimary, modifier = Modifier.size(18.dp))
+                            Text("Select Date", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(dateOptions) { opt ->
+                                val isSel = selectedDate.dateKey == opt.dateKey
+                                Surface(
+                                    shape = RoundedCornerShape(QuickiRadius.image),
+                                    color = if (isSel) ServicesPrimary else accent.surfaceSoft,
+                                    modifier = Modifier
+                                        .width(66.dp)
+                                        .clip(RoundedCornerShape(QuickiRadius.image))
+                                        .clickable { selectedDate = opt }
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 10.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Column(
-                                            modifier = Modifier.padding(vertical = 10.dp),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Text(opt.dayShort, style = MaterialTheme.typography.labelSmall, color = if (isSel) Color.White.copy(alpha = 0.85f) else accent.textMuted)
-                                            Spacer(Modifier.height(2.dp))
-                                            Text(opt.dayNumber, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = if (isSel) Color.White else accent.textPrimary)
-                                        }
+                                        Text(opt.dayShort, style = MaterialTheme.typography.labelSmall, color = if (isSel) Color.White.copy(alpha = 0.85f) else accent.textMuted)
+                                        Spacer(Modifier.height(2.dp))
+                                        Text(opt.dayNumber, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = if (isSel) Color.White else accent.textPrimary)
                                     }
                                 }
                             }
                         }
-                    }
-                }
 
-                // Atomic Slot Picker
-                item {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        border = BorderStroke(1.dp, accent.border),
-                        elevation = CardDefaults.cardElevation(0.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Filled.Schedule, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
-                                Text("Select Time Slot", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                                if (loadingSlots) {
-                                    Spacer(Modifier.width(8.dp))
-                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = GroceryPrimary)
-                                }
+                        Spacer(Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Filled.Schedule, contentDescription = null, tint = ServicesPrimary, modifier = Modifier.size(18.dp))
+                            Text("Select Time Slot", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                            if (loadingSlots) {
+                                Spacer(Modifier.width(8.dp))
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = ServicesPrimary)
                             }
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                DEFAULT_SERVICE_SLOTS.forEach { slot ->
-                                    val isLocked = slot in lockedSlots
-                                    val isSel = selectedSlot == slot && !isLocked
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
+                        }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            DEFAULT_SERVICE_SLOTS.forEach { slot ->
+                                val isLocked = slot in lockedSlots
+                                val isSel = selectedSlot == slot && !isLocked
+                                Surface(
+                                    shape = RoundedCornerShape(QuickiRadius.pill),
+                                    color = when {
+                                        isLocked -> accent.surfaceSoft
+                                        isSel -> ServicesPrimary
+                                        else -> Color.White
+                                    },
+                                    border = BorderStroke(1.dp, when {
+                                        isLocked -> accent.divider
+                                        isSel -> ServicesPrimary
+                                        else -> accent.divider
+                                    }),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(QuickiRadius.pill))
+                                        .clickable(enabled = !isLocked) { selectedSlot = slot }
+                                        .testTag("slot_$slot")
+                                ) {
+                                    Text(
+                                        text = if (isLocked) "$slot (Booked)" else slot,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                         color = when {
-                                            isLocked -> accent.background
-                                            isSel -> GroceryPrimary
-                                            else -> Color.White
+                                            isLocked -> accent.textMuted
+                                            isSel -> Color.White
+                                            else -> accent.textPrimary
                                         },
-                                        border = BorderStroke(1.dp, when {
-                                            isLocked -> accent.border
-                                            isSel -> GroceryPrimary
-                                            else -> accent.border
-                                        }),
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable(enabled = !isLocked) { selectedSlot = slot }
-                                            .testTag("slot_$slot")
-                                    ) {
-                                        Text(
-                                            text = if (isLocked) "$slot (Booked)" else slot,
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = when {
-                                                isLocked -> accent.textMuted
-                                                isSel -> Color.White
-                                                else -> accent.textPrimary
-                                            },
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                                        )
-                                    }
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                    )
                                 }
                             }
-                            OutlinedTextField(
-                                value = notes,
-                                onValueChange = { notes = it.take(300) },
-                                label = { Text("Describe the issue or instructions (optional)") },
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            )
                         }
+                        OutlinedTextField(
+                            value = notes,
+                            onValueChange = { notes = it.take(300) },
+                            placeholder = { Text("Describe the issue or instructions (optional)") },
+                            shape = RoundedCornerShape(QuickiRadius.input),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = accent.surfaceSoft,
+                                unfocusedContainerColor = accent.surfaceSoft,
+                                focusedBorderColor = ServicesPrimary,
+                                unfocusedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
+                    HorizontalDivider(color = accent.divider, thickness = 6.dp)
                 }
 
-                // Service Address Card (Inline prompt so booking never silently blocks)
+                // Service Address
                 item {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        border = BorderStroke(1.dp, if (addressText.isBlank()) accent.error.copy(alpha = 0.45f) else accent.border),
-                        elevation = CardDefaults.cardElevation(0.dp)
+                    Column(
+                        modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Filled.LocationOn, contentDescription = null, tint = ServicesPrimary, modifier = Modifier.size(18.dp))
+                                Text("Service Address", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                            }
+                            TextButton(onClick = onAddAddress) {
+                                Text(if (addressText.isBlank()) "+ Add" else "Change", color = ServicesPrimary, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (addressText.isBlank()) {
+                            SecondaryButton(
+                                text = "Add Service Address to Book",
+                                onClick = onAddAddress,
+                                testTag = "booking_add_address_button"
+                            )
+                        } else {
+                            Text(addressText, style = MaterialTheme.typography.bodyMedium, color = accent.textPrimary)
+                        }
+                    }
+                    HorizontalDivider(color = accent.divider, thickness = 6.dp)
+                }
+
+                // Price summary & Payment
+                item {
+                    Column(
+                        modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Price Summary", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                        BillSummary(
+                            itemTotal = serviceCharge.toInt(),
+                            deliveryFee = provider.visitingFee.toInt(),
+                            platformFee = config.platformFee.toInt(),
+                            grandTotal = estimatedTotal.toInt()
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text("Payment Method", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                        PaymentMethod.entries.forEach { method ->
+                            val icon = when (method) {
+                                PaymentMethod.CASH_ON_DELIVERY -> Icons.Filled.Payments
+                                PaymentMethod.UPI_ON_DELIVERY -> Icons.Filled.QrCode2
+                                PaymentMethod.RAZORPAY -> Icons.Filled.CreditCard
+                            }
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { paymentMethod = method }
+                                    .padding(vertical = 4.dp)
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Filled.LocationOn, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
-                                    Text("Service Address", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                                }
-                                TextButton(onClick = onAddAddress) {
-                                    Text(if (addressText.isBlank()) "+ Add" else "Change", color = GroceryPrimary, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            if (addressText.isBlank()) {
-                                OutlinedButton(
-                                    onClick = onAddAddress,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth().testTag("booking_add_address_button")
-                                ) {
-                                    Text("Add Service Address to Book")
-                                }
-                            } else {
-                                Text(addressText, style = MaterialTheme.typography.bodyMedium, color = accent.textPrimary)
-                            }
-                        }
-                    }
-                }
-
-                // Payment & Fees
-                item {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
-                        border = BorderStroke(1.dp, accent.border),
-                        elevation = CardDefaults.cardElevation(0.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            BillRow(
-                                label = selectedPackage?.name ?: "Starting Service Charge",
-                                value = formatRupees(serviceCharge)
-                            )
-                            BillRow("Visiting Fee", if (provider.visitingFee == 0L) "FREE" else formatRupees(provider.visitingFee))
-                            BillRow("Platform Fee", formatRupees(config.platformFee))
-                            BillRow("Estimated Total", formatRupees(estimatedTotal), bold = true)
-                            Spacer(Modifier.height(6.dp))
-                            PaymentMethod.entries.forEach { method ->
-                                val icon = when (method) {
-                                    PaymentMethod.CASH_ON_DELIVERY -> Icons.Filled.Payments
-                                    PaymentMethod.UPI_ON_DELIVERY -> Icons.Filled.QrCode2
-                                    PaymentMethod.RAZORPAY -> Icons.Filled.CreditCard
-                                }
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { paymentMethod = method }.padding(vertical = 4.dp)
-                                ) {
-                                    RadioButton(
-                                        selected = paymentMethod == method,
-                                        onClick = { paymentMethod = method },
-                                        colors = RadioButtonDefaults.colors(selectedColor = GroceryPrimary)
-                                    )
-                                    Icon(
-                                        icon,
-                                        contentDescription = null,
-                                        tint = accent.textMuted,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(method.label, style = MaterialTheme.typography.bodyMedium)
-                                        Text(method.subtitle, style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
-                                    }
+                                RadioButton(
+                                    selected = paymentMethod == method,
+                                    onClick = { paymentMethod = method },
+                                    colors = RadioButtonDefaults.colors(selectedColor = ServicesPrimary)
+                                )
+                                Icon(icon, contentDescription = null, tint = ServicesPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(method.label, style = MaterialTheme.typography.bodyMedium, color = accent.textPrimary)
+                                    Text(method.subtitle, style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
                                 }
                             }
                         }
@@ -569,61 +603,54 @@ fun ProviderDetailAndBookingScreen(
                 // Customer Reviews
                 if (reviewsState is UiState.Success && reviewsState.data.isNotEmpty()) {
                     item {
-                        Text("Customer Reviews (${reviewsState.data.size})", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                        HorizontalDivider(color = accent.divider, thickness = 6.dp)
+                        Text(
+                            text = "Customer Reviews (${reviewsState.data.size})",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp)
+                        )
                     }
                     items(reviewsState.data, key = { it.id }) { rev ->
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White),
-                            border = BorderStroke(1.dp, accent.border),
-                            elevation = CardDefaults.cardElevation(0.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 8.dp)
                         ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(rev.userName, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
-                                    Icon(Icons.Filled.Star, contentDescription = null, tint = OfferGold, modifier = Modifier.size(14.dp))
-                                    Text(rev.rating.toString(), style = MaterialTheme.typography.labelSmall)
-                                }
-                                if (!rev.comment.isNullOrBlank()) {
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(rev.comment, style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
-                                }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(rev.userName, style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                                Icon(Icons.Filled.Star, contentDescription = null, tint = OfferGold, modifier = Modifier.size(14.dp))
+                                Text(rev.rating.toString(), style = MaterialTheme.typography.labelSmall)
                             }
+                            if (!rev.comment.isNullOrBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(rev.comment, style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            HorizontalDivider(color = accent.divider)
                         }
                     }
                 }
             }
 
+            // Pinned bottom Confirm Booking button
             Surface(
                 color = Color.White,
-                shadowElevation = 8.dp,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .shadow(12.dp, RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
             ) {
-                Button(
+                PrimaryButton(
+                    text = if (selectedSlot == null) "Select a time slot" else "Confirm Booking · ${formatRupees(estimatedTotal)}",
+                    enabled = !isCreatingBooking && selectedSlot != null && addressText.isNotBlank(),
+                    loading = isCreatingBooking,
                     onClick = {
-                        val slot = selectedSlot ?: return@Button
+                        val slot = selectedSlot ?: return@PrimaryButton
                         onBookSlot(selectedDate.dateKey, selectedDate.fullLabel, slot, notes, paymentMethod, selectedPackage?.price?.toLong())
                     },
-                    enabled = !isCreatingBooking && selectedSlot != null && addressText.isNotBlank(),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = GroceryPrimary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
-                        .height(54.dp)
-                        .testTag("confirm_booking_button")
-                ) {
-                    if (isCreatingBooking) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text("Locking slot...")
-                    } else {
-                        Text(
-                            text = if (selectedSlot == null) "Select a time slot" else "Book ${selectedSlot} • ${formatRupees(estimatedTotal)}",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
-                        )
-                    }
-                }
+                    testTag = "confirm_booking_button",
+                    modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp)
+                )
             }
         }
     }
