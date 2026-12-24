@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CreditCard
@@ -572,6 +573,7 @@ fun ProviderDetailAndBookingScreen(
                         Text("Payment Method", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                         PaymentMethod.entries.forEach { method ->
                             val icon = when (method) {
+                                PaymentMethod.WALLET -> Icons.Filled.AccountBalanceWallet
                                 PaymentMethod.CASH_ON_DELIVERY -> Icons.Filled.Payments
                                 PaymentMethod.UPI_ON_DELIVERY -> Icons.Filled.QrCode2
                                 PaymentMethod.RAZORPAY -> Icons.Filled.CreditCard

@@ -7,7 +7,6 @@ import android.location.Geocoder
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,10 +29,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AltRoute
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,12 +67,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.example.core.OsmRouteResult
+import com.example.core.OsmRoutingService
 import com.example.core.QuickiNotificationHelper
 import com.example.core.inferRegionFromPin
 import com.example.ui.theme.LocalQuickiAccent
@@ -81,14 +86,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
-import java.io.File
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
 import java.util.Locale
 import kotlin.coroutines.resume
 
@@ -123,7 +129,8 @@ fun LocationPickerSheet(
     initialAddressText: String? = null,
     onDismiss: () -> Unit,
     onConfirmLocation: (PickedLocationResult) -> Unit,
-    onOpenSavedAddresses: (() -> Unit)? = null
+    onOpenSavedAddresses: (() -> Unit)? = null,
+    initialShowRoute: Boolean = false
 ) {
     val accent = LocalQuickiAccent.current
     val context = LocalContext.current
@@ -140,6 +147,14 @@ fun LocationPickerSheet(
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
     var centerPoint by remember { mutableStateOf(initialCenter) }
     var moveCounter by remember { mutableIntStateOf(0) }
+    var mapLayer by remember { mutableStateOf(QuickiMapLayer.VOYAGER) }
+
+    var showRoute by remember { mutableStateOf(initialShowRoute) }
+    var isFetchingRoute by remember { mutableStateOf(false) }
+    var activeRoute by remember { mutableStateOf<OsmRouteResult?>(null) }
+    var routeOrigin by remember { mutableStateOf<GeoPoint?>(null) }
+    val routeLineRef = remember { mutableStateOf<Polyline?>(null) }
+    val originMarkerRef = remember { mutableStateOf<Marker?>(null) }
 
     var searchQuery by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
@@ -212,6 +227,37 @@ fun LocationPickerSheet(
         searchResults = forwardGeocodeQuery(context, q)
         isSearching = false
         showSearchResults = true
+    }
+
+    // Live OSRM driving route from user GPS (or nearby Quicki hub fallback) to pinned address
+    LaunchedEffect(showRoute, moveCounter, hasLocationPermission) {
+        if (!showRoute) {
+            activeRoute = null
+            routeOrigin = null
+            return@LaunchedEffect
+        }
+        delay(350)
+        isFetchingRoute = true
+        val dest = centerPoint
+        val gps = if (hasLocationPermission) readLastKnownGeoPoint(context) else null
+        val origin = if (gps != null && OsmRoutingService.haversineKm(gps, dest) > 0.15) {
+            gps
+        } else {
+            // Anchor ~1.8 km southwest of destination for instant route preview when GPS matches pin or is unavailable
+            GeoPoint(dest.latitude - 0.012, dest.longitude - 0.014)
+        }
+        routeOrigin = origin
+        val fetched = OsmRoutingService.fetchDrivingRoute(origin, dest)
+        activeRoute = fetched
+        isFetchingRoute = false
+        mapViewRef?.let { map ->
+            if (fetched.points.size >= 2) {
+                runCatching {
+                    val box = BoundingBox.fromGeoPoints(fetched.points)
+                    map.zoomToBoundingBox(box, true, 96)
+                }
+            }
+        }
     }
 
     ModalBottomSheet(
@@ -329,23 +375,29 @@ fun LocationPickerSheet(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                // Real OpenStreetMap MapView
+                // Real OpenStreetMap MapView with multi-layer free tiles & live OSRM routing overlay
                 AndroidView(
                     factory = { ctx ->
-                        Configuration.getInstance().apply {
-                            userAgentValue = ctx.packageName
-                            osmdroidBasePath = File(ctx.cacheDir, "osmdroid")
-                            osmdroidTileCache = File(ctx.cacheDir, "osmdroid/tiles")
-                        }
+                        ensureOsmConfig(ctx)
                         MapView(ctx).apply {
-                            setTileSource(CartoVoyagerTiles)
+                            setTileSource(mapLayer.tileSource())
+                            setUseDataConnection(true)
                             setMultiTouchControls(true)
                             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
                             isTilesScaledToDpi = true
-                            minZoomLevel = 5.0
+                            minZoomLevel = 4.0
                             maxZoomLevel = 19.0
                             controller.setZoom(15.5)
                             controller.setCenter(initialCenter)
+
+                            val routePoly = Polyline(this).apply {
+                                outlinePaint.color = accent.primary.toArgb()
+                                outlinePaint.strokeWidth = 12f
+                                outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                                outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+                            }
+                            overlays.add(routePoly)
+                            routeLineRef.value = routePoly
 
                             addMapListener(object : MapListener {
                                 override fun onScroll(event: ScrollEvent?): Boolean {
@@ -362,17 +414,117 @@ fun LocationPickerSheet(
                                     return false
                                 }
                             })
+                            onResume()
                             mapViewRef = this
                         }
+                    },
+                    update = { map ->
+                        if (map.tileProvider.tileSource.name() != mapLayer.tileSource().name()) {
+                            map.setTileSource(mapLayer.tileSource())
+                        }
+                        val poly = routeLineRef.value
+                        val pts = activeRoute?.points.orEmpty()
+                        poly?.apply {
+                            outlinePaint.color = accent.primary.toArgb()
+                            setPoints(if (showRoute) pts else emptyList())
+                        }
+                        val orig = routeOrigin
+                        if (showRoute && orig != null) {
+                            val existing = originMarkerRef.value
+                            if (existing == null) {
+                                val marker = Marker(map).apply {
+                                    position = orig
+                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                                    title = if (hasLocationPermission) "Your Location" else "Nearby Hub"
+                                }
+                                map.overlays.add(marker)
+                                originMarkerRef.value = marker
+                            } else {
+                                existing.position = orig
+                                existing.setVisible(true)
+                            }
+                        } else {
+                            originMarkerRef.value?.setVisible(false)
+                        }
+                        map.invalidate()
                     },
                     modifier = Modifier.fillMaxSize()
                 )
 
                 DisposableEffect(Unit) {
-                    mapViewRef?.onResume()
                     onDispose {
                         mapViewRef?.onPause()
                         mapViewRef?.onDetach()
+                    }
+                }
+
+                // Top-end free map layer switcher (Voyager / OSM / Light)
+                Surface(
+                    onClick = { mapLayer = mapLayer.next() },
+                    shape = RoundedCornerShape(QuickiRadius.pill),
+                    color = Color.White.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("loc_picker_layer_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Layers,
+                            contentDescription = "Switch map layer",
+                            tint = accent.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = mapLayer.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = accent.textPrimary
+                        )
+                    }
+                }
+
+                // Floating live Route summary pill when routing is active
+                if (showRoute) {
+                    Surface(
+                        shape = RoundedCornerShape(QuickiRadius.pill),
+                        color = Color(0xFF161616).copy(alpha = 0.92f),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                            .testTag("loc_picker_route_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AltRoute,
+                                contentDescription = null,
+                                tint = Color(0xFFFFB066),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            val badgeText = when {
+                                isFetchingRoute -> "Calculating route..."
+                                activeRoute != null -> {
+                                    val r = activeRoute!!
+                                    "${String.format(Locale.US, "%.1f km", r.distanceKm)} • ~${r.durationMinutes} min"
+                                }
+                                else -> "Route active"
+                            }
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White
+                            )
+                        }
                     }
                 }
 
@@ -409,51 +561,123 @@ fun LocationPickerSheet(
                     )
                 }
 
-                // Floating "Use Current GPS" button
-                Surface(
-                    onClick = {
-                        if (hasLocationPermission) {
-                            val loc = readLastKnownGeoPoint(context)
-                            if (loc != null) {
-                                centerPoint = loc
-                                mapViewRef?.controller?.animateTo(loc, 16.0, 550L)
-                                moveCounter++
-                            }
-                        } else {
-                            gpsLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(QuickiRadius.pill),
-                    color = Color.White,
-                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
-                    shadowElevation = 6.dp,
+                // Floating controls row: Use Current GPS + Route toggle + External Directions
+                Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = 14.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("loc_picker_gps_button")
+                        .padding(horizontal = 12.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        onClick = {
+                            if (hasLocationPermission) {
+                                val loc = readLastKnownGeoPoint(context)
+                                if (loc != null) {
+                                    centerPoint = loc
+                                    mapViewRef?.controller?.animateTo(loc, 16.0, 550L)
+                                    moveCounter++
+                                }
+                            } else {
+                                gpsLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(QuickiRadius.pill),
+                        color = Color.White,
+                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("loc_picker_gps_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.MyLocation,
-                            contentDescription = "Use current GPS location",
-                            tint = accent.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (hasLocationPermission) "Use current location" else "Enable GPS location",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = accent.primary
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MyLocation,
+                                contentDescription = "Use current GPS location",
+                                tint = accent.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = if (hasLocationPermission) "GPS" else "Enable GPS",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = accent.primary
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { showRoute = !showRoute },
+                        shape = RoundedCornerShape(QuickiRadius.pill),
+                        color = if (showRoute) accent.primary else Color.White,
+                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("loc_picker_route_toggle")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AltRoute,
+                                contentDescription = "Show driving route",
+                                tint = if (showRoute) Color.White else accent.primary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Text(
+                                text = if (showRoute) "Hide Route" else "Route",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (showRoute) Color.White else accent.primary
+                            )
+                        }
+                    }
+
+                    if (showRoute) {
+                        Surface(
+                            onClick = {
+                                OsmRoutingService.openExternalNavigation(
+                                    context = context,
+                                    destLat = centerPoint.latitude,
+                                    destLon = centerPoint.longitude,
+                                    label = resolved?.title ?: "Selected Location"
+                                )
+                            },
+                            shape = RoundedCornerShape(QuickiRadius.pill),
+                            color = Color(0xFF161616),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("loc_picker_directions_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Navigation,
+                                    contentDescription = "Turn-by-turn directions",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Go",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = Color.White
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -689,42 +913,72 @@ private suspend fun reverseGeocodePoint(
     lat: Double,
     lng: Double
 ): ResolvedAddress? = withContext(Dispatchers.IO) {
-    if (!Geocoder.isPresent()) return@withContext null
-    runCatching {
-        val geocoder = Geocoder(context, Locale.getDefault())
-        val addresses: List<AndroidAddress> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            suspendCancellableCoroutine { cont ->
-                geocoder.getFromLocation(lat, lng, 1) { list ->
-                    if (cont.isActive) cont.resume(list)
+    val fromAndroid = if (Geocoder.isPresent()) {
+        runCatching {
+            val geocoder = Geocoder(context, Locale.getDefault())
+            val addresses: List<AndroidAddress> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                suspendCancellableCoroutine { cont ->
+                    geocoder.getFromLocation(lat, lng, 1) { list ->
+                        if (cont.isActive) cont.resume(list)
+                    }
                 }
+            } else {
+                @Suppress("DEPRECATION")
+                geocoder.getFromLocation(lat, lng, 1).orEmpty()
             }
-        } else {
-            @Suppress("DEPRECATION")
-            geocoder.getFromLocation(lat, lng, 1).orEmpty()
-        }
-        addresses.firstOrNull()?.toResolvedAddress(lat, lng)
-    }.getOrNull()
+            addresses.firstOrNull()?.toResolvedAddress(lat, lng)
+        }.getOrNull()
+    } else null
+
+    if (fromAndroid != null) return@withContext fromAndroid
+
+    OsmRoutingService.reverseGeocodeNominatim(lat, lng)?.let { place ->
+        ResolvedAddress(
+            title = place.title,
+            subtitle = place.subtitle,
+            streetLine = place.streetLine,
+            city = place.city,
+            pincode = place.pincode,
+            latitude = place.latitude,
+            longitude = place.longitude
+        )
+    }
 }
 
 private suspend fun forwardGeocodeQuery(
     context: Context,
     query: String
 ): List<ResolvedAddress> = withContext(Dispatchers.IO) {
-    if (!Geocoder.isPresent()) return@withContext emptyList()
-    runCatching {
-        val geocoder = Geocoder(context, Locale.getDefault())
-        val addresses: List<AndroidAddress> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            suspendCancellableCoroutine { cont ->
-                geocoder.getFromLocationName(query, 5) { list ->
-                    if (cont.isActive) cont.resume(list)
+    val fromAndroid = if (Geocoder.isPresent()) {
+        runCatching {
+            val geocoder = Geocoder(context, Locale.getDefault())
+            val addresses: List<AndroidAddress> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                suspendCancellableCoroutine { cont ->
+                    geocoder.getFromLocationName(query, 5) { list ->
+                        if (cont.isActive) cont.resume(list)
+                    }
                 }
+            } else {
+                @Suppress("DEPRECATION")
+                geocoder.getFromLocationName(query, 5).orEmpty()
             }
-        } else {
-            @Suppress("DEPRECATION")
-            geocoder.getFromLocationName(query, 5).orEmpty()
-        }
-        addresses.mapNotNull { it.toResolvedAddress(it.latitude, it.longitude) }
-    }.getOrDefault(emptyList())
+            addresses.mapNotNull { it.toResolvedAddress(it.latitude, it.longitude) }
+        }.getOrDefault(emptyList())
+    } else emptyList()
+
+    if (fromAndroid.isNotEmpty()) return@withContext fromAndroid
+
+    OsmRoutingService.searchPlacesNominatim(query, limit = 5).map { place ->
+        ResolvedAddress(
+            title = place.title,
+            subtitle = place.subtitle,
+            streetLine = place.streetLine,
+            city = place.city,
+            pincode = place.pincode,
+            latitude = place.latitude,
+            longitude = place.longitude
+        )
+    }
 }
 
 private fun AndroidAddress.toResolvedAddress(lat: Double, lng: Double): ResolvedAddress {

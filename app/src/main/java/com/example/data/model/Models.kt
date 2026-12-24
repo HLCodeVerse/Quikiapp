@@ -47,6 +47,7 @@ enum class BookingStatus(val label: String, val stepIndex: Int) {
 }
 
 enum class PaymentMethod(val label: String, val subtitle: String) {
+    WALLET("Quicki Wallet", "Instant 1-tap payment from balance"),
     CASH_ON_DELIVERY("Cash on Delivery", "Pay with cash at your doorstep"),
     UPI_ON_DELIVERY("UPI on Delivery", "Scan rider QR code on arrival"),
     RAZORPAY("Pay Online (Razorpay)", "UPI, Cards, Wallets & NetBanking")
@@ -99,6 +100,7 @@ data class UserProfile(
     val favoriteStoreIds: List<String> = emptyList(),
     val favoriteItemKeys: List<String> = emptyList(),
     val coinsBalance: Long = 50L,
+    val walletBalance: Long = 0L,
     val referralCode: String = "",
     val referredBy: String? = null,
     val referralCount: Long = 0L,
@@ -447,3 +449,20 @@ val DEFAULT_SERVICE_SLOTS = listOf(
     "05:00 PM",
     "07:00 PM"
 )
+
+// --- Quicki Wallet Models ---
+
+@Keep
+@IgnoreExtraProperties
+data class WalletTransaction(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val amount: Long = 0L,
+    val type: String = "CREDIT", // CREDIT, DEBIT, REFUND
+    val paymentMethod: String = "TEST_PAY",
+    val paymentId: String? = null,
+    val referenceId: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+

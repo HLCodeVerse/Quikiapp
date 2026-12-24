@@ -30,6 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material3.Card
@@ -61,12 +62,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.R
+import com.example.core.OsmRouteResult
+import com.example.core.OsmRoutingService
 import com.example.core.QuickiNotificationHelper
 import com.example.ui.theme.FoodPrimary
 import com.example.ui.theme.GroceryPrimary
 import com.example.ui.theme.LocalQuickiAccent
 import org.osmdroid.config.Configuration
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.MapTileIndex
@@ -75,6 +79,7 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import java.io.File
+import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -102,7 +107,54 @@ internal val CartoVoyagerTiles = object : OnlineTileSourceBase(
         return "$baseUrl$z/$x/$y.png"
     }
 }
+internal val CartoPositronTiles = object : OnlineTileSourceBase(
+    "CartoPositron",
+    0,
+    19,
+    256,
+    ".png",
+    arrayOf(
+        "https://a.basemaps.cartocdn.com/light_all/",
+        "https://b.basemaps.cartocdn.com/light_all/",
+        "https://c.basemaps.cartocdn.com/light_all/",
+        "https://d.basemaps.cartocdn.com/light_all/"
+    ),
+    "© OpenStreetMap contributors • CARTO"
+) {
+    override fun getTileURLString(pMapTileIndex: Long): String {
+        val z = MapTileIndex.getZoom(pMapTileIndex)
+        val x = MapTileIndex.getX(pMapTileIndex)
+        val y = MapTileIndex.getY(pMapTileIndex)
+        return "$baseUrl$z/$x/$y.png"
+    }
+}
 
+internal enum class QuickiMapLayer(val label: String) {
+    VOYAGER("Voyager"),
+    STREET("OSM"),
+    LIGHT("Light");
+
+    fun tileSource() = when (this) {
+        VOYAGER -> CartoVoyagerTiles
+        STREET -> TileSourceFactory.MAPNIK
+        LIGHT -> CartoPositronTiles
+    }
+
+    fun next(): QuickiMapLayer = entries[(ordinal + 1) % entries.size]
+}
+
+internal fun ensureOsmConfig(context: Context) {
+    Configuration.getInstance().apply {
+        val baseDir = File(context.cacheDir, "osmdroid").apply { mkdirs() }
+        val cacheDir = File(baseDir, "tiles").apply { mkdirs() }
+        if (userAgentValue.isNullOrBlank() || userAgentValue == "osmdroid") {
+            userAgentValue = "QuickiApp/1.0 (${context.packageName}; Android)"
+        }
+        osmdroidBasePath = baseDir
+        osmdroidTileCache = cacheDir
+        isMapViewHardwareAccelerated = true
+    }
+}
 @Composable
 fun LiveTrackingMapCard(
     seedKey: String,
@@ -123,17 +175,39 @@ fun LiveTrackingMapCard(
         mutableStateOf(QuickiNotificationHelper.hasLocationPermission(context))
     }
     var userGpsPoint by remember { mutableStateOf<GeoPoint?>(null) }
+    var showSteps by remember { mutableStateOf(false) }
+    var mapLayer by remember { mutableStateOf(QuickiMapLayer.VOYAGER) }
 
-    val routePoints = remember(seedKey) {
+    val fallbackPoints = remember(seedKey) {
         buildDeterministicBengaluruRoute(seedKey)
     }
-    val originPoint = routePoints.first()
-    val destinationPoint = routePoints.last()
+    val originPoint = fallbackPoints.first()
+    val destinationPoint = fallbackPoints.last()
+
+    var osrmRoute by remember(seedKey) { mutableStateOf<OsmRouteResult?>(null) }
+    val routePoints = osrmRoute?.points?.takeIf { it.size >= 2 } ?: fallbackPoints
+
+    LaunchedEffect(seedKey, originPoint, destinationPoint) {
+        val fetched = OsmRoutingService.fetchDrivingRoute(originPoint, destinationPoint)
+        osrmRoute = fetched
+    }
+
     val riderPoint = remember(routePoints, progress, isCancelled) {
         if (isCancelled) originPoint else interpolateAlongRoute(routePoints, progress.coerceIn(0f, 1f))
     }
 
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
+
+    LaunchedEffect(osrmRoute) {
+        val pts = osrmRoute?.points ?: return@LaunchedEffect
+        val map = mapViewRef ?: return@LaunchedEffect
+        if (pts.size >= 2) {
+            runCatching {
+                val box = BoundingBox.fromGeoPoints(pts)
+                map.zoomToBoundingBox(box, true, 84)
+            }
+        }
+    }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -169,7 +243,7 @@ fun LiveTrackingMapCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(236.dp)
+                    .height(242.dp)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                     .background(Color(0xFFEEF2F6))
             ) {
@@ -182,13 +256,10 @@ fun LiveTrackingMapCard(
 
                 AndroidView(
                     factory = { ctx ->
-                        Configuration.getInstance().apply {
-                            userAgentValue = ctx.packageName
-                            osmdroidBasePath = File(ctx.cacheDir, "osmdroid")
-                            osmdroidTileCache = File(ctx.cacheDir, "osmdroid/tiles")
-                        }
+                        ensureOsmConfig(ctx)
                         MapView(ctx).apply {
-                            setTileSource(CartoVoyagerTiles)
+                            setTileSource(mapLayer.tileSource())
+                            setUseDataConnection(true)
                             setMultiTouchControls(true)
                             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
                             isTilesScaledToDpi = true
@@ -252,10 +323,14 @@ fun LiveTrackingMapCard(
                                     zoomToBoundingBox(box, false, 84)
                                 }
                             }
+                            onResume()
                             mapViewRef = this
                         }
                     },
                     update = { map ->
+                        if (map.tileProvider.tileSource.name() != mapLayer.tileSource().name()) {
+                            map.setTileSource(mapLayer.tileSource())
+                        }
                         routeOverlayRef.value?.setPoints(routePoints)
                         activePathOverlayRef.value?.apply {
                             setPoints(if (isCancelled) emptyList() else routeSlice(routePoints, progress))
@@ -295,10 +370,10 @@ fun LiveTrackingMapCard(
                     }
                 }
 
-                // Top floating ETA badge
+                // Top floating ETA & distance badge
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color(0xFF181A1F).copy(alpha = 0.9f),
+                    color = Color(0xFF181A1F).copy(alpha = 0.92f),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(10.dp)
@@ -314,8 +389,12 @@ fun LiveTrackingMapCard(
                                 .clip(CircleShape)
                                 .background(if (isCancelled) FoodPrimary else GroceryPrimary)
                         )
+                        val routeBadgeText = osrmRoute?.let { r ->
+                            val km = String.format(Locale.US, "%.1f km", r.distanceKm)
+                            if (isCompleted || isCancelled) etaLabel else "$etaLabel • $km"
+                        } ?: etaLabel
                         Text(
-                            text = etaLabel,
+                            text = routeBadgeText,
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White,
                             maxLines = 1
@@ -323,13 +402,64 @@ fun LiveTrackingMapCard(
                     }
                 }
 
-                // Bottom-end map controls: Fit Route & My Location (with runtime GPS permission)
+                // Top-end free map layer switcher (Voyager / OSM / Light)
+                Surface(
+                    onClick = { mapLayer = mapLayer.next() },
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.95f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("tracking_map_layer_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(Icons.Filled.Layers, contentDescription = "Switch map layer", tint = accentColor, modifier = Modifier.size(15.dp))
+                        Text(
+                            text = mapLayer.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color(0xFF181A1F)
+                        )
+                    }
+                }
+
+                // Bottom-end map controls: Navigate, Fit Route & My Location
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    FilledTonalButton(
+                        onClick = {
+                            OsmRoutingService.openExternalNavigation(
+                                context = context,
+                                destLat = destinationPoint.latitude,
+                                destLon = destinationPoint.longitude,
+                                label = destinationLabel
+                            )
+                        },
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = accentColor,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(38.dp)
+                            .testTag("map_navigate_external_button")
+                    ) {
+                        Icon(Icons.Filled.Navigation, contentDescription = "Open external navigation", modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Navigate", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                    }
+
                     FilledTonalButton(
                         onClick = {
                             mapViewRef?.let { map ->
@@ -345,7 +475,10 @@ fun LiveTrackingMapCard(
                             containerColor = Color.White.copy(alpha = 0.95f),
                             contentColor = Color(0xFF181A1F)
                         ),
-                        modifier = Modifier.minimumInteractiveComponentSize().height(38.dp).testTag("map_fit_route_button")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(38.dp)
+                            .testTag("map_fit_route_button")
                     ) {
                         Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Fit delivery route", modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
@@ -373,19 +506,17 @@ fun LiveTrackingMapCard(
                             containerColor = if (hasLocationPermission) GroceryPrimary else Color.White.copy(alpha = 0.95f),
                             contentColor = if (hasLocationPermission) Color.White else accentColor
                         ),
-                        modifier = Modifier.minimumInteractiveComponentSize().height(38.dp).testTag("map_my_location_button")
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .height(38.dp)
+                            .testTag("map_my_location_button")
                     ) {
                         Icon(Icons.Filled.MyLocation, contentDescription = stringResource(R.string.loc_perm_my_location), modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (hasLocationPermission) "GPS On" else stringResource(R.string.loc_perm_my_location),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                        )
                     }
                 }
             }
 
-            // Legend & OpenStreetMap attribution strip
+            // Legend & Turn-by-turn toggle strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -404,19 +535,89 @@ fun LiveTrackingMapCard(
                         tint = accentColor,
                         modifier = Modifier.size(16.dp)
                     )
-                    Text(
-                        text = if (isCompleted) "Arrived at $destinationLabel" else "$originLabel → $destinationLabel",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = accent.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column {
+                        Text(
+                            text = if (isCompleted) "Arrived at $destinationLabel" else "$originLabel → $destinationLabel",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = accent.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val meta = osrmRoute?.let { r ->
+                            val source = if (r.isFallback) "OSM Offline Route" else "OSRM Road Route"
+                            "$source • ${String.format(Locale.US, "%.1f km", r.distanceKm)} • ~${r.durationMinutes} min drive"
+                        } ?: "OpenStreetMap • Calculating route..."
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
-                Text(
-                    text = "OpenStreetMap • Live",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accent.textMuted
-                )
+
+                if (!osrmRoute?.steps.isNullOrEmpty()) {
+                    Surface(
+                        onClick = { showSteps = !showSteps },
+                        shape = RoundedCornerShape(50),
+                        color = accent.tint,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("map_toggle_steps_button")
+                    ) {
+                        Text(
+                            text = if (showSteps) "Hide" else "Steps",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = accentColor,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            if (showSteps) {
+                val steps = osrmRoute?.steps.orEmpty()
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(accent.surfaceSoft)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Turn-by-Turn Route (${steps.size} steps)",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = accent.textPrimary
+                    )
+                    steps.take(6).forEachIndexed { idx, step ->
+                        val distLabel = if (step.distanceMeters >= 1000.0) {
+                            String.format(Locale.US, "%.1f km", step.distanceMeters / 1000.0)
+                        } else {
+                            "${step.distanceMeters.toInt().coerceAtLeast(10)} m"
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${idx + 1}. ${step.instruction}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = accent.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = distLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = accent.textMuted
+                            )
+                        }
+                    }
+                }
             }
         }
     }

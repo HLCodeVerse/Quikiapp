@@ -8,9 +8,15 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
@@ -27,8 +33,10 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -62,6 +71,8 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.BuildConfig
 import com.example.R
+import com.example.core.InAppApkUpdater
+import com.example.core.InAppUpdateState
 import com.example.core.QuickiNotificationHelper
 import com.example.core.QuickiPrefsDataStore
 import com.example.core.RazorpayCoordinator
@@ -92,6 +103,7 @@ import com.example.ui.screens.GroceryStoreScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InfoPageScreen
 import com.example.ui.screens.NotificationsScreen
+import com.example.ui.screens.WalletScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.OrderSuccessScreen
 import com.example.ui.screens.OrderTrackingScreen
@@ -115,7 +127,11 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 
 private object Routes {
     const val HOME = "home"
@@ -141,6 +157,7 @@ private object Routes {
     const val ADDRESSES = "addresses"
     const val NOTIFICATIONS = "notifications"
     const val REWARDS = "rewards"
+    const val WALLET = "wallet"
     const val HELP = "help"
     const val PRIVACY = "privacy"
 }
@@ -156,6 +173,7 @@ private sealed interface PendingRazorpayAction {
         val notes: String,
         val overrideServicePrice: Long?
     ) : PendingRazorpayAction
+    data class WalletTopUpAction(val amount: Long) : PendingRazorpayAction
 }
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -344,6 +362,7 @@ private fun AuthenticatedQuickiApp(
     val bookingsState by vm.bookingsState.collectAsStateWithLifecycle()
     val notificationsState by vm.notificationsState.collectAsStateWithLifecycle()
     val coinTransactionsState by vm.coinTransactionsState.collectAsStateWithLifecycle()
+    val walletTransactionsState by vm.walletTransactionsState.collectAsStateWithLifecycle()
     val recentSearches by vm.recentSearches.collectAsStateWithLifecycle()
     val selectedStoreItems by vm.selectedStoreItems.collectAsStateWithLifecycle()
     val targetReviews by vm.targetReviews.collectAsStateWithLifecycle()
@@ -352,11 +371,12 @@ private fun AuthenticatedQuickiApp(
     val isPlacingOrder by vm.isPlacingOrder.collectAsStateWithLifecycle()
     val isCreatingBooking by vm.isCreatingBooking.collectAsStateWithLifecycle()
     val isSeeding by vm.isSeeding.collectAsStateWithLifecycle()
-    val nowMs by vm.nowMs.collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success)?.data
     val verifiedPhone by vm.verifiedPhone.collectAsStateWithLifecycle()
-    val unreadNotifs = (notificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
+    val unreadNotifs = remember(notificationsState) {
+        (notificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingRazorpay by remember { mutableStateOf<PendingRazorpayAction?>(null) }
 
@@ -368,9 +388,89 @@ private fun AuthenticatedQuickiApp(
     val showUpdateDialog = (hasUpdate && (isForcedUpdate || config.latestVersionCode > dismissedVersionCode)) ||
         (showUpdateManually && hasUpdate)
 
+    val updateStateFlow = remember { MutableStateFlow<InAppUpdateState>(InAppUpdateState.Idle) }
+    val updateState by updateStateFlow.collectAsStateWithLifecycle()
+    var updateDownloadJob by remember { mutableStateOf<Job?>(null) }
+    var pendingInstallApk by remember { mutableStateOf<File?>(null) }
+
+    val installPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val apk = pendingInstallApk
+        if (apk != null && apk.exists()) {
+            if (InAppApkUpdater.canRequestPackageInstalls(context)) {
+                updateStateFlow.value = InAppUpdateState.ReadyToInstall(apk, apk.length())
+                val launched = InAppApkUpdater.installApk(context, apk)
+                if (!launched) {
+                    vm.emitMessage("Could not open Android installer. Tap Install Now to retry.")
+                }
+            } else {
+                updateStateFlow.value = InAppUpdateState.NeedsInstallPermission(apk, apk.length())
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            updateDownloadJob?.cancel()
+            updateDownloadJob = null
+        }
+    }
+
+    val startInAppUpdate: () -> Unit = {
+        val targetUrl = config.updateUrl.trim()
+        if (updateDownloadJob?.isActive != true) {
+            if (!InAppApkUpdater.isDirectApkUrl(targetUrl)) {
+                val opened = openExternalUpdateUrl(context, targetUrl)
+                if (opened) {
+                    vm.emitMessage("Opening release page in browser (no direct APK attached).")
+                } else {
+                    vm.emitMessage("Update link unavailable. Set a valid HTTPS APK URL in config/app.")
+                }
+            } else {
+                val versionLabel = config.latestVersionName.ifBlank { config.latestVersionCode.toString() }
+                updateStateFlow.value = InAppUpdateState.Downloading(0, 0L, -1L)
+                updateDownloadJob = scope.launch {
+                    try {
+                        val result = InAppApkUpdater.downloadApk(
+                            context = context,
+                            rawUrl = targetUrl,
+                            versionLabel = versionLabel,
+                            onState = { next -> updateStateFlow.value = next }
+                        )
+                        result.onSuccess { apkFile ->
+                            pendingInstallApk = apkFile
+                            if (InAppApkUpdater.canRequestPackageInstalls(context)) {
+                                updateStateFlow.value = InAppUpdateState.ReadyToInstall(apkFile, apkFile.length())
+                                val launched = InAppApkUpdater.installApk(context, apkFile)
+                                if (!launched) {
+                                    vm.emitMessage("Download complete. Tap Install Now to open the installer.")
+                                }
+                            } else {
+                                updateStateFlow.value = InAppUpdateState.NeedsInstallPermission(apkFile, apkFile.length())
+                            }
+                        }.onFailure { err ->
+                            updateStateFlow.value = InAppUpdateState.Error(
+                                err.message?.takeIf { it.isNotBlank() } ?: "Could not download the update. Please try again."
+                            )
+                        }
+                    } catch (_: CancellationException) {
+                        updateStateFlow.value = InAppUpdateState.Idle
+                    } finally {
+                        updateDownloadJob = null
+                    }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(vm) {
         vm.snackbar.collect { msg ->
-            snackbarHostState.showSnackbar(msg)
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = msg,
+                duration = SnackbarDuration.Short
+            )
         }
     }
 
@@ -437,6 +537,13 @@ private fun AuthenticatedQuickiApp(
                             }
                         }
                     }
+                    is PendingRazorpayAction.WalletTopUpAction -> {
+                        vm.topUpWallet(
+                            amount = pending.amount,
+                            paymentMethod = "RAZORPAY",
+                            paymentId = res.paymentId
+                        )
+                    }
                 }
             } else {
                 vm.emitMessage(res.errorMessage ?: "Payment cancelled.")
@@ -471,12 +578,45 @@ private fun AuthenticatedQuickiApp(
         else -> Vertical.FOOD
     }
 
-    QuickiTheme(vertical = themeVertical) {
-        val showBottomBar = currentRoute in bottomTabs.map { it.route }
+    val isFullBleedTop = currentRoute == Routes.HOME || currentRoute == Routes.STORE
+
+    QuickiTheme(
+        vertical = themeVertical,
+        useLightStatusBarIcons = isFullBleedTop
+    ) {
+        val showBottomBar = remember(currentRoute) { currentRoute in bottomTabs.map { it.route } }
         val accent = LocalQuickiAccent.current
 
         Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp)
+                        .padding(
+                            bottom = if (!cart.empty && currentRoute != Routes.CART && currentRoute != Routes.CHECKOUT) {
+                                76.dp
+                            } else {
+                                14.dp
+                            }
+                        )
+                ) { data ->
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFF1C1F24),
+                        shadowElevation = 6.dp
+                    ) {
+                        Text(
+                            text = data.visuals.message,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+                        )
+                    }
+                }
+            },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = Color.White,
             bottomBar = {
                 if (showBottomBar) {
                     val activeTabRoute = bottomTabs.firstOrNull { tab ->
@@ -500,11 +640,16 @@ private fun AuthenticatedQuickiApp(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(bottom = innerPadding.calculateBottomPadding())
+                    .then(if (isFullBleedTop) Modifier else Modifier.statusBarsPadding())
             ) {
                 NavHost(
                     navController = navController,
-                    startDestination = Routes.HOME
+                    startDestination = Routes.HOME,
+                    enterTransition = { fadeIn(tween(170)) },
+                    exitTransition = { fadeOut(tween(120)) },
+                    popEnterTransition = { fadeIn(tween(170)) },
+                    popExitTransition = { fadeOut(tween(120)) }
                 ) {
                     composable(Routes.HOME) {
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -517,6 +662,7 @@ private fun AuthenticatedQuickiApp(
                                 storesState = storesState,
                                 allItemsState = allItemsState,
                                 providersState = providersState,
+                                ordersState = ordersState,
                                 cart = cart,
                                 isSeeding = isSeeding,
                                 demoMode = config.demoMode,
@@ -572,7 +718,7 @@ private fun AuthenticatedQuickiApp(
                                 onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                                 onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
                                 onSeedDemo = { vm.seedDemoData() },
-                                onRetry = { vm.emitMessage("Refreshing live catalog...") }
+                                onRetry = {}
                             )
                             StickyCartBar(
                                 cart = cart,
@@ -606,7 +752,7 @@ private fun AuthenticatedQuickiApp(
                                 onDecrementItem = { vm.decrementItemById(it) },
                                 onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                                 onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
-                                onRetry = { vm.emitMessage("Retrying search...") },
+                                onRetry = {},
                                 onBack = { navController.popBackStack() }
                             )
                             StickyCartBar(
@@ -633,7 +779,7 @@ private fun AuthenticatedQuickiApp(
                             onRateBooking = { booking ->
                                 navController.navigate("review/BOOKING/${booking.id}/${booking.providerId}/${Uri.encode(booking.providerName)}")
                             },
-                            onRetry = { vm.emitMessage("Refreshing orders...") }
+                            onRetry = {}
                         )
                     }
 
@@ -677,6 +823,7 @@ private fun AuthenticatedQuickiApp(
                                     restoreState = true
                                 }
                             },
+                            onOpenWallet = { navController.navigate(Routes.WALLET) },
                             onOpenAddresses = { navController.navigate(Routes.ADDRESSES) },
                             onOpenFavorites = { navController.navigate(Routes.FAVOURITES) },
                             onOpenRewards = { navController.navigate(Routes.REWARDS) },
@@ -689,7 +836,6 @@ private fun AuthenticatedQuickiApp(
                                     dismissedVersionCode = 0L
                                     showUpdateManually = true
                                 } else {
-                                    vm.emitMessage("Checking GitHub Releases for updates...")
                                     vm.checkForUpdates(manual = true) { foundUpdate ->
                                         if (foundUpdate) {
                                             dismissedVersionCode = 0L
@@ -739,7 +885,7 @@ private fun AuthenticatedQuickiApp(
                             onDecrementItem = { vm.decrementItemById(it) },
                             onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                             onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
-                            onRetry = { vm.emitMessage("Refreshing items...") }
+                            onRetry = {}
                         )
                     }
 
@@ -768,7 +914,7 @@ private fun AuthenticatedQuickiApp(
                             onAddItem = { store, item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
                             onDecrementItem = { vm.decrementItemById(it) },
                             onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
-                            onRetry = { vm.emitMessage("Refreshing deals...") }
+                            onRetry = {}
                         )
                     }
 
@@ -799,7 +945,7 @@ private fun AuthenticatedQuickiApp(
                             onDecrementItem = { vm.decrementItemById(it) },
                             onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                             onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
-                            onRetry = { vm.emitMessage("Refreshing catalog...") }
+                            onRetry = {}
                         )
                     }
 
@@ -897,6 +1043,7 @@ private fun AuthenticatedQuickiApp(
                             addressesState = addressesState,
                             defaultAddressText = profile?.defaultAddressText,
                             availableCoins = profile?.coinsBalance ?: 50L,
+                            walletBalance = profile?.walletBalance ?: 0L,
                             isPlacingOrder = isPlacingOrder,
                             onBack = { navController.popBackStack() },
                             onAddAddress = { navController.navigate(Routes.ADDRESSES) },
@@ -975,6 +1122,7 @@ private fun AuthenticatedQuickiApp(
                     ) { backStack ->
                         val orderId = backStack.arguments?.getString("orderId").orEmpty()
                         val order = (ordersState as? UiState.Success)?.data?.find { it.id == orderId }
+                        val nowMs by vm.nowMs.collectAsStateWithLifecycle()
                         OrderTrackingScreen(
                             order = order,
                             demoMode = config.demoMode,
@@ -996,6 +1144,7 @@ private fun AuthenticatedQuickiApp(
                     ) { backStack ->
                         val bookingId = backStack.arguments?.getString("bookingId").orEmpty()
                         val booking = (bookingsState as? UiState.Success)?.data?.find { it.id == bookingId }
+                        val nowMs by vm.nowMs.collectAsStateWithLifecycle()
                         BookingTrackingScreen(
                             booking = booking,
                             demoMode = config.demoMode,
@@ -1052,7 +1201,7 @@ private fun AuthenticatedQuickiApp(
                             onBack = { navController.popBackStack() },
                             onOpenPackages = { navController.navigate("service_packages/${serviceType.name}") },
                             onSelectProvider = { navController.navigate("provider/${it.id}") },
-                            onRetry = { vm.emitMessage("Refreshing professionals...") }
+                            onRetry = {}
                         )
                     }
 
@@ -1154,7 +1303,7 @@ private fun AuthenticatedQuickiApp(
                             },
                             onSetDefault = { vm.setDefaultAddress(it) },
                             onDeleteAddress = { vm.deleteAddress(it) },
-                            onRetry = { vm.emitMessage("Reloading addresses...") }
+                            onRetry = {}
                         )
                     }
 
@@ -1163,7 +1312,7 @@ private fun AuthenticatedQuickiApp(
                             notificationsState = notificationsState,
                             onBack = { navController.popBackStack() },
                             onMarkRead = { vm.markNotificationRead(it) },
-                            onRetry = { vm.emitMessage("Reloading notifications...") }
+                            onRetry = {}
                         )
                     }
 
@@ -1175,7 +1324,40 @@ private fun AuthenticatedQuickiApp(
                             onClaimDailyCheckIn = { vm.claimDailyCheckIn() },
                             onApplyReferralCode = { code, onDone -> vm.applyReferralCode(code, onDone) },
                             onShowMessage = { vm.emitMessage(it) },
-                            onRetry = { vm.emitMessage("Refreshing coins wallet...") }
+                            onRetry = {}
+                        )
+                    }
+
+                    composable(Routes.WALLET) {
+                        WalletScreen(
+                            profile = profile,
+                            transactionsState = walletTransactionsState,
+                            onBack = { navController.popBackStack() },
+                            onTopUpWallet = { amount, method, useRzp, onDone ->
+                                if (useRzp) {
+                                    val activity = context.findActivity()
+                                    if (activity == null) {
+                                        vm.emitMessage("Unable to launch payment screen.")
+                                    } else {
+                                        pendingRazorpay = PendingRazorpayAction.WalletTopUpAction(amount)
+                                        RazorpayCoordinator.startCheckout(
+                                            activity = activity,
+                                            amountRupees = amount.toInt(),
+                                            description = "Quicki Wallet Top-Up (₹$amount)",
+                                            customerName = profile?.name ?: "Quicki Customer",
+                                            customerEmail = profile?.email.orEmpty(),
+                                            customerPhone = profile?.phone.orEmpty()
+                                        )
+                                        onDone()
+                                    }
+                                } else {
+                                    vm.topUpWallet(
+                                        amount = amount,
+                                        paymentMethod = method
+                                    ) { onDone() }
+                                }
+                            },
+                            onRetry = {}
                         )
                     }
 
@@ -1234,14 +1416,42 @@ private fun AuthenticatedQuickiApp(
             UpdatePromptDialog(
                 config = config,
                 isForced = isForcedUpdate,
+                updateState = updateState,
                 onDismiss = {
+                    updateDownloadJob?.cancel()
+                    updateDownloadJob = null
+                    updateStateFlow.value = InAppUpdateState.Idle
                     dismissedVersionCode = config.latestVersionCode
                     showUpdateManually = false
                 },
-                onUpdateNow = {
+                onUpdateNow = startInAppUpdate,
+                onCancelDownload = {
+                    updateDownloadJob?.cancel()
+                    updateDownloadJob = null
+                    updateStateFlow.value = InAppUpdateState.Idle
+                },
+                onInstallNow = { apkFile ->
+                    if (InAppApkUpdater.canRequestPackageInstalls(context)) {
+                        val launched = InAppApkUpdater.installApk(context, apkFile)
+                        if (!launched) {
+                            vm.emitMessage("Could not open Android installer. Please try again.")
+                        }
+                    } else {
+                        pendingInstallApk = apkFile
+                        updateStateFlow.value = InAppUpdateState.NeedsInstallPermission(apkFile, apkFile.length())
+                    }
+                },
+                onRequestInstallPermission = {
+                    runCatching {
+                        installPermissionLauncher.launch(InAppApkUpdater.buildInstallPermissionIntent(context))
+                    }.onFailure {
+                        vm.emitMessage("Unable to open Android install permission settings.")
+                    }
+                },
+                onOpenBrowserFallback = {
                     val opened = openExternalUpdateUrl(context, config.updateUrl)
                     if (!opened) {
-                        vm.emitMessage("Update link unavailable. Set a valid HTTPS updateUrl in Firestore config/app.")
+                        vm.emitMessage("Update link unavailable. Set a valid HTTPS APK URL in config/app.")
                     }
                 }
             )

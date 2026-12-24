@@ -35,6 +35,8 @@
         "defaultAddressText": { "type": "string" },
         "favoriteStoreIds": { "type": "array" },
         "favoriteItemKeys": { "type": "array" },
+        "coinsBalance": { "type": "integer" },
+        "walletBalance": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -143,7 +145,7 @@
         "couponCode": { "type": "string" },
         "total": { "type": "integer" },
         "addressText": { "type": "string" },
-        "paymentMethod": { "type": "string", "enum": ["CASH_ON_DELIVERY", "UPI_ON_DELIVERY"] },
+        "paymentMethod": { "type": "string", "enum": ["WALLET", "CASH_ON_DELIVERY", "UPI_ON_DELIVERY", "RAZORPAY"] },
         "status": { "type": "string", "enum": ["PLACED", "ACCEPTED", "PREPARING", "PICKED_UP", "DELIVERED", "CANCELLED"] },
         "deliveryOtp": { "type": "string" },
         "etaMinutes": { "type": "integer" },
@@ -176,7 +178,7 @@
         "estimatedPrice": { "type": "integer" },
         "platformFee": { "type": "integer" },
         "total": { "type": "integer" },
-        "paymentMethod": { "type": "string", "enum": ["CASH_ON_DELIVERY", "UPI_ON_DELIVERY"] },
+        "paymentMethod": { "type": "string", "enum": ["WALLET", "CASH_ON_DELIVERY", "UPI_ON_DELIVERY", "RAZORPAY"] },
         "status": { "type": "string", "enum": ["REQUESTED", "CONFIRMED", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
         "otp": { "type": "string" },
         "statusChangedAtMs": { "type": "integer" },
@@ -272,6 +274,22 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "title", "body", "type", "read", "createdAt", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Per-user Quicki Wallet credit, debit, and refund ledger.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "amount": { "type": "integer" },
+        "type": { "type": "string", "enum": ["CREDIT", "DEBIT", "REFUND"] },
+        "paymentMethod": { "type": "string" },
+        "paymentId": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "amount", "type", "paymentMethod", "createdAt"]
     }
   },
   "firestore": {
@@ -326,6 +344,10 @@
     "/notifications/{notificationId}": {
       "schema": { "$ref": "#/entities/AppNotification" },
       "description": "Customer notification feed."
+    },
+    "/walletTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Customer Quicki Wallet ledger transactions."
     }
   }
 }

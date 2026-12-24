@@ -25,6 +25,7 @@ import com.example.data.model.SlotLock
 import com.example.data.model.Store
 import com.example.data.model.StoreItem
 import com.example.data.model.UserProfile
+import com.example.data.model.WalletTransaction
 import com.example.data.seed.QuickiSeedData
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.flow.Flow
@@ -37,6 +38,8 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Date
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class LocalMigrationSnapshot(
     val profile: UserProfile?,
@@ -68,9 +71,19 @@ class LocalQuickiStore(
     private val cleanPhone = initialPhone.filter { it.isDigit() }.take(10)
     private val nowTs: () -> Timestamp = { Timestamp.now() }
     private val ioLock = Any()
+    private val saveScheduled = AtomicBoolean(false)
     private val dbFile: File? = storageDir?.let { dir ->
         val safeName = uid.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         File(dir, "quicki_local_db_$safeName.json")
+    }
+
+    private companion object {
+        val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "quicki-local-io").apply {
+                isDaemon = true
+                priority = Thread.NORM_PRIORITY - 1
+            }
+        }
     }
 
     private val _config = MutableStateFlow(
@@ -128,6 +141,7 @@ class LocalQuickiStore(
             )
         )
     )
+    private val _walletTransactions = MutableStateFlow<List<WalletTransaction>>(emptyList())
 
     init {
         loadFromDisk()
@@ -171,6 +185,10 @@ class LocalQuickiStore(
         }
     fun observeCoinTransactions(): Flow<List<CoinTransaction>> =
         _coinTransactions.map { list ->
+            list.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+        }
+    fun observeWalletTransactions(): Flow<List<WalletTransaction>> =
+        _walletTransactions.map { list ->
             list.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
         }
 
@@ -474,6 +492,12 @@ class LocalQuickiStore(
         val nowMs = System.currentTimeMillis()
         val orderId = "ord_${UUID.randomUUID().toString().take(8)}"
 
+        val currentWallet = _profile.value?.walletBalance ?: 0L
+        if (paymentMethod == PaymentMethod.WALLET && currentWallet < total) {
+            error("Insufficient Quicki Wallet balance (₹$currentWallet available, need ₹$total).")
+        }
+        val nextWallet = if (paymentMethod == PaymentMethod.WALLET) currentWallet - total else currentWallet
+
         val order = Order(
             id = orderId,
             userId = uid,
@@ -489,8 +513,12 @@ class LocalQuickiStore(
             coinsRedeemed = coinDiscount,
             coinDiscount = coinDiscount,
             coinsEarned = coinsEarned,
-            paymentStatus = if (paymentMethod == PaymentMethod.RAZORPAY && paymentStatus == "PAID") "PAID" else paymentStatus,
-            paymentId = paymentId,
+            paymentStatus = when {
+                paymentMethod == PaymentMethod.WALLET -> "PAID"
+                paymentMethod == PaymentMethod.RAZORPAY && paymentStatus == "PAID" -> "PAID"
+                else -> paymentStatus
+            },
+            paymentId = if (paymentMethod == PaymentMethod.WALLET) "wallet_$orderId" else paymentId,
             total = total,
             addressText = addressText.trim().take(350),
             paymentMethod = paymentMethod.name,
@@ -506,7 +534,18 @@ class LocalQuickiStore(
         _profile.update { p ->
             p?.copy(
                 coinsBalance = (availableCoins - coinDiscount + coinsEarned).coerceAtLeast(0L),
+                walletBalance = nextWallet,
                 updatedAt = nowTs()
+            )
+        }
+        if (paymentMethod == PaymentMethod.WALLET) {
+            addWalletTransaction(
+                title = "Paid for ${order.storeName}",
+                amount = -total,
+                type = "DEBIT",
+                paymentMethod = "WALLET",
+                paymentId = "wallet_$orderId",
+                referenceId = orderId
             )
         }
         if (coinDiscount > 0L) {
@@ -656,8 +695,12 @@ class LocalQuickiStore(
             total = total,
             paymentMethod = paymentMethod.name,
             coinsEarned = coinsEarned,
-            paymentStatus = if (paymentMethod == PaymentMethod.RAZORPAY && paymentStatus == "PAID") "PAID" else paymentStatus,
-            paymentId = paymentId,
+            paymentStatus = when {
+                paymentMethod == PaymentMethod.WALLET -> "PAID"
+                paymentMethod == PaymentMethod.RAZORPAY && paymentStatus == "PAID" -> "PAID"
+                else -> paymentStatus
+            },
+            paymentId = if (paymentMethod == PaymentMethod.WALLET) "wallet_$bookingId" else paymentId,
             status = BookingStatus.REQUESTED.name,
             otp = otp,
             statusChangedAtMs = nowMs,
@@ -665,9 +708,28 @@ class LocalQuickiStore(
             createdAt = nowTs(),
             updatedAt = nowTs()
         )
+        val currentWallet = _profile.value?.walletBalance ?: 0L
+        if (paymentMethod == PaymentMethod.WALLET && currentWallet < total) {
+            error("Insufficient Quicki Wallet balance (₹$currentWallet available, need ₹$total).")
+        }
+        val nextWallet = if (paymentMethod == PaymentMethod.WALLET) currentWallet - total else currentWallet
         _bookings.update { listOf(booking) + it }
         _profile.update { p ->
-            p?.copy(coinsBalance = p.coinsBalance + coinsEarned, updatedAt = nowTs())
+            p?.copy(
+                coinsBalance = p.coinsBalance + coinsEarned,
+                walletBalance = nextWallet,
+                updatedAt = nowTs()
+            )
+        }
+        if (paymentMethod == PaymentMethod.WALLET) {
+            addWalletTransaction(
+                title = "Paid for ${provider.serviceTypeLabel} (${provider.name})",
+                amount = -total,
+                type = "DEBIT",
+                paymentMethod = "WALLET",
+                paymentId = "wallet_$bookingId",
+                referenceId = bookingId
+            )
         }
         addCoinTransaction(
             title = "Service Booking Reward • ${provider.name}",
@@ -785,11 +847,69 @@ class LocalQuickiStore(
         _reviews.value = emptyList()
         _notifications.value = emptyList()
         _coinTransactions.value = emptyList()
+        _walletTransactions.value = emptyList()
         _profile.value = null
         synchronized(ioLock) {
             runCatching { dbFile?.delete() }
         }
         return Result.success(Unit)
+    }
+
+    // --- Quicki Wallet Operations ---
+
+    fun topUpWallet(
+        amount: Long,
+        paymentMethod: String,
+        paymentId: String? = null
+    ): Result<String> {
+        if (amount <= 0L) return Result.failure(IllegalArgumentException("Enter a valid amount greater than ₹0."))
+        if (amount > 50_000L) return Result.failure(IllegalArgumentException("Maximum single top-up is ₹50,000."))
+        val txId = "wtx_${UUID.randomUUID().toString().take(8)}"
+        val resolvedPayId = paymentId?.takeIf { it.isNotBlank() } ?: "topup_$txId"
+        _profile.update { p ->
+            p?.copy(
+                walletBalance = (p.walletBalance + amount).coerceAtLeast(0L),
+                updatedAt = nowTs()
+            )
+        }
+        addWalletTransaction(
+            title = if (paymentMethod == "RAZORPAY") "Added via Razorpay" else "Added via Test Pay",
+            amount = amount,
+            type = "CREDIT",
+            paymentMethod = paymentMethod,
+            paymentId = resolvedPayId,
+            referenceId = txId
+        )
+        addNotification(
+            title = "₹$amount added to Quicki Wallet",
+            body = "New balance: ₹${_profile.value?.walletBalance ?: amount}",
+            type = "SYSTEM",
+            referenceId = txId
+        )
+        saveToDisk()
+        return Result.success(txId)
+    }
+
+    private fun addWalletTransaction(
+        title: String,
+        amount: Long,
+        type: String,
+        paymentMethod: String,
+        paymentId: String? = null,
+        referenceId: String? = null
+    ) {
+        val tx = WalletTransaction(
+            id = "wtx_${UUID.randomUUID().toString().take(8)}",
+            userId = uid,
+            title = title,
+            amount = amount,
+            type = type,
+            paymentMethod = paymentMethod,
+            paymentId = paymentId,
+            referenceId = referenceId,
+            createdAt = nowTs()
+        )
+        _walletTransactions.update { listOf(tx) + it }
     }
 
     private fun addCoinTransaction(title: String, amount: Long, type: String, referenceId: String? = null) {
@@ -827,6 +947,15 @@ class LocalQuickiStore(
 
     private fun saveToDisk() {
         val target = dbFile ?: return
+        if (saveScheduled.compareAndSet(false, true)) {
+            ioExecutor.execute {
+                saveScheduled.set(false)
+                saveToDiskNow(target)
+            }
+        }
+    }
+
+    private fun saveToDiskNow(target: File) {
         synchronized(ioLock) {
             runCatching {
                 val root = JSONObject()
@@ -843,6 +972,7 @@ class LocalQuickiStore(
                         put("favoriteStoreIds", JSONArray(p.favoriteStoreIds))
                         put("favoriteItemKeys", JSONArray(p.favoriteItemKeys))
                         put("coinsBalance", p.coinsBalance)
+                        put("walletBalance", p.walletBalance)
                         put("referralCode", p.referralCode)
                         put("referredBy", p.referredBy ?: "")
                         put("referralCount", p.referralCount)
@@ -1007,6 +1137,21 @@ class LocalQuickiStore(
                         })
                     }
                 })
+                root.put("walletTransactions", JSONArray().apply {
+                    _walletTransactions.value.forEach { t ->
+                        put(JSONObject().apply {
+                            put("id", t.id)
+                            put("userId", t.userId)
+                            put("title", t.title)
+                            put("amount", t.amount)
+                            put("type", t.type)
+                            put("paymentMethod", t.paymentMethod)
+                            put("paymentId", t.paymentId ?: "")
+                            put("referenceId", t.referenceId ?: "")
+                            put("createdAtMs", tsToMs(t.createdAt))
+                        })
+                    }
+                })
                 val stockObj = JSONObject()
                 _itemsByStore.value.forEach { (storeId, items) ->
                     items.forEach { item ->
@@ -1045,6 +1190,7 @@ class LocalQuickiStore(
                         favoriteStoreIds = List(favStoresArr.length()) { favStoresArr.optString(it) },
                         favoriteItemKeys = List(favItemsArr.length()) { favItemsArr.optString(it) },
                         coinsBalance = p.optLong("coinsBalance", 50L),
+                        walletBalance = p.optLong("walletBalance", 0L),
                         referralCode = p.optString("referralCode").ifBlank { buildReferralCode(resolvedUid) },
                         referredBy = p.optString("referredBy").takeIf { it.isNotBlank() },
                         referralCount = p.optLong("referralCount", 0L),
@@ -1216,6 +1362,22 @@ class LocalQuickiStore(
                             title = t.optString("title", "Quicki Coins"),
                             amount = t.optLong("amount", 0L),
                             type = t.optString("type", "EARN"),
+                            referenceId = t.optString("referenceId").takeIf { it.isNotBlank() },
+                            createdAt = msToTs(t.optLong("createdAtMs", System.currentTimeMillis()))
+                        )
+                    }
+                }
+                root.optJSONArray("walletTransactions")?.let { arr ->
+                    _walletTransactions.value = List(arr.length()) { i ->
+                        val t = arr.getJSONObject(i)
+                        WalletTransaction(
+                            id = t.getString("id"),
+                            userId = t.optString("userId", uid),
+                            title = t.optString("title", "Quicki Wallet"),
+                            amount = t.optLong("amount", 0L),
+                            type = t.optString("type", "CREDIT"),
+                            paymentMethod = t.optString("paymentMethod", "TEST_PAY"),
+                            paymentId = t.optString("paymentId").takeIf { it.isNotBlank() },
                             referenceId = t.optString("referenceId").takeIf { it.isNotBlank() },
                             createdAt = msToTs(t.optLong("createdAtMs", System.currentTimeMillis()))
                         )

@@ -53,11 +53,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -100,7 +100,10 @@ fun PrimaryButton(
     val baseModifier = modifier
         .fillMaxWidth()
         .height(QuickiSpacing.buttonHeight)
-        .scale(scale)
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
         .clip(RoundedCornerShape(QuickiRadius.pill))
         .let { if (testTag != null) it.testTag(testTag) else it }
 
@@ -186,7 +189,10 @@ fun SecondaryButton(
         modifier = modifier
             .fillMaxWidth()
             .height(QuickiSpacing.buttonHeight)
-            .scale(scale)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .let { if (testTag != null) it.testTag(testTag) else it }
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 20.dp)) {
@@ -292,7 +298,10 @@ fun AddButton(
     Box(
         modifier = modifier
             .minimumInteractiveComponentSize()
-            .scale(scale)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clickable(enabled = enabled, interactionSource = interaction, indication = null, onClick = onClick)
             .let { if (testTag != null) it.testTag(testTag) else it },
         contentAlignment = Alignment.Center

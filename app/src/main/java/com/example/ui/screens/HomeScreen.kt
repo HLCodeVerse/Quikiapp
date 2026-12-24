@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,6 +66,7 @@ import com.example.data.model.Banner
 import com.example.data.model.CartState
 import com.example.data.model.Coupon
 import com.example.data.model.ItemAddOn
+import com.example.data.model.Order
 import com.example.data.model.ServiceProvider
 import com.example.data.model.ServiceType
 import com.example.data.model.Store
@@ -100,6 +102,7 @@ fun HomeScreen(
     storesState: UiState<List<Store>>,
     allItemsState: UiState<List<StoreItem>>,
     providersState: UiState<List<ServiceProvider>>,
+    ordersState: UiState<List<Order>> = UiState.Success(emptyList()),
     cart: CartState,
     isSeeding: Boolean,
     demoMode: Boolean,
@@ -143,17 +146,24 @@ fun HomeScreen(
     var pureVegOnly by remember { mutableStateOf(false) }
     var showLocationPicker by remember { mutableStateOf(false) }
 
+    val headerBrush = remember(accent.gradientStart, accent.gradientEnd) {
+        Brush.verticalGradient(listOf(accent.gradientStart, accent.gradientEnd))
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.White)
     ) {
-        // Minimal IMAGE 2 top bar: orange pin + locality chevron + coins pill + bell with red dot
+        // Full-bleed colored top floor extending behind the status bar:
+        // Food = Orange, Grocery = Green, Services = Indigo
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color.White)
-                .padding(top = 6.dp)
+                .clip(RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp))
+                .background(headerBrush)
+                .statusBarsPadding()
+                .padding(top = 4.dp, bottom = 12.dp)
         ) {
             Row(
                 modifier = Modifier
@@ -176,13 +186,13 @@ fun HomeScreen(
                     Icon(
                         imageVector = Icons.Filled.LocationOn,
                         contentDescription = "Location",
-                        tint = accent.primary,
+                        tint = Color.White,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
                         text = localityTitle,
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = accent.textPrimary,
+                        color = Color.White,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -190,15 +200,15 @@ fun HomeScreen(
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowDown,
                         contentDescription = "Change address",
-                        tint = accent.textPrimary,
+                        tint = Color.White.copy(alpha = 0.9f),
                         modifier = Modifier.size(18.dp)
                     )
                 }
 
-                // Compact coins wallet badge
+                // Frosted coins pill on colored header
                 Surface(
                     shape = RoundedCornerShape(QuickiRadius.pill),
-                    color = OfferGoldTint,
+                    color = Color.White.copy(alpha = 0.22f),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(QuickiRadius.pill))
@@ -206,20 +216,20 @@ fun HomeScreen(
                         .testTag("home_coins_pill")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             Icons.Filled.Stars,
                             contentDescription = "Quicki Coins",
-                            tint = OfferGoldText,
+                            tint = Color(0xFFFFE066),
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = (userProfile?.coinsBalance ?: 50L).toString(),
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = OfferGoldText
+                            color = Color.White
                         )
                     }
                 }
@@ -232,7 +242,7 @@ fun HomeScreen(
                         Icon(
                             imageVector = Icons.Filled.NotificationsNone,
                             contentDescription = "Notifications",
-                            tint = accent.textPrimary,
+                            tint = Color.White,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -241,7 +251,10 @@ fun HomeScreen(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(top = 11.dp, end = 12.dp)
-                                .size(8.dp)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .padding(1.5.dp)
                                 .clip(CircleShape)
                                 .background(accent.danger)
                         )
@@ -249,20 +262,19 @@ fun HomeScreen(
                 }
             }
 
-            // Compact Food / Grocery / Services segmented control
+            // Frosted Food / Grocery / Services segmented control on colored header
             VerticalSegmentedControl(
                 selected = activeVertical,
                 onSelect = onSelectVertical,
-                modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 4.dp)
+                modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 2.dp)
             )
-            Spacer(Modifier.height(6.dp))
         }
 
         // Mini-Application Body: Switching Top Tabs Loads Each Accent Flow
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             AnimatedContent(
                 targetState = activeVertical,
-                transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(130)) },
                 label = "mini_app_host"
             ) { vertical ->
                 when (vertical) {
@@ -271,6 +283,7 @@ fun HomeScreen(
                         couponsState = couponsState,
                         storesState = storesState,
                         allItemsState = allItemsState,
+                        ordersState = ordersState,
                         cart = cart,
                         favStores = favStores,
                         pureVegOnly = pureVegOnly,
@@ -371,7 +384,7 @@ private fun VerticalSegmentedControl(
         Triple(Vertical.SERVICES, stringResource(R.string.tab_services), Icons.Filled.HomeRepairService to ServicesPrimary)
     )
     Surface(
-        color = accent.surfaceSoft,
+        color = Color.White.copy(alpha = 0.20f),
         shape = RoundedCornerShape(QuickiRadius.pill),
         modifier = modifier.fillMaxWidth()
     ) {
@@ -384,12 +397,12 @@ private fun VerticalSegmentedControl(
                 val isSelected = selected == vertical
                 val bg by animateColorAsState(
                     targetValue = if (isSelected) Color.White else Color.Transparent,
-                    animationSpec = tween(200),
+                    animationSpec = tween(180),
                     label = "seg_bg_${vertical.name}"
                 )
                 val fg by animateColorAsState(
-                    targetValue = if (isSelected) brandColor else accent.textMuted,
-                    animationSpec = tween(200),
+                    targetValue = if (isSelected) brandColor else Color.White.copy(alpha = 0.92f),
+                    animationSpec = tween(180),
                     label = "seg_fg_${vertical.name}"
                 )
                 Surface(
@@ -418,7 +431,7 @@ private fun VerticalSegmentedControl(
                         Text(
                             text = label,
                             style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
                             ),
                             color = fg,
                             maxLines = 1,

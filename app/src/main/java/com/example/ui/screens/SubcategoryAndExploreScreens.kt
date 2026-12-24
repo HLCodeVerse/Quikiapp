@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,16 +19,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Storefront
@@ -43,6 +48,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,9 +60,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.core.formatRupees
 import com.example.data.model.AppConfig
 import com.example.data.model.CartState
@@ -252,10 +260,11 @@ fun SubcategoryExplorerScreen(
 ) {
     val accent = LocalQuickiAccent.current
     val subcats = remember(vertical) { QuickiSeedData.subcategoriesFor(vertical) }
+    val startsAll = initialSubcategory.isBlank() || initialSubcategory.equals("ALL", ignoreCase = true)
     var selectedSubcat by remember(vertical, initialSubcategory) {
         mutableStateOf(
-            subcats.find { it.label.equals(initialSubcategory, ignoreCase = true) || it.id.equals(initialSubcategory, ignoreCase = true) }
-                ?: subcats.firstOrNull()
+            if (startsAll) null
+            else subcats.find { it.label.equals(initialSubcategory, ignoreCase = true) || it.id.equals(initialSubcategory, ignoreCase = true) }
         )
     }
     var vegOnly by remember { mutableStateOf(false) }
@@ -265,55 +274,128 @@ fun SubcategoryExplorerScreen(
 
     val favStores = userProfile?.favoriteStoreIds.orEmpty()
     val favItems = userProfile?.favoriteItemKeys.orEmpty()
+    val pageBg = Color(0xFFF6F7F9)
 
-    Box(modifier = Modifier.fillMaxSize().background(accent.background)) {
+    val allItemsForVertical = remember(allItemsState, vertical) {
+        (allItemsState as? UiState.Success)?.data.orEmpty()
+            .filter { it.vertical.equals(vertical.name, ignoreCase = true) }
+    }
+    val subcatItemCounts = remember(subcats, allItemsForVertical) {
+        subcats.associate { sub ->
+            sub.id to allItemsForVertical.count { item ->
+                sub.itemCategories.any { it.equals(item.category, ignoreCase = true) }
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(pageBg)) {
         Column(modifier = Modifier.fillMaxSize()) {
             TopBar(
-                title = selectedSubcat?.label ?: vertical.label,
+                title = selectedSubcat?.label ?: "All ${vertical.label} Categories",
                 onBack = onBack,
-                showBottomDivider = true
+                showBottomDivider = true,
+                trailing = {
+                    if (selectedSubcat != null) {
+                        IconButton(
+                            onClick = { selectedSubcat = null },
+                            modifier = Modifier.testTag("subcat_show_all_grid")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.GridView,
+                                contentDescription = "View all categories",
+                                tint = accent.primary
+                            )
+                        }
+                    }
+                }
             )
 
-            // Horizontal Subcategory Switcher inside sub-screen
-            if (subcats.isNotEmpty()) {
-                Surface(color = Color.White) {
-                    Column(modifier = Modifier.padding(bottom = 10.dp)) {
+            // Crisp visual photo-card switcher when a specific subcategory is selected
+            if (selectedSubcat != null && subcats.isNotEmpty()) {
+                Surface(color = Color.White, shadowElevation = 1.dp) {
+                    Column(modifier = Modifier.padding(top = 8.dp, bottom = 10.dp)) {
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            contentPadding = PaddingValues(horizontal = 14.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            item(key = "subcat_tile_all") {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .width(68.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { selectedSubcat = null }
+                                        .padding(vertical = 4.dp)
+                                        .testTag("subcat_pill_all")
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = accent.tint,
+                                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.25f)),
+                                        modifier = Modifier.size(56.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Apps,
+                                                contentDescription = "All categories",
+                                                tint = accent.primary,
+                                                modifier = Modifier.size(26.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "All",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = accent.primary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
                             items(subcats, key = { it.id }) { sub ->
                                 val isSel = selectedSubcat?.id == sub.id
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (isSel) accent.primary else accent.background,
-                                    border = BorderStroke(1.dp, if (isSel) accent.primary else accent.border),
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
+                                        .width(72.dp)
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable { selectedSubcat = sub }
+                                        .padding(vertical = 4.dp)
                                         .testTag("subcat_pill_${sub.id}")
                                 ) {
-                                    Row(
-                                        modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isSel) accent.tint else pageBg,
+                                        border = BorderStroke(
+                                            width = if (isSel) 2.dp else 1.dp,
+                                            color = if (isSel) accent.primary else accent.border
+                                        ),
+                                        modifier = Modifier.size(56.dp)
                                     ) {
                                         CategoryThumbnailImage(
                                             imageKey = sub.imageKey,
                                             contentDescription = sub.label,
                                             cornerRadius = 12.dp,
-                                            modifier = Modifier.size(24.dp)
-                                        )
-                                        Text(
-                                            text = "${sub.label} • ₹${sub.startingPrice}+",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = if (isSel) Color.White else accent.textPrimary
+                                            modifier = Modifier.fillMaxSize().padding(2.dp)
                                         )
                                     }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = sub.label,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.Medium,
+                                            fontSize = 11.sp
+                                        ),
+                                        color = if (isSel) accent.primary else accent.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
                                 }
                             }
                         }
 
+                        Spacer(Modifier.height(6.dp))
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -358,10 +440,8 @@ fun SubcategoryExplorerScreen(
                         .filter { it.vertical.equals(vertical.name, ignoreCase = true) }
                     val storeMap = remember(stores) { stores.associateBy { it.id } }
                     val targetCats = selectedSubcat?.itemCategories.orEmpty()
-                    val allItems = (allItemsState as? UiState.Success)?.data.orEmpty()
-                        .filter { it.vertical.equals(vertical.name, ignoreCase = true) }
 
-                    val filteredItems = allItems
+                    val filteredItems = allItemsForVertical
                         .filter { item ->
                             val matchesCat = targetCats.isEmpty() || targetCats.any { it.equals(item.category, ignoreCase = true) }
                             val matchesVeg = !vegOnly || item.veg
@@ -376,24 +456,163 @@ fun SubcategoryExplorerScreen(
                     val matchingStoreIds = filteredItems.map { it.storeId }.toSet()
                     val matchingStores = stores.filter { it.id in matchingStoreIds }
 
-                    if (filteredItems.isEmpty()) {
-                        EmptyStateView(
-                            icon = Icons.Filled.ShoppingBag,
-                            title = "No items in ${selectedSubcat?.label ?: "this aisle"}",
-                            subtitle = "Try turning off filters or picking another subcategory.",
-                            actionLabel = "Clear Filters",
-                            onAction = {
-                                vegOnly = false
-                                under200 = false
-                                sortLowToHigh = false
+                    LazyColumn(
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 110.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        // Full visual 3-column Categories Photo Grid when browsing "All Categories"
+                        if (selectedSubcat == null && subcats.isNotEmpty()) {
+                            item(key = "all_cats_header") {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column {
+                                        Text(
+                                            text = "Browse by category",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = accent.textPrimary
+                                        )
+                                        Text(
+                                            text = "${subcats.size} categories • ${allItemsForVertical.size} items available",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = accent.textMuted
+                                        )
+                                    }
+                                }
                             }
-                        )
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 110.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            item {
+
+                            val rows = subcats.chunked(2)
+                            items(rows.size, key = { "cat_grid_row_$it" }) { rowIdx ->
+                                val rowItems = rows[rowIdx]
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    rowItems.forEach { sub ->
+                                        val count = subcatItemCounts[sub.id] ?: 0
+                                        Surface(
+                                            onClick = { selectedSubcat = sub },
+                                            shape = RoundedCornerShape(18.dp),
+                                            color = Color.White,
+                                            border = BorderStroke(1.dp, Color(0xFFEBEDF0)),
+                                            shadowElevation = 0.dp,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("cat_grid_card_${sub.id}")
+                                        ) {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .aspectRatio(1.28f)
+                                                        .padding(8.dp)
+                                                ) {
+                                                    CategoryThumbnailImage(
+                                                        imageKey = sub.imageKey,
+                                                        contentDescription = sub.label,
+                                                        cornerRadius = 14.dp,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                    if (count > 0) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(50),
+                                                            color = Color.Black.copy(alpha = 0.62f),
+                                                            modifier = Modifier
+                                                                .align(Alignment.TopEnd)
+                                                                .padding(6.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "$count items",
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontSize = 10.sp,
+                                                                    fontWeight = FontWeight.Bold
+                                                                ),
+                                                                color = Color.White,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                Column(
+                                                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = sub.label,
+                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = accent.textPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = sub.subtitle,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = accent.textMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Spacer(Modifier.height(2.dp))
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = accent.tint
+                                                    ) {
+                                                        Text(
+                                                            text = "From ₹${sub.startingPrice}",
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 11.sp
+                                                            ),
+                                                            color = accent.primary,
+                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (rowItems.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+
+                            item(key = "all_items_divider") {
+                                Spacer(Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Popular in ${vertical.label}",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = accent.textPrimary
+                                    )
+                                    Text(
+                                        text = "${filteredItems.size} items",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = accent.textMuted
+                                    )
+                                }
+                            }
+                        } else if (filteredItems.isEmpty()) {
+                            item(key = "empty_subcat") {
+                                EmptyStateView(
+                                    icon = Icons.Filled.ShoppingBag,
+                                    title = "No items in ${selectedSubcat?.label ?: "this aisle"}",
+                                    subtitle = "Try turning off filters or picking another subcategory.",
+                                    actionLabel = "Clear Filters",
+                                    onAction = {
+                                        vegOnly = false
+                                        under200 = false
+                                        sortLowToHigh = false
+                                    }
+                                )
+                            }
+                        } else {
+                            item(key = "subcat_count_header") {
                                 val minP = filteredItems.minOfOrNull { it.price } ?: 0L
                                 Text(
                                     text = "${filteredItems.size} items • Starting ${formatRupees(minP)}",
@@ -401,6 +620,9 @@ fun SubcategoryExplorerScreen(
                                     color = accent.textMuted
                                 )
                             }
+                        }
+
+                        if (filteredItems.isNotEmpty()) {
                             items(filteredItems, key = { "${it.storeId}_${it.id}" }) { item ->
                                 val store = storeMap[item.storeId]
                                 val qty = cart.items.filter { it.itemId == item.id }.sumOf { it.quantity }
@@ -421,23 +643,24 @@ fun SubcategoryExplorerScreen(
                                     onDecrement = { onDecrementItem(item.id) }
                                 )
                             }
-                            if (matchingStores.isNotEmpty()) {
-                                item {
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = "Stores serving ${selectedSubcat?.label ?: vertical.label} (${matchingStores.size})",
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = accent.textMuted
-                                    )
-                                }
-                                items(matchingStores, key = { "sub_s_${it.id}" }) { s ->
-                                    StoreSummaryCard(
-                                        store = s,
-                                        isFavorite = s.id in favStores,
-                                        onToggleFavorite = { onToggleFavoriteStore(s.id) },
-                                        onClick = { onOpenStore(s) }
-                                    )
-                                }
+                        }
+
+                        if (selectedSubcat != null && matchingStores.isNotEmpty()) {
+                            item(key = "matching_stores_header") {
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "Stores serving ${selectedSubcat?.label ?: vertical.label} (${matchingStores.size})",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.textMuted
+                                )
+                            }
+                            items(matchingStores, key = { "sub_s_${it.id}" }) { s ->
+                                StoreSummaryCard(
+                                    store = s,
+                                    isFavorite = s.id in favStores,
+                                    onToggleFavorite = { onToggleFavoriteStore(s.id) },
+                                    onClick = { onOpenStore(s) }
+                                )
                             }
                         }
                     }

@@ -34,6 +34,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Stars
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -664,6 +667,7 @@ fun CheckoutScreen(
     addressesState: UiState<List<Address>>,
     defaultAddressText: String?,
     availableCoins: Long = 50L,
+    walletBalance: Long = 0L,
     isPlacingOrder: Boolean,
     onBack: () -> Unit,
     onAddAddress: () -> Unit,
@@ -679,30 +683,43 @@ fun CheckoutScreen(
                 ?: defaultAddressText.orEmpty()
         )
     }
-    val timeSlots = remember {
+    val selectedAddrLabel = remember(addresses, selectedAddr) {
+        addresses.firstOrNull { it.formattedLine == selectedAddr }?.label ?: "Delivery"
+    }
+
+    val speedOptions = remember {
         listOf(
-            "ASAP (25–30 min)" to "Fastest delivery from kitchen",
-            "Standard (35–45 min)" to "Save on rush hours",
-            "Scheduled (Later today)" to "Delivered in your next preferred slot"
+            "ASAP" to "25–30 min",
+            "Standard" to "35–45 min",
+            "Later" to "Scheduled"
         )
     }
-    var selectedTime by remember { mutableStateOf(timeSlots.first().first) }
-    var paymentMethod by remember { mutableStateOf(PaymentMethod.CASH_ON_DELIVERY) }
-
-    var showAddressSheet by remember { mutableStateOf(false) }
-    var showTimeSheet by remember { mutableStateOf(false) }
-    var showPaymentSheet by remember { mutableStateOf(false) }
+    var selectedSpeedIdx by remember { mutableStateOf(0) }
 
     val coinDiscount = cart.coinDiscount(config, availableCoins)
     val maxCoins = cart.maxRedeemableCoins(config, availableCoins)
     val discount = cart.discount(config)
+    val deliveryFee = cart.deliveryFee(config)
+    val platformFee = cart.platformFee(config)
     val grandTotal = cart.payableTotal(config, availableCoins)
     val coinsToEarn = cart.coinsToEarn(config, availableCoins)
+    val walletEnough = walletBalance >= grandTotal
+
+    var paymentMethod by remember {
+        mutableStateOf(
+            if (walletBalance >= grandTotal && grandTotal > 0) PaymentMethod.WALLET
+            else PaymentMethod.CASH_ON_DELIVERY
+        )
+    }
+    var showAddressSheet by remember { mutableStateOf(false) }
+
+    val cardBorder = Color(0xFFEBEDF0)
+    val pageBg = Color(0xFFF6F7F9)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(pageBg)
     ) {
         TopBar(title = "Checkout", onBack = onBack, showBottomDivider = true)
 
@@ -713,202 +730,515 @@ fun CheckoutScreen(
         ) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 112.dp)
+                contentPadding = PaddingValues(
+                    start = QuickiSpacing.screenHorizontal,
+                    end = QuickiSpacing.screenHorizontal,
+                    top = 14.dp,
+                    bottom = 112.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Delivery Address row + Change sheet
-                item(key = "checkout_address") {
-                    CheckoutSummaryRow(
-                        icon = Icons.Filled.LocationOn,
-                        title = "Delivery Address",
-                        value = selectedAddr.ifBlank { "Tap Change to add an address" },
-                        onChange = { showAddressSheet = true },
-                        testTag = "checkout_change_address"
-                    )
-                }
-
-                // Delivery Time row + Change sheet
-                item(key = "checkout_time") {
-                    CheckoutSummaryRow(
-                        icon = Icons.Filled.Schedule,
-                        title = "Delivery Time",
-                        value = selectedTime,
-                        onChange = { showTimeSheet = true },
-                        testTag = "checkout_change_time"
-                    )
-                }
-
-                // Payment Method row + Change sheet
-                item(key = "checkout_payment") {
-                    CheckoutSummaryRow(
-                        icon = when (paymentMethod) {
-                            PaymentMethod.CASH_ON_DELIVERY -> Icons.Filled.Payments
-                            PaymentMethod.UPI_ON_DELIVERY -> Icons.Filled.QrCode2
-                            PaymentMethod.RAZORPAY -> Icons.Filled.CreditCard
-                        },
-                        title = "Payment Method",
-                        value = paymentMethod.label,
-                        onChange = { showPaymentSheet = true },
-                        showDivider = false,
-                        testTag = "checkout_change_payment"
-                    )
-                }
-
-                // Peach Coupon Banner matching IMAGE 2
-                item(key = "checkout_coupon_banner") {
-                    Spacer(Modifier.height(10.dp))
-                    Surface(
-                        color = accent.tint,
-                        shape = RoundedCornerShape(QuickiRadius.card),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = QuickiSpacing.screenHorizontal)
-                            .clickable { onBack() }
-                    ) {
+                // 1. Minimal Order Strip (Store + item count)
+                if (cart.storeName.isNotBlank()) {
+                    item(key = "checkout_store_strip") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                                .padding(horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Surface(
-                                color = accent.primary,
-                                shape = CircleShape,
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Percent,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (cart.appliedCoupon != null) {
-                                        "${cart.appliedCoupon.code} applied (-${formatRupees(discount)})"
-                                    } else {
-                                        "Apply Coupon"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = accent.textPrimary
-                                )
-                                Text(
-                                    text = if (cart.appliedCoupon != null) {
-                                        "Tap to switch coupon in cart"
-                                    } else {
-                                        "Get up to 50% OFF on eligible orders"
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = accent.textMuted
-                                )
-                            }
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                imageVector = Icons.Filled.Storefront,
                                 contentDescription = null,
-                                tint = accent.primary
+                                tint = accent.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = cart.storeName,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "${cart.itemCount} item${if (cart.itemCount == 1) "" else "s"}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = accent.textMuted
                             )
                         }
                     }
-                    Spacer(Modifier.height(18.dp))
                 }
 
-                // Quicki Coins Wallet toggle
-                if (maxCoins > 0) {
-                    item(key = "checkout_coins") {
-                        Surface(
-                            color = if (cart.redeemCoins) OfferGoldTint else accent.surfaceSoft,
-                            shape = RoundedCornerShape(QuickiRadius.input),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = QuickiSpacing.screenHorizontal)
-                        ) {
+                // 2. Delivery Card (Address + inline Speed selector)
+                item(key = "checkout_delivery_card") {
+                    Surface(
+                        color = Color.White,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            // Address row
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    .clickable {
+                                        if (addresses.isEmpty() && selectedAddr.isBlank()) {
+                                            onAddAddress()
+                                        } else {
+                                            showAddressSheet = true
+                                        }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    color = accent.tint,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.LocationOn,
+                                            contentDescription = "Delivery address",
+                                            tint = accent.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (selectedAddr.isBlank()) "Add delivery address" else "Deliver to $selectedAddrLabel",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = accent.textPrimary
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = selectedAddr.ifBlank { "Tap to choose your location on the map" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = accent.textMuted,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        if (addresses.isEmpty() && selectedAddr.isBlank()) onAddAddress()
+                                        else showAddressSheet = true
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("checkout_change_address")
+                                ) {
+                                    Text(
+                                        text = if (selectedAddr.isBlank()) "Add" else "Change",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = accent.primary
+                                    )
+                                }
+                            }
+
+                            HorizontalDivider(
+                                color = cardBorder,
+                                modifier = Modifier.padding(horizontal = 14.dp)
+                            )
+
+                            // Inline delivery speed chips
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.weight(1f)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(Icons.Filled.Stars, contentDescription = null, tint = OfferGold, modifier = Modifier.size(20.dp))
+                                    Icon(
+                                        imageVector = Icons.Filled.Schedule,
+                                        contentDescription = null,
+                                        tint = accent.textMuted,
+                                        modifier = Modifier.size(15.dp)
+                                    )
                                     Text(
-                                        text = "Redeem $maxCoins Quicki Coins",
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = OfferGoldText
+                                        text = "Delivery time",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = accent.textMuted
                                     )
                                 }
-                                Switch(
-                                    checked = cart.redeemCoins,
-                                    onCheckedChange = { onToggleRedeemCoins() },
-                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = OfferGold)
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    speedOptions.forEachIndexed { idx, (label, sub) ->
+                                        val selected = selectedSpeedIdx == idx
+                                        Surface(
+                                            onClick = { selectedSpeedIdx = idx },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (selected) accent.tint else pageBg,
+                                            border = BorderStroke(
+                                                width = if (selected) 1.25.dp else 1.dp,
+                                                color = if (selected) accent.primary else cardBorder
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("checkout_time_$idx")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                    color = if (selected) accent.primary else accent.textPrimary,
+                                                    maxLines = 1
+                                                )
+                                                Text(
+                                                    text = sub,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                    color = accent.textMuted,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
-                        Spacer(Modifier.height(16.dp))
                     }
                 }
 
-                // Bill Details
-                item(key = "checkout_bill") {
-                    BillSummary(
-                        itemTotal = cart.subtotal,
-                        deliveryFee = cart.deliveryFee(config),
-                        platformFee = cart.platformFee(config),
-                        grandTotal = grandTotal,
-                        couponDiscount = discount,
-                        coinDiscount = coinDiscount,
-                        title = "Bill Details",
-                        modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = "Earn +$coinsToEarn Quicki Coins cashback on completion",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = accent.success,
-                        modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)
-                    )
-                    Spacer(Modifier.height(16.dp))
+                // 3. Payment Card (direct inline selection — no extra popup!)
+                item(key = "checkout_payment_card") {
+                    Surface(
+                        color = Color.White,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp, horizontal = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Pay with",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textPrimary
+                            )
+                            PaymentMethod.entries.forEach { method ->
+                                val isSelected = paymentMethod == method
+                                val isWallet = method == PaymentMethod.WALLET
+                                val icon = when (method) {
+                                    PaymentMethod.WALLET -> Icons.Filled.AccountBalanceWallet
+                                    PaymentMethod.CASH_ON_DELIVERY -> Icons.Filled.Payments
+                                    PaymentMethod.UPI_ON_DELIVERY -> Icons.Filled.QrCode2
+                                    PaymentMethod.RAZORPAY -> Icons.Filled.CreditCard
+                                }
+                                val subtitle = when {
+                                    isWallet && walletEnough -> "Balance ${formatRupees(walletBalance)} • Instant pay"
+                                    isWallet -> "Balance ${formatRupees(walletBalance)} • Low balance"
+                                    method == PaymentMethod.UPI_ON_DELIVERY -> "Scan rider QR at doorstep"
+                                    method == PaymentMethod.CASH_ON_DELIVERY -> "Pay cash when delivered"
+                                    else -> "UPI, cards & netbanking"
+                                }
+                                val canTap = true
+                                Surface(
+                                    onClick = { if (canTap) paymentMethod = method },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) accent.tint.copy(alpha = 0.7f) else pageBg,
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.25.dp else 1.dp,
+                                        color = if (isSelected) accent.primary else Color.Transparent
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("payment_${method.name}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (isSelected) accent.primary else accent.textMuted,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = method.label,
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = accent.textPrimary
+                                            )
+                                            Text(
+                                                text = subtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isWallet && !walletEnough) accent.error else accent.textMuted
+                                            )
+                                        }
+                                        RadioButton(
+                                            selected = isSelected,
+                                            onClick = { paymentMethod = method },
+                                            colors = RadioButtonDefaults.colors(selectedColor = accent.primary)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4. Compact Savings Card (Coupon + optional Coins switch)
+                item(key = "checkout_savings_card") {
+                    Surface(
+                        color = Color.White,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onBack() }
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Surface(
+                                    color = accent.tint,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Percent,
+                                            contentDescription = null,
+                                            tint = accent.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (cart.appliedCoupon != null) {
+                                            "${cart.appliedCoupon.code} applied"
+                                        } else {
+                                            "Apply coupon"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = accent.textPrimary
+                                    )
+                                    Text(
+                                        text = if (cart.appliedCoupon != null) {
+                                            "Saving ${formatRupees(discount)} on this order"
+                                        } else {
+                                            "Tap to pick an offer in cart"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (cart.appliedCoupon != null) accent.success else accent.textMuted
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Manage coupon",
+                                    tint = accent.textMuted
+                                )
+                            }
+
+                            if (maxCoins > 0) {
+                                HorizontalDivider(
+                                    color = cardBorder,
+                                    modifier = Modifier.padding(horizontal = 14.dp)
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onToggleRedeemCoins() }
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Surface(
+                                        color = OfferGoldTint,
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Stars,
+                                                contentDescription = null,
+                                                tint = OfferGold,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Use $maxCoins Quicki Coins",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = accent.textPrimary
+                                        )
+                                        Text(
+                                            text = "Save ${formatRupees(maxCoins)} instantly",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OfferGoldText
+                                        )
+                                    }
+                                    Switch(
+                                        checked = cart.redeemCoins,
+                                        onCheckedChange = { onToggleRedeemCoins() },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = OfferGold
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 5. Simple Bill Summary Card
+                item(key = "checkout_bill_card") {
+                    Surface(
+                        color = Color.White,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(1.dp, cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "Bill summary",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textPrimary
+                            )
+                            CheckoutBillRow("Item total", formatRupees(cart.subtotal), accent.textPrimary)
+                            CheckoutBillRow(
+                                label = "Delivery fee",
+                                value = if (deliveryFee == 0) "FREE" else formatRupees(deliveryFee),
+                                valueColor = if (deliveryFee == 0) accent.success else accent.textPrimary
+                            )
+                            CheckoutBillRow("Platform fee", formatRupees(platformFee), accent.textPrimary)
+                            if (discount > 0) {
+                                CheckoutBillRow("Coupon discount", "−${formatRupees(discount)}", accent.success)
+                            }
+                            if (coinDiscount > 0) {
+                                CheckoutBillRow("Coins redeemed", "−${formatRupees(coinDiscount)}", accent.success)
+                            }
+                            HorizontalDivider(color = cardBorder)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Total to pay",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = accent.textPrimary
+                                )
+                                Text(
+                                    text = formatRupees(grandTotal),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = accent.textPrimary
+                                )
+                            }
+                            if (coinsToEarn > 0L) {
+                                Surface(
+                                    color = accent.success.copy(alpha = 0.1f),
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Bolt,
+                                            contentDescription = null,
+                                            tint = accent.success,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "You'll earn +$coinsToEarn Quicki Coins after delivery",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = accent.success
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            // Pinned bottom button: "Place Order"
+            // 6. Crisp Split Sticky Bottom Bar
             Surface(
                 color = Color.White,
-                shadowElevation = 8.dp,
+                shadowElevation = 10.dp,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp)
+                        .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    PrimaryButton(
-                        text = if (paymentMethod == PaymentMethod.RAZORPAY) {
-                            "Pay ${formatRupees(grandTotal)} via Razorpay"
-                        } else {
-                            "Place Order"
-                        },
-                        enabled = selectedAddr.isNotBlank() && !cart.empty,
-                        loading = isPlacingOrder,
-                        onClick = { onPlaceOrder(selectedAddr, paymentMethod) },
-                        testTag = "place_order_button"
-                    )
+                    Column(modifier = Modifier.weight(0.9f)) {
+                        Text(
+                            text = formatRupees(grandTotal),
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = accent.textPrimary
+                        )
+                        Text(
+                            text = paymentMethod.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    val walletBlocked = paymentMethod == PaymentMethod.WALLET && !walletEnough
+                    Box(modifier = Modifier.weight(1.35f)) {
+                        PrimaryButton(
+                            text = when {
+                                walletBlocked -> "Low Wallet Balance"
+                                paymentMethod == PaymentMethod.RAZORPAY -> "Pay ${formatRupees(grandTotal)}"
+                                else -> "Place Order"
+                            },
+                            enabled = selectedAddr.isNotBlank() && !cart.empty && !walletBlocked,
+                            loading = isPlacingOrder,
+                            onClick = { onPlaceOrder(selectedAddr, paymentMethod) },
+                            testTag = "place_order_button"
+                        )
+                    }
                 }
             }
         }
     }
 
-    // Bottom Sheet: Delivery Address
+    // Bottom Sheet: Delivery Address Picker
     if (showAddressSheet) {
         ModalBottomSheet(
             onDismissRequest = { showAddressSheet = false },
@@ -923,7 +1253,11 @@ fun CheckoutScreen(
                     .navigationBarsPadding(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Select Delivery Address", style = MaterialTheme.typography.titleLarge, color = accent.textPrimary)
+                Text(
+                    "Delivery address",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = accent.textPrimary
+                )
                 if (addresses.isEmpty()) {
                     Text(
                         text = "No saved addresses yet. Add your delivery address to continue.",
@@ -938,8 +1272,8 @@ fun CheckoutScreen(
                                 selectedAddr = addr.formattedLine
                                 showAddressSheet = false
                             },
-                            shape = RoundedCornerShape(QuickiRadius.input),
-                            color = if (isSel) accent.tint else accent.surfaceSoft,
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSel) accent.tint else pageBg,
                             border = BorderStroke(1.dp, if (isSel) accent.primary else Color.Transparent),
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -968,195 +1302,37 @@ fun CheckoutScreen(
                     onClick = {
                         showAddressSheet = false
                         onAddAddress()
-                    }
+                    },
+                    testTag = "checkout_add_address"
                 )
                 Spacer(Modifier.height(8.dp))
-            }
-        }
-    }
-
-    // Bottom Sheet: Delivery Time
-    if (showTimeSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showTimeSheet = false },
-            containerColor = Color.White,
-            shape = RoundedCornerShape(topStart = QuickiRadius.sheetTop, topEnd = QuickiRadius.sheetTop)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Choose Delivery Time", style = MaterialTheme.typography.titleLarge, color = accent.textPrimary)
-                timeSlots.forEach { (slot, sub) ->
-                    val isSel = selectedTime == slot
-                    Surface(
-                        onClick = {
-                            selectedTime = slot
-                            showTimeSheet = false
-                        },
-                        shape = RoundedCornerShape(QuickiRadius.input),
-                        color = if (isSel) accent.tint else accent.surfaceSoft,
-                        border = BorderStroke(1.dp, if (isSel) accent.primary else Color.Transparent),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = isSel,
-                                onClick = {
-                                    selectedTime = slot
-                                    showTimeSheet = false
-                                },
-                                colors = RadioButtonDefaults.colors(selectedColor = accent.primary)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(slot, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                                Text(sub, style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-            }
-        }
-    }
-
-    // Bottom Sheet: Payment Method
-    if (showPaymentSheet) {
-        ModalBottomSheet(
-            onDismissRequest = { showPaymentSheet = false },
-            containerColor = Color.White,
-            shape = RoundedCornerShape(topStart = QuickiRadius.sheetTop, topEnd = QuickiRadius.sheetTop)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-                    .navigationBarsPadding(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text("Select Payment Method", style = MaterialTheme.typography.titleLarge, color = accent.textPrimary)
-                PaymentMethod.entries.forEach { method ->
-                    val isSel = paymentMethod == method
-                    val icon = when (method) {
-                        PaymentMethod.CASH_ON_DELIVERY -> Icons.Filled.Payments
-                        PaymentMethod.UPI_ON_DELIVERY -> Icons.Filled.QrCode2
-                        PaymentMethod.RAZORPAY -> Icons.Filled.CreditCard
-                    }
-                    Surface(
-                        onClick = {
-                            paymentMethod = method
-                            showPaymentSheet = false
-                        },
-                        shape = RoundedCornerShape(QuickiRadius.input),
-                        color = if (isSel) accent.tint else accent.surfaceSoft,
-                        border = BorderStroke(1.dp, if (isSel) accent.primary else Color.Transparent),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("payment_${method.name}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = if (isSel) accent.primary else accent.textMuted
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(method.label, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                                Text(method.subtitle, style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
-                            }
-                            RadioButton(
-                                selected = isSel,
-                                onClick = {
-                                    paymentMethod = method
-                                    showPaymentSheet = false
-                                },
-                                colors = RadioButtonDefaults.colors(selectedColor = accent.primary)
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
             }
         }
     }
 }
 
 @Composable
-private fun CheckoutSummaryRow(
-    icon: ImageVector,
-    title: String,
+private fun CheckoutBillRow(
+    label: String,
     value: String,
-    onChange: () -> Unit,
-    showDivider: Boolean = true,
-    testTag: String? = null
+    valueColor: Color
 ) {
     val accent = LocalQuickiAccent.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Surface(
-                color = accent.surfaceSoft,
-                shape = CircleShape,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accent.textPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                    color = accent.textMuted
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = value,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = accent.textPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            TextButton(
-                onClick = onChange,
-                modifier = Modifier
-                    .minimumInteractiveComponentSize()
-                    .let { if (testTag != null) it.testTag(testTag) else it }
-            ) {
-                Text(
-                    text = "Change",
-                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                    color = accent.primary
-                )
-            }
-        }
-        if (showDivider) {
-            HorizontalDivider(
-                color = accent.divider,
-                modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)
-            )
-        }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = accent.textMuted
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = valueColor
+        )
     }
 }
 

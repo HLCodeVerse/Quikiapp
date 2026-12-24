@@ -58,6 +58,7 @@ service cloud.firestore {
              (!('favoriteStoreIds' in data) || (data.favoriteStoreIds is list && data.favoriteStoreIds.size() <= 50 && (data.favoriteStoreIds.size() == 0 || data.favoriteStoreIds[0] is string))) &&
              (!('favoriteItemKeys' in data) || (data.favoriteItemKeys is list && data.favoriteItemKeys.size() <= 100 && (data.favoriteItemKeys.size() == 0 || data.favoriteItemKeys[0] is string))) &&
              (!('coinsBalance' in data) || (data.coinsBalance is int && data.coinsBalance >= 0 && data.coinsBalance <= 1000000)) &&
+             (!('walletBalance' in data) || (data.walletBalance is int && data.walletBalance >= 0 && data.walletBalance <= 10000000)) &&
              (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() <= 20)) &&
              (!('referredBy' in data) || data.referredBy == null || (data.referredBy is string && data.referredBy.size() <= 20)) &&
              (!('referralCount' in data) || (data.referralCount is int && data.referralCount >= 0 && data.referralCount <= 100000)) &&
@@ -150,7 +151,7 @@ service cloud.firestore {
              (!('paymentId' in data) || data.paymentId == null || (data.paymentId is string && data.paymentId.size() <= 128)) &&
              data.total is int && data.total >= 0 && data.total <= 500000 &&
              data.addressText is string && data.addressText.size() >= 4 && data.addressText.size() <= 350 &&
-             data.paymentMethod is string && data.paymentMethod in ['CASH_ON_DELIVERY', 'UPI_ON_DELIVERY', 'RAZORPAY'] &&
+             data.paymentMethod is string && data.paymentMethod in ['WALLET', 'CASH_ON_DELIVERY', 'UPI_ON_DELIVERY', 'RAZORPAY'] &&
              data.status is string && data.status in ['PLACED', 'ACCEPTED', 'PREPARING', 'PICKED_UP', 'DELIVERED', 'CANCELLED'] &&
              data.deliveryOtp is string && data.deliveryOtp.size() == 4 &&
              (!('etaMinutes' in data) || (data.etaMinutes is int && data.etaMinutes >= 0 && data.etaMinutes <= 240)) &&
@@ -185,7 +186,7 @@ service cloud.firestore {
              data.estimatedPrice is int && data.estimatedPrice >= 0 && data.estimatedPrice <= 50000 &&
              data.platformFee is int && data.platformFee >= 0 && data.platformFee <= 200 &&
              data.total is int && data.total >= 0 && data.total <= 60000 &&
-             data.paymentMethod is string && data.paymentMethod in ['CASH_ON_DELIVERY', 'UPI_ON_DELIVERY', 'RAZORPAY'] &&
+             data.paymentMethod is string && data.paymentMethod in ['WALLET', 'CASH_ON_DELIVERY', 'UPI_ON_DELIVERY', 'RAZORPAY'] &&
              (!('coinsRedeemed' in data) || (data.coinsRedeemed is int && data.coinsRedeemed >= 0 && data.coinsRedeemed <= 10000)) &&
              (!('coinDiscount' in data) || (data.coinDiscount is int && data.coinDiscount >= 0 && data.coinDiscount <= 10000)) &&
              (!('coinsEarned' in data) || (data.coinsEarned is int && data.coinsEarned >= 0 && data.coinsEarned <= 10000)) &&
@@ -276,6 +277,17 @@ service cloud.firestore {
              isValidTs(data.createdAt);
     }
 
+    function isValidWalletTransaction(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.amount is int && data.amount >= -500000 && data.amount <= 500000 &&
+             data.type is string && data.type in ['CREDIT', 'DEBIT', 'REFUND'] &&
+             data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 40 &&
+             (!('paymentId' in data) || data.paymentId == null || (data.paymentId is string && data.paymentId.size() <= 128)) &&
+             (!('referenceId' in data) || data.referenceId == null || (data.referenceId is string && data.referenceId.size() <= 128)) &&
+             isValidTs(data.createdAt);
+    }
+
     // --- Collection Rules ---
 
     // config/app: read-only for customers; creatable during initial demo seeding
@@ -296,11 +308,11 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isOwner(uid) && isValidId(uid) && isValidUserProfile(incoming()) &&
                        incoming().keys().hasAll(['uid', 'name', 'email', 'phone', 'profileComplete', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'name', 'email', 'phone', 'photoUrl', 'profileComplete', 'defaultAddressId', 'defaultAddressText', 'favoriteStoreIds', 'favoriteItemKeys', 'coinsBalance', 'referralCode', 'referredBy', 'referralCount', 'lastCheckInDate', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['uid', 'name', 'email', 'phone', 'photoUrl', 'profileComplete', 'defaultAddressId', 'defaultAddressText', 'favoriteStoreIds', 'favoriteItemKeys', 'coinsBalance', 'walletBalance', 'referralCode', 'referredBy', 'referralCount', 'lastCheckInDate', 'createdAt', 'updatedAt']);
       allow update: if isOwner(uid) && isValidId(uid) && isValidUserProfile(incoming()) &&
                        incoming().uid == existing().uid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'photoUrl', 'profileComplete', 'defaultAddressId', 'defaultAddressText', 'favoriteStoreIds', 'favoriteItemKeys', 'coinsBalance', 'referralCode', 'referredBy', 'referralCount', 'lastCheckInDate', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'photoUrl', 'profileComplete', 'defaultAddressId', 'defaultAddressText', 'favoriteStoreIds', 'favoriteItemKeys', 'coinsBalance', 'walletBalance', 'referralCode', 'referredBy', 'referralCount', 'lastCheckInDate', 'updatedAt']);
       allow delete: if isOwner(uid) && isValidId(uid);
 
       match /addresses/{addressId} {
@@ -483,6 +495,18 @@ service cloud.firestore {
                        incoming().userId == request.auth.uid &&
                        incoming().keys().hasAll(['userId', 'title', 'amount', 'type', 'createdAt']) &&
                        incoming().keys().hasOnly(['userId', 'title', 'amount', 'type', 'referenceId', 'createdAt']);
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(txId) && existing().userId == request.auth.uid;
+    }
+
+    // walletTransactions: strictly isolated to owner
+    match /walletTransactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(txId) && isValidWalletTransaction(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'title', 'amount', 'type', 'paymentMethod', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'amount', 'type', 'paymentMethod', 'paymentId', 'referenceId', 'createdAt']);
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(txId) && existing().userId == request.auth.uid;
     }

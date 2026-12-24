@@ -92,6 +92,7 @@ fun ServicesAppHome(
     val avgRating = remember(providers) {
         if (providers.isEmpty()) 4.8 else providers.sumOf { it.rating } / providers.size
     }
+    val heroBrush = remember { Brush.horizontalGradient(listOf(ServicesPrimary, ServicesDark)) }
 
     LazyColumn(
         modifier = Modifier
@@ -120,7 +121,7 @@ fun ServicesAppHome(
                     .padding(horizontal = QuickiSpacing.screenHorizontal)
                     .height(148.dp)
                     .clip(RoundedCornerShape(QuickiRadius.card))
-                    .background(Brush.horizontalGradient(listOf(ServicesPrimary, ServicesDark)))
+                    .background(heroBrush)
                     .clickable(onClick = onOpenAllServices)
                     .testTag("services_workbench_showcase")
             ) {
@@ -331,7 +332,7 @@ fun ServicesAppHome(
                 contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(topPackages, key = { it.id }) { pkg ->
+                items(topPackages, key = { it.id }, contentType = { "service_pkg" }) { pkg ->
                     ServiceRateCardTile(
                         pkg = pkg,
                         onClick = { onOpenServiceType(pkg.serviceType) }
@@ -373,7 +374,7 @@ fun ServicesAppHome(
                 if (providers.isEmpty()) {
                     item { SeedPromptCard(isSeeding = isSeeding, onSeedDemo = onSeedDemo) }
                 } else {
-                    items(providers, key = { it.id }) { provider ->
+                    items(providers, key = { it.id }, contentType = { "service_provider_row" }) { provider ->
                         ServiceProviderListRow(
                             provider = provider,
                             onClick = { onOpenProvider(provider) }

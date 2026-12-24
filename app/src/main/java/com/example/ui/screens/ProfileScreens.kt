@@ -37,7 +37,9 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocalOffer
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -80,6 +82,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.core.formatRupees
 import com.example.core.formatTimestampShort
 import com.example.data.model.Address
 import com.example.data.model.AppConfig
@@ -115,6 +118,7 @@ fun ProfileScreen(
     onConnectGoogleSync: () -> Unit = {},
     onUpdateProfile: (name: String, phone: String) -> Unit,
     onOpenOrders: () -> Unit,
+    onOpenWallet: () -> Unit = {},
     onOpenAddresses: () -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenRewards: () -> Unit = {},
@@ -221,6 +225,15 @@ fun ProfileScreen(
                 title = "Addresses",
                 onClick = onOpenAddresses,
                 modifier = Modifier.testTag("profile_quick_addresses")
+            )
+            ProfileFlatRow(
+                icon = Icons.Filled.AccountBalanceWallet,
+                title = "Quicki Wallet",
+                badgeText = formatRupees(profile?.walletBalance ?: 0L),
+                badgeBg = FoodTint,
+                badgeColor = FoodPrimary,
+                onClick = onOpenWallet,
+                modifier = Modifier.testTag("profile_wallet_row")
             )
             ProfileFlatRow(
                 icon = Icons.Filled.Stars,
@@ -556,6 +569,8 @@ fun AddressesScreen(
     val accent = LocalQuickiAccent.current
     var showAddDialog by remember { mutableStateOf(false) }
     var showMapPicker by remember { mutableStateOf(false) }
+    var mapPickerInitialText by remember { mutableStateOf<String?>(null) }
+    var mapPickerShowRoute by remember { mutableStateOf(false) }
 
     Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
         TopBar(
@@ -563,8 +578,15 @@ fun AddressesScreen(
             onBack = onBack,
             showBottomDivider = true,
             trailing = {
-                IconButton(onClick = { showAddDialog = true }, modifier = Modifier.testTag("add_address_button")) {
-                    Icon(Icons.Filled.Add, contentDescription = "Add address", tint = accent.primary)
+                IconButton(
+                    onClick = {
+                        mapPickerInitialText = null
+                        mapPickerShowRoute = false
+                        showMapPicker = true
+                    },
+                    modifier = Modifier.testTag("add_address_button")
+                ) {
+                    Icon(Icons.Filled.Add, contentDescription = "Add address on map", tint = accent.primary)
                 }
             }
         )
@@ -578,9 +600,13 @@ fun AddressesScreen(
                     EmptyStateView(
                         icon = Icons.Filled.LocationOn,
                         title = "No saved addresses",
-                        subtitle = "Add your home or work address for faster checkout.",
-                        actionLabel = "Add Address",
-                        onAction = { showAddDialog = true }
+                        subtitle = "Pin your home or work location on the live map with driving route & ETA.",
+                        actionLabel = "Choose on Map",
+                        onAction = {
+                            mapPickerInitialText = null
+                            mapPickerShowRoute = false
+                            showMapPicker = true
+                        }
                     )
                 } else {
                     LazyColumn(
@@ -593,7 +619,11 @@ fun AddressesScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 OutlinedButton(
-                                    onClick = { showMapPicker = true },
+                                    onClick = {
+                                        mapPickerInitialText = null
+                                        mapPickerShowRoute = false
+                                        showMapPicker = true
+                                    },
                                     shape = RoundedCornerShape(14.dp),
                                     border = BorderStroke(1.dp, accent.primary),
                                     modifier = Modifier
@@ -639,9 +669,23 @@ fun AddressesScreen(
                                         }
                                         Spacer(Modifier.height(4.dp))
                                         Text(addr.formattedLine, style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
-                                        if (!addr.defaultAddress) {
-                                            TextButton(onClick = { onSetDefault(addr) }, contentPadding = PaddingValues(0.dp)) {
-                                                Text("Set as default", color = FoodPrimary, fontWeight = FontWeight.Bold)
+                                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            if (!addr.defaultAddress) {
+                                                TextButton(onClick = { onSetDefault(addr) }, contentPadding = PaddingValues(0.dp)) {
+                                                    Text("Set as default", color = FoodPrimary, fontWeight = FontWeight.Bold)
+                                                }
+                                            }
+                                            TextButton(
+                                                onClick = {
+                                                    mapPickerInitialText = addr.formattedLine
+                                                    mapPickerShowRoute = true
+                                                    showMapPicker = true
+                                                },
+                                                contentPadding = PaddingValues(0.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Navigation, contentDescription = null, tint = accent.primary, modifier = Modifier.size(14.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("View Route", color = accent.primary, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
@@ -670,6 +714,21 @@ fun AddressesScreen(
             title = { Text("Add Delivery Address") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            showAddDialog = false
+                            mapPickerInitialText = null
+                            mapPickerShowRoute = false
+                            showMapPicker = true
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, accent.primary),
+                        modifier = Modifier.fillMaxWidth().testTag("dialog_pick_on_map_button")
+                    ) {
+                        Icon(Icons.Filled.LocationOn, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pick Location on Live Map", color = accent.primary, fontWeight = FontWeight.Bold)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("Home", "Work", "Other").forEach { tag ->
                             FilterChip(selected = label == tag, onClick = { label = tag }, label = { Text(tag) })
@@ -741,11 +800,16 @@ fun AddressesScreen(
     }
 
     if (showMapPicker) {
-        val currentDefault = (addressesState as? UiState.Success)?.data
-            ?.firstOrNull { it.defaultAddress }?.formattedLine
+        val currentDefault = mapPickerInitialText
+            ?: (addressesState as? UiState.Success)?.data
+                ?.firstOrNull { it.defaultAddress }?.formattedLine
         com.example.ui.components.LocationPickerSheet(
             initialAddressText = currentDefault,
-            onDismiss = { showMapPicker = false },
+            initialShowRoute = mapPickerShowRoute,
+            onDismiss = {
+                showMapPicker = false
+                mapPickerShowRoute = false
+            },
             onConfirmLocation = { picked ->
                 onSaveAddress(
                     null,
@@ -757,6 +821,7 @@ fun AddressesScreen(
                     true
                 )
                 showMapPicker = false
+                mapPickerShowRoute = false
             }
         )
     }

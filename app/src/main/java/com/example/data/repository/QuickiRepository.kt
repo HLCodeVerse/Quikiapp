@@ -26,6 +26,7 @@ import com.example.data.model.SlotLock
 import com.example.data.model.Store
 import com.example.data.model.StoreItem
 import com.example.data.model.UserProfile
+import com.example.data.model.WalletTransaction
 import com.example.data.seed.QuickiSeedData
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -230,6 +231,7 @@ class QuickiRepository(
                 "favoriteStoreIds" to emptyList<String>(),
                 "favoriteItemKeys" to emptyList<String>(),
                 "coinsBalance" to 50L,
+                "walletBalance" to 0L,
                 "referralCode" to myCode,
                 "referralCount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -275,6 +277,9 @@ class QuickiRepository(
             }
             if (snap.getLong("coinsBalance") == null) {
                 updates["coinsBalance"] = 50L
+            }
+            if (snap.getLong("walletBalance") == null) {
+                updates["walletBalance"] = 0L
             }
             if (snap.getLong("referralCount") == null) {
                 updates["referralCount"] = 0L
@@ -662,6 +667,7 @@ class QuickiRepository(
                     "favoriteStoreIds" to emptyList<String>(),
                     "favoriteItemKeys" to emptyList<String>(),
                     "coinsBalance" to 50L,
+                    "walletBalance" to 0L,
                     "referralCode" to buildReferralCode(uid),
                     "referralCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -949,7 +955,16 @@ class QuickiRepository(
                 )
             }
 
-            val finalPaymentStatus = if (paymentMethod == PaymentMethod.RAZORPAY && paymentStatus == "PAID") "PAID" else paymentStatus
+            val currentWallet = userSnap.getLong("walletBalance") ?: 0L
+            if (paymentMethod == PaymentMethod.WALLET && currentWallet < grandTotal) {
+                throw IllegalStateException("Insufficient Quicki Wallet balance (₹$currentWallet available, need ₹$grandTotal).")
+            }
+            val nextWallet = if (paymentMethod == PaymentMethod.WALLET) currentWallet - grandTotal else currentWallet
+            val finalPaymentStatus = when {
+                paymentMethod == PaymentMethod.WALLET -> "PAID"
+                paymentMethod == PaymentMethod.RAZORPAY && paymentStatus == "PAID" -> "PAID"
+                else -> paymentStatus
+            }
             val orderPayload = hashMapOf<String, Any>(
                 "userId" to uid,
                 "storeId" to storeId,
@@ -976,7 +991,8 @@ class QuickiRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (!appliedCode.isNullOrBlank()) orderPayload["couponCode"] = appliedCode
-            if (!paymentId.isNullOrBlank()) orderPayload["paymentId"] = paymentId.take(128)
+            val resolvedPayId = if (paymentMethod == PaymentMethod.WALLET) "wallet_${newOrderRef.id}" else paymentId
+            if (!resolvedPayId.isNullOrBlank()) orderPayload["paymentId"] = resolvedPayId.take(128)
             txn.set(newOrderRef, orderPayload)
 
             val nextBalance = (availableCoins - coinDiscount + coinsEarned).coerceAtLeast(0L)
@@ -985,7 +1001,24 @@ class QuickiRepository(
                     userRef,
                     mapOf(
                         "coinsBalance" to nextBalance,
+                        "walletBalance" to nextWallet,
                         "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            if (paymentMethod == PaymentMethod.WALLET) {
+                val wRef = db.collection("walletTransactions").document()
+                txn.set(
+                    wRef,
+                    mapOf(
+                        "userId" to uid,
+                        "title" to "Paid for $storeName".take(120),
+                        "amount" to -grandTotal,
+                        "type" to "DEBIT",
+                        "paymentMethod" to "WALLET",
+                        "paymentId" to "wallet_${newOrderRef.id}",
+                        "referenceId" to newOrderRef.id,
+                        "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
             }
@@ -1194,7 +1227,16 @@ class QuickiRepository(
                 )
             }
 
-            val finalPaymentStatus = if (paymentMethod == PaymentMethod.RAZORPAY && paymentStatus == "PAID") "PAID" else paymentStatus
+            val currentWallet = userSnap.getLong("walletBalance") ?: 0L
+            if (paymentMethod == PaymentMethod.WALLET && currentWallet < total) {
+                throw IllegalStateException("Insufficient Quicki Wallet balance (₹$currentWallet available, need ₹$total).")
+            }
+            val nextWallet = if (paymentMethod == PaymentMethod.WALLET) currentWallet - total else currentWallet
+            val finalPaymentStatus = when {
+                paymentMethod == PaymentMethod.WALLET -> "PAID"
+                paymentMethod == PaymentMethod.RAZORPAY && paymentStatus == "PAID" -> "PAID"
+                else -> paymentStatus
+            }
             val bookingPayload = hashMapOf<String, Any>(
                 "userId" to uid,
                 "providerId" to provider.id,
@@ -1222,7 +1264,8 @@ class QuickiRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (notes.trim().isNotBlank()) bookingPayload["notes"] = notes.trim().take(300)
-            if (!paymentId.isNullOrBlank()) bookingPayload["paymentId"] = paymentId.take(128)
+            val resolvedPayId = if (paymentMethod == PaymentMethod.WALLET) "wallet_${bookingRef.id}" else paymentId
+            if (!resolvedPayId.isNullOrBlank()) bookingPayload["paymentId"] = resolvedPayId.take(128)
             txn.set(bookingRef, bookingPayload)
 
             if (userSnap.exists()) {
@@ -1231,7 +1274,24 @@ class QuickiRepository(
                     userRef,
                     mapOf(
                         "coinsBalance" to (currentCoins + coinsEarned),
+                        "walletBalance" to nextWallet,
                         "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            if (paymentMethod == PaymentMethod.WALLET) {
+                val wRef = db.collection("walletTransactions").document()
+                txn.set(
+                    wRef,
+                    mapOf(
+                        "userId" to uid,
+                        "title" to "Paid for ${provider.serviceTypeLabel} (${provider.name})".take(120),
+                        "amount" to -total,
+                        "type" to "DEBIT",
+                        "paymentMethod" to "WALLET",
+                        "paymentId" to "wallet_${bookingRef.id}",
+                        "referenceId" to bookingRef.id,
+                        "createdAt" to FieldValue.serverTimestamp()
                     )
                 )
             }
@@ -1520,6 +1580,8 @@ class QuickiRepository(
             reviews.documents.forEach { batch.delete(it.reference) }
             val coinTxs = db.collection("coinTransactions").whereEqualTo("userId", uid).get().await()
             coinTxs.documents.forEach { batch.delete(it.reference) }
+            val walletTxs = db.collection("walletTransactions").whereEqualTo("userId", uid).get().await()
+            walletTxs.documents.forEach { batch.delete(it.reference) }
             val userSnap = db.collection("users").document(uid).get().await()
             val code = userSnap.getString("referralCode")?.takeIf { it.isNotBlank() } ?: buildReferralCode(uid)
             val refSnap = db.collection("referrals").document(code).get().await()
@@ -1811,6 +1873,73 @@ class QuickiRepository(
 
         migratedCount
     }
+
+    // --- Quicki Wallet Operations ---
+
+    fun observeWalletTransactions(uid: String): Flow<List<WalletTransaction>> =
+        localStore?.observeWalletTransactions() ?: db.collection("walletTransactions")
+            .whereEqualTo("userId", uid)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(WalletTransaction::class.java, estimate)
+                    .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+            }
+            .logFirestoreErrors(OperationType.LIST, "walletTransactions", uid)
+
+    suspend fun topUpWallet(
+        amount: Long,
+        paymentMethod: String,
+        paymentId: String? = null
+    ): Result<String> = localStore?.topUpWallet(amount, paymentMethod, paymentId)
+        ?: runFirestoreWrite(OperationType.WRITE, "walletTransactions") {
+            val uid = requireUid()
+            require(amount > 0L && amount <= 50_000L) { "Enter a valid amount between ₹1 and ₹50,000." }
+            val userRef = db.collection("users").document(uid)
+            val txRef = db.collection("walletTransactions").document()
+            val notifRef = db.collection("notifications").document()
+            val resolvedPayId = paymentId?.takeIf { it.isNotBlank() } ?: "topup_${txRef.id}"
+            db.runTransaction { txn ->
+                val snap = txn.get(userRef)
+                val current = snap.getLong("walletBalance") ?: 0L
+                val updated = current + amount
+                if (snap.exists()) {
+                    txn.update(
+                        userRef,
+                        mapOf(
+                            "walletBalance" to updated,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                txn.set(
+                    txRef,
+                    mapOf(
+                        "userId" to uid,
+                        "title" to if (paymentMethod == "RAZORPAY") "Added via Razorpay" else "Added via Test Pay",
+                        "amount" to amount,
+                        "type" to "CREDIT",
+                        "paymentMethod" to paymentMethod,
+                        "paymentId" to resolvedPayId,
+                        "referenceId" to txRef.id,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                txn.set(
+                    notifRef,
+                    mapOf(
+                        "userId" to uid,
+                        "title" to "₹$amount added to Quicki Wallet",
+                        "body" to "New balance: ₹$updated",
+                        "type" to "SYSTEM",
+                        "referenceId" to txRef.id,
+                        "read" to false,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                txRef.id
+            }.await()
+        }
 
     private suspend fun <T> runFirestoreWrite(
         op: OperationType,

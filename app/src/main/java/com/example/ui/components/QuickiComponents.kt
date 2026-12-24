@@ -67,6 +67,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -76,15 +77,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.core.formatRupees
 import com.example.core.parseHexColor
@@ -544,8 +548,17 @@ fun QuickiShowcaseImage(
             Icon(Icons.Filled.Restaurant, contentDescription = contentDescription, tint = LocalQuickiAccent.current.primary)
         }
     } else {
+        val context = LocalContext.current
+        val request = remember(drawableRes) {
+            ImageRequest.Builder(context)
+                .data(drawableRes)
+                .precision(Precision.INEXACT)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .build()
+        }
         AsyncImage(
-            model = drawableRes,
+            model = request,
             contentDescription = contentDescription,
             contentScale = contentScale,
             modifier = modifier
@@ -633,8 +646,8 @@ fun QuickiBannerImageCard(
             .clickable(onClick = onClick)
             .testTag("banner_card_$imageKey")
     ) {
-        Image(
-            painter = painterResource(id = bannerDrawableRes(imageKey)),
+        QuickiShowcaseImage(
+            drawableRes = bannerDrawableRes(imageKey),
             contentDescription = title,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()

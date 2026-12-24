@@ -395,4 +395,101 @@ test("Orders support Razorpay payment fields and coin discounts", async () => {
   );
 });
 
+test("Quicki Wallet balance, walletTransactions ledger, and WALLET orders enforce isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const ts = pastTs(30000);
 
+  // Create profile with walletBalance = 0
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).set({
+      uid: ALICE,
+      name: "Aarav Rao",
+      email: "aarav@example.com",
+      phone: "9876543210",
+      profileComplete: true,
+      coinsBalance: 50,
+      walletBalance: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Owner tops up walletBalance
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).update({
+      walletBalance: 500,
+      updatedAt: pastTs(1000),
+    })
+  );
+
+  // Negative walletBalance rejected
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE).update({
+      walletBalance: -10,
+      updatedAt: pastTs(500),
+    })
+  );
+
+  // Create walletTransaction (matches Kotlin payload)
+  await assertSucceeds(
+    aliceDb.collection("walletTransactions").doc("wtx_1").set({
+      userId: ALICE,
+      title: "Added via Test Pay",
+      amount: 500,
+      type: "CREDIT",
+      paymentMethod: "TEST_PAY",
+      paymentId: "topup_wtx_1",
+      referenceId: "wtx_1",
+      createdAt: ts,
+    })
+  );
+
+  // Owner can list own transactions; cross-user cannot read, list, or spoof
+  await assertSucceeds(aliceDb.collection("walletTransactions").where("userId", "==", ALICE).get());
+  await assertFails(bobDb.collection("walletTransactions").doc("wtx_1").get());
+  await assertFails(bobDb.collection("walletTransactions").where("userId", "==", ALICE).get());
+  await assertFails(
+    aliceDb.collection("walletTransactions").doc("wtx_1").update({ amount: 9999 })
+  );
+  await assertFails(
+    bobDb.collection("walletTransactions").doc("wtx_2").set({
+      userId: ALICE,
+      title: "Spoof Credit",
+      amount: 5000,
+      type: "CREDIT",
+      paymentMethod: "TEST_PAY",
+      createdAt: ts,
+    })
+  );
+
+  // Place order paid with WALLET
+  await assertSucceeds(
+    aliceDb.collection("orders").doc("ord_wallet").set({
+      userId: ALICE,
+      storeId: "rest_1",
+      storeName: "Spice Route",
+      vertical: "FOOD",
+      items: [{ itemId: "item_1", name: "Butter Chicken", quantity: 1, unitPrice: 349, addOnTotal: 0, addOnNames: [], veg: false, unitLabel: "1 bowl" }],
+      subtotal: 349,
+      deliveryFee: 0,
+      platformFee: 5,
+      discount: 0,
+      coinsRedeemed: 0,
+      coinDiscount: 0,
+      coinsEarned: 17,
+      paymentMethod: "WALLET",
+      paymentStatus: "PAID",
+      paymentId: "wallet_ord_wallet",
+      total: 354,
+      addressText: "12th Main, Indiranagar, Bengaluru",
+      status: "PLACED",
+      deliveryOtp: "4821",
+      etaMinutes: 25,
+      statusChangedAtMs: Date.now() - 25000,
+      reviewed: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});

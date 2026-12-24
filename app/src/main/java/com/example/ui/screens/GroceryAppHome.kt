@@ -107,6 +107,9 @@ fun GroceryAppHome(
     val flashShelfItems = remember(groceryItems) {
         groceryItems.sortedByDescending { (it.mrp - it.price) }.take(10)
     }
+    val under99Items = remember(groceryItems) {
+        groceryItems.filter { it.price <= 99L }.sortedBy { it.price }.take(10)
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -263,10 +266,7 @@ fun GroceryAppHome(
                     color = accent.textPrimary
                 )
                 TextButton(onClick = {
-                    onOpenSubcategory(
-                        Vertical.GROCERY,
-                        QuickiSeedData.grocerySubcategories.firstOrNull()?.label ?: "Fruits & Veg"
-                    )
+                    onOpenSubcategory(Vertical.GROCERY, "ALL")
                 }) {
                     Text(
                         text = "See All",
@@ -396,9 +396,54 @@ fun GroceryAppHome(
             }
         }
 
+        // 4b. Under ₹99 Daily Essentials horizontal strip
+        if (under99Items.isNotEmpty()) {
+            item(key = "grocery_under_99", contentType = "under99_strip") {
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Under ₹99 · Daily Essentials",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = accent.textPrimary
+                    )
+                    TextButton(onClick = { onOpenCatalogMode(Vertical.GROCERY, "BESTSELLERS") }) {
+                        Text(
+                            text = "See All",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = GroceryPrimary
+                        )
+                    }
+                }
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(under99Items, key = { "u99_${it.id}" }, contentType = { "grocery_card" }) { item ->
+                        val store = storeMap[item.storeId]
+                        val qty = cart.items.filter { it.itemId == item.id }.sumOf { it.quantity }
+                        GroceryProductCard(
+                            item = item,
+                            storeName = store?.name.orEmpty(),
+                            qtyInCart = qty,
+                            onOpenDetail = { if (store != null) onOpenItemDetail(store, item) },
+                            onAdd = { if (store != null) onAddItem(store, item, emptyList(), 1) },
+                            onDecrement = { onDecrementItem(item.id) },
+                            modifier = Modifier.width(160.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         // 5. 2-Column Fresh Picks Product Grid with weight, MRP strikethrough, price, and ADD → QtyStepper
         if (flashShelfItems.isNotEmpty()) {
-            item {
+            item(key = "grocery_bestsellers_hdr", contentType = "section_header") {
                 Spacer(Modifier.height(18.dp))
                 Row(
                     modifier = Modifier
@@ -423,7 +468,11 @@ fun GroceryAppHome(
             }
 
             val rows = flashShelfItems.chunked(2)
-            items(rows) { pair ->
+            items(
+                items = rows,
+                key = { pair -> "grow_${pair.first().id}" },
+                contentType = { "grocery_row_2col" }
+            ) { pair ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

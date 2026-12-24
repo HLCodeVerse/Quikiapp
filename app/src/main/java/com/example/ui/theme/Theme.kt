@@ -1,5 +1,8 @@
 package com.example.ui.theme
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -9,11 +12,15 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import com.example.data.model.Vertical
 
 /**
@@ -85,6 +92,7 @@ val QuickiShapes = Shapes(
 @Composable
 fun QuickiTheme(
     vertical: Vertical = Vertical.FOOD,
+    useLightStatusBarIcons: Boolean = false,
     content: @Composable () -> Unit
 ) {
     val targetPrimary = when (vertical) {
@@ -147,14 +155,28 @@ fun QuickiTheme(
         onErrorContainer = DangerRed
     )
 
-    val accent = QuickiAccentPalette(
-        vertical = vertical,
-        primary = animatedPrimary,
-        tint = animatedTint,
-        dark = animatedDark,
-        gradientStart = animatedGradStart,
-        gradientEnd = animatedGradEnd
-    )
+    val accent = remember(vertical, animatedPrimary, animatedTint, animatedDark, animatedGradStart, animatedGradEnd) {
+        QuickiAccentPalette(
+            vertical = vertical,
+            primary = animatedPrimary,
+            tint = animatedTint,
+            dark = animatedDark,
+            gradientStart = animatedGradStart,
+            gradientEnd = animatedGradEnd
+        )
+    }
+
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findThemeActivity()?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !useLightStatusBarIcons
+                controller.isAppearanceLightNavigationBars = true
+            }
+        }
+    }
 
     CompositionLocalProvider(LocalQuickiAccent provides accent) {
         MaterialTheme(
@@ -164,4 +186,10 @@ fun QuickiTheme(
             content = content
         )
     }
+}
+
+private tailrec fun Context.findThemeActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findThemeActivity()
+    else -> null
 }

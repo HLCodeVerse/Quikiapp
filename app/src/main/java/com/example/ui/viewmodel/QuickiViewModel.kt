@@ -28,6 +28,7 @@ import com.example.data.model.StoreItem
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
+import com.example.data.model.WalletTransaction
 import com.example.data.repository.LocalQuickiStore
 import com.example.data.repository.QuickiRepository
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -162,6 +163,9 @@ class QuickiViewModel(
     val coinTransactionsState: StateFlow<UiState<List<CoinTransaction>>> =
         repository.observeCoinTransactions(currentUserId).asUiState("Could not load coins ledger.")
 
+    val walletTransactionsState: StateFlow<UiState<List<WalletTransaction>>> =
+        repository.observeWalletTransactions(currentUserId).asUiState("Could not load wallet transactions.")
+
     val recentSearches: StateFlow<List<String>> = prefs.recentSearches
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
@@ -263,7 +267,9 @@ class QuickiViewModel(
                 }
             }
             if (isCloudAccount) {
-                repository.seedIfCatalogEmpty()
+                repository.seedIfCatalogEmpty().onFailure { err ->
+                    emitMessage(friendlyFirestoreMessage(err, "Could not sync catalog to Cloud Firestore."))
+                }
                 repository.syncReferralRewards().onSuccess { bonus ->
                     if (bonus > 0L) {
                         emitMessage("You earned +$bonus Quicki Coins from friend referrals!")
@@ -530,7 +536,6 @@ class QuickiViewModel(
             )
         }
         persistCartAsync()
-        emitMessage("Added ${item.name} to cart")
     }
 
     fun decrementCartItem(cartKey: String) {
@@ -579,7 +584,6 @@ class QuickiViewModel(
         }
         _cart.update { it.copy(appliedCoupon = coupon) }
         persistCartAsync()
-        emitMessage("${coupon.code} applied! Saved ₹$discount")
     }
 
     fun removeCoupon() {
@@ -638,7 +642,6 @@ class QuickiViewModel(
             items = cartItems
         )
         persistCartAsync()
-        emitMessage("Items from ${order.storeName} added to cart")
         onReady()
     }
 
@@ -848,7 +851,6 @@ class QuickiViewModel(
     fun setDefaultAddress(address: Address) {
         viewModelScope.launch {
             repository.setDefaultAddress(address)
-                .onSuccess { emitMessage("Default address set to ${address.label}.") }
                 .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not update default address.")) }
         }
     }
@@ -856,27 +858,22 @@ class QuickiViewModel(
     fun deleteAddress(addressId: String) {
         viewModelScope.launch {
             repository.deleteAddress(addressId)
-                .onSuccess { emitMessage("Address removed.") }
                 .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not remove address.")) }
         }
     }
 
     fun toggleFavoriteStore(storeId: String) {
         val current = (userProfile.value as? UiState.Success)?.data?.favoriteStoreIds.orEmpty()
-        val adding = storeId !in current
         viewModelScope.launch {
             repository.toggleFavoriteStore(storeId, current)
-                .onSuccess { emitMessage(if (adding) "Saved to favourites" else "Removed from favourites") }
                 .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not update favourites.")) }
         }
     }
 
     fun toggleFavoriteItem(itemKey: String) {
         val current = (userProfile.value as? UiState.Success)?.data?.favoriteItemKeys.orEmpty()
-        val adding = itemKey !in current
         viewModelScope.launch {
             repository.toggleFavoriteItem(itemKey, current)
-                .onSuccess { emitMessage(if (adding) "Saved to favourites" else "Removed from favourites") }
                 .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not update favourites.")) }
         }
     }
@@ -897,6 +894,29 @@ class QuickiViewModel(
                     emitMessage(friendlyFirestoreMessage(it, "Could not seed demo data."))
                 }
             _isSeeding.value = false
+        }
+    }
+
+    // --- Quicki Wallet Operations ---
+
+    fun topUpWallet(
+        amount: Long,
+        paymentMethod: String,
+        paymentId: String? = null,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.topUpWallet(
+                amount = amount,
+                paymentMethod = paymentMethod,
+                paymentId = paymentId
+            ).onSuccess {
+                emitMessage("₹$amount added to Quicki Wallet!")
+                onComplete(true)
+            }.onFailure {
+                emitMessage(friendlyFirestoreMessage(it, "Could not add money to wallet."))
+                onComplete(false)
+            }
         }
     }
 
