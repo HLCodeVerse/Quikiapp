@@ -1,17 +1,16 @@
 package com.example.ui.navigation
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
@@ -65,12 +64,16 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.core.QuickiNotificationHelper
 import com.example.core.QuickiPrefsDataStore
+import com.example.core.RazorpayCoordinator
 import com.example.core.safeEnum
+import com.example.data.model.PaymentMethod
+import com.example.data.model.ServiceProvider
 import com.example.data.model.ServiceType
 import com.example.data.model.UiState
 import com.example.data.model.Vertical
 import com.example.data.repository.LocalQuickiStore
 import com.example.data.repository.QuickiRepository
+import com.example.data.repository.launchInteractiveGoogleSignIn
 import com.example.data.repository.performSafeSignOut
 import com.example.ui.components.StickyCartBar
 import com.example.ui.components.UpdatePromptDialog
@@ -92,11 +95,11 @@ import com.example.ui.screens.OrderSuccessScreen
 import com.example.ui.screens.OrderTrackingScreen
 import com.example.ui.screens.OrdersAndBookingsScreen
 import com.example.ui.screens.ProfileScreen
-import com.example.ui.screens.ProfileSetupScreen
 import com.example.ui.screens.ProviderDetailAndBookingScreen
 import com.example.ui.screens.ProvidersListScreen
 import com.example.ui.screens.RestaurantMenuScreen
 import com.example.ui.screens.ReviewScreen
+import com.example.ui.screens.RewardsAndReferralScreen
 import com.example.ui.screens.SearchScreen
 import com.example.ui.screens.ServicePackagesScreen
 import com.example.ui.screens.ServicesTypesScreen
@@ -135,8 +138,28 @@ private object Routes {
     const val FAVOURITES = "favourites"
     const val ADDRESSES = "addresses"
     const val NOTIFICATIONS = "notifications"
+    const val REWARDS = "rewards"
     const val HELP = "help"
     const val PRIVACY = "privacy"
+}
+
+private sealed interface PendingRazorpayAction {
+    data class OrderAction(val addressText: String) : PendingRazorpayAction
+    data class BookingAction(
+        val provider: ServiceProvider,
+        val dateKey: String,
+        val dateLabel: String,
+        val slot: String,
+        val addressText: String,
+        val notes: String,
+        val overrideServicePrice: Long?
+    ) : PendingRazorpayAction
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 private data class BottomTab(
@@ -229,6 +252,7 @@ fun QuickiAppRoot(
                                 userEmail = "Mobile Demo (+91 $savedMobilePhone)",
                                 userDisplayName = savedMobileName.ifBlank { "Quicki Customer" },
                                 userPhotoUrl = null,
+                                isCloudAccount = false,
                                 onSystemNotify = { title, body, notifId, route ->
                                     QuickiNotificationHelper.showOrderOrBookingNotification(app, title, body, notifId, route)
                                 }
@@ -243,6 +267,9 @@ fun QuickiAppRoot(
                     onSignedOut = {
                         scope.launch { prefs.clearVerifiedMobile() }
                         currentUser = null
+                    },
+                    onLinkedGoogleAccount = {
+                        currentUser = if (firebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null
                     }
                 )
             }
@@ -257,13 +284,25 @@ fun QuickiAppRoot(
                             val app = checkNotNull(this[APPLICATION_KEY])
                             val dbId = app.getString(R.string.firestore_database_id)
                             val db = FirebaseFirestore.getInstance(dbId)
+                            val appPrefs = QuickiPrefsDataStore(app)
+                            val pendingLocal = if (savedMobilePhone.length == 10) {
+                                LocalQuickiStore(
+                                    uid = "mobile_$savedMobilePhone",
+                                    initialPhone = savedMobilePhone,
+                                    initialName = savedMobileName,
+                                    storageDir = app.filesDir
+                                )
+                            } else null
                             QuickiViewModel(
                                 repository = QuickiRepository(firestoreDb = db),
-                                prefs = QuickiPrefsDataStore(app),
+                                prefs = appPrefs,
                                 currentUserId = user.uid,
                                 userEmail = user.email.orEmpty(),
                                 userDisplayName = user.displayName.orEmpty(),
                                 userPhotoUrl = user.photoUrl?.toString(),
+                                isCloudAccount = true,
+                                pendingLocalStore = pendingLocal,
+                                onLocalMigrated = { appPrefs.clearVerifiedMobile() },
                                 onSystemNotify = { title, body, notifId, route ->
                                     QuickiNotificationHelper.showOrderOrBookingNotification(app, title, body, notifId, route)
                                 }
@@ -275,7 +314,8 @@ fun QuickiAppRoot(
                     vm = vm,
                     pendingDeepLinkRoute = pendingDeepLinkRoute,
                     onDeepLinkConsumed = onDeepLinkConsumed,
-                    onSignedOut = { currentUser = null }
+                    onSignedOut = { currentUser = null },
+                    onLinkedGoogleAccount = {}
                 )
             }
         }
@@ -287,7 +327,8 @@ private fun AuthenticatedQuickiApp(
     vm: QuickiViewModel,
     pendingDeepLinkRoute: String?,
     onDeepLinkConsumed: () -> Unit,
-    onSignedOut: () -> Unit
+    onSignedOut: () -> Unit,
+    onLinkedGoogleAccount: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -307,6 +348,7 @@ private fun AuthenticatedQuickiApp(
     val ordersState by vm.ordersState.collectAsStateWithLifecycle()
     val bookingsState by vm.bookingsState.collectAsStateWithLifecycle()
     val notificationsState by vm.notificationsState.collectAsStateWithLifecycle()
+    val coinTransactionsState by vm.coinTransactionsState.collectAsStateWithLifecycle()
     val recentSearches by vm.recentSearches.collectAsStateWithLifecycle()
     val selectedStoreItems by vm.selectedStoreItems.collectAsStateWithLifecycle()
     val targetReviews by vm.targetReviews.collectAsStateWithLifecycle()
@@ -321,6 +363,7 @@ private fun AuthenticatedQuickiApp(
     val verifiedPhone by vm.verifiedPhone.collectAsStateWithLifecycle()
     val unreadNotifs = (notificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
     val snackbarHostState = remember { SnackbarHostState() }
+    var pendingRazorpay by remember { mutableStateOf<PendingRazorpayAction?>(null) }
 
     val currentVersionCode = BuildConfig.VERSION_CODE.toLong()
     val hasUpdate = config.latestVersionCode > currentVersionCode
@@ -344,10 +387,10 @@ private fun AuthenticatedQuickiApp(
             QuickiNotificationHelper.subscribeToUpdatesTopic()
         }
     }
-    LaunchedEffect(profile?.profileComplete) {
+    LaunchedEffect(profile != null) {
         if (
             !askedNotificationOnce &&
-            profile?.profileComplete == true &&
+            profile != null &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !QuickiNotificationHelper.hasNotificationPermission(context)
         ) {
@@ -357,10 +400,52 @@ private fun AuthenticatedQuickiApp(
     }
 
     val navController = rememberNavController()
-    LaunchedEffect(pendingDeepLinkRoute, profile?.profileComplete) {
-        if (!pendingDeepLinkRoute.isNullOrBlank() && profile?.profileComplete == true) {
+    LaunchedEffect(pendingDeepLinkRoute, profile != null) {
+        if (!pendingDeepLinkRoute.isNullOrBlank() && profile != null) {
             runCatching { navController.navigate(pendingDeepLinkRoute) }
             onDeepLinkConsumed()
+        }
+    }
+    LaunchedEffect(vm) {
+        RazorpayCoordinator.results.collect { res ->
+            val pending = pendingRazorpay ?: return@collect
+            pendingRazorpay = null
+            if (res.success) {
+                when (pending) {
+                    is PendingRazorpayAction.OrderAction -> {
+                        vm.placeOrder(
+                            addressText = pending.addressText,
+                            paymentMethod = PaymentMethod.RAZORPAY,
+                            paymentStatus = "PAID",
+                            paymentId = res.paymentId
+                        ) { orderId ->
+                            navController.navigate("order_success/$orderId") {
+                                popUpTo(Routes.HOME) { inclusive = false }
+                            }
+                        }
+                    }
+                    is PendingRazorpayAction.BookingAction -> {
+                        vm.createBooking(
+                            provider = pending.provider,
+                            dateKey = pending.dateKey,
+                            dateLabel = pending.dateLabel,
+                            slot = pending.slot,
+                            addressText = pending.addressText,
+                            notes = pending.notes,
+                            paymentMethod = PaymentMethod.RAZORPAY,
+                            overrideServicePrice = pending.overrideServicePrice,
+                            paymentStatus = "PAID",
+                            paymentId = res.paymentId
+                        ) { bookingId ->
+                            navController.navigate("booking_success/$bookingId") {
+                                popUpTo(Routes.HOME) { inclusive = false }
+                            }
+                        }
+                    }
+                }
+            } else {
+                vm.emitMessage(res.errorMessage ?: "Payment cancelled.")
+            }
         }
     }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -368,52 +453,30 @@ private fun AuthenticatedQuickiApp(
     val storesList = (storesState as? UiState.Success)?.data.orEmpty()
 
     val themeVertical = when {
-        profile != null && !profile.profileComplete -> Vertical.FOOD
-        currentRoute == Routes.HOME -> if (activeVertical == Vertical.GROCERY) Vertical.GROCERY else Vertical.FOOD
+        currentRoute == Routes.HOME -> activeVertical
         currentRoute == Routes.STORE -> {
             val sid = navBackStackEntry?.arguments?.getString("storeId").orEmpty()
             val storeVert = storesList.find { it.id == sid }?.vertical
-            if (storeVert == Vertical.GROCERY.name) Vertical.GROCERY else Vertical.FOOD
+            safeEnum(storeVert, Vertical.FOOD)
         }
         currentRoute == Routes.SUBCATEGORY || currentRoute == Routes.CATALOG -> {
-            if (navBackStackEntry?.arguments?.getString("vertical") == Vertical.GROCERY.name) Vertical.GROCERY else Vertical.FOOD
+            safeEnum(navBackStackEntry?.arguments?.getString("vertical"), Vertical.FOOD)
         }
+        currentRoute in listOf(
+            Routes.SERVICES,
+            Routes.PROVIDERS,
+            Routes.PROVIDER_DETAIL,
+            Routes.SERVICE_PACKAGES,
+            Routes.BOOKING_SUCCESS,
+            Routes.BOOKING_TRACK
+        ) -> Vertical.SERVICES
         currentRoute == Routes.CART || currentRoute == Routes.CHECKOUT -> {
-            if (!cart.empty && cart.vertical == Vertical.GROCERY) Vertical.GROCERY else Vertical.FOOD
+            if (!cart.empty) cart.vertical else Vertical.FOOD
         }
         else -> Vertical.FOOD
     }
 
     QuickiTheme(vertical = themeVertical) {
-        // Gate profile setup on first login before browsing
-        if (profile != null && !profile.profileComplete) {
-            ProfileSetupScreen(
-                initialName = profile.name,
-                initialPhone = profile.phone.ifBlank { verifiedPhone },
-                email = profile.email,
-                onSave = { name, phone, label, fullAddr, landmark, city, pin ->
-                    vm.completeProfileSetup(name, phone, label, fullAddr, landmark, city, pin) {}
-                }
-            )
-            if (showUpdateDialog) {
-                UpdatePromptDialog(
-                    config = config,
-                    isForced = isForcedUpdate,
-                    onDismiss = {
-                        dismissedVersionCode = config.latestVersionCode
-                        showUpdateManually = false
-                    },
-                    onUpdateNow = {
-                        val opened = openExternalUpdateUrl(context, config.updateUrl)
-                        if (!opened) {
-                            vm.emitMessage("Update link unavailable. Set a valid HTTPS updateUrl in Firestore config/app.")
-                        }
-                    }
-                )
-            }
-            return@QuickiTheme
-        }
-
         val showBottomBar = currentRoute in bottomTabs.map { it.route }
         val accent = LocalQuickiAccent.current
 
@@ -423,8 +486,7 @@ private fun AuthenticatedQuickiApp(
                 if (showBottomBar) {
                     NavigationBar(
                         containerColor = Color.White,
-                        contentColor = accent.primary,
-                        modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                        contentColor = accent.primary
                     ) {
                         bottomTabs.forEach { tab ->
                             val selected = navBackStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
@@ -468,7 +530,6 @@ private fun AuthenticatedQuickiApp(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
                     .padding(innerPadding)
             ) {
                 NavHost(
@@ -491,6 +552,7 @@ private fun AuthenticatedQuickiApp(
                                 demoMode = config.demoMode,
                                 onSelectVertical = { vm.setVertical(it) },
                                 onOpenAddresses = { navController.navigate(Routes.ADDRESSES) },
+                                onOpenRewards = { navController.navigate(Routes.REWARDS) },
                                 onOpenSearch = {
                                     navController.navigate(Routes.SEARCH) {
                                         popUpTo(navController.graph.findStartDestination().id) { saveState = true }
@@ -595,11 +657,35 @@ private fun AuthenticatedQuickiApp(
                     }
 
                     composable(Routes.PROFILE) {
+                        var isLinkingGoogle by remember { mutableStateOf(false) }
                         ProfileScreen(
                             profile = profile,
                             config = config,
                             unreadNotifications = unreadNotifs,
                             isSeeding = isSeeding,
+                            isCloudAccount = vm.isCloudAccount,
+                            isLinkingGoogle = isLinkingGoogle,
+                            onConnectGoogleSync = {
+                                if (!isLinkingGoogle) {
+                                    isLinkingGoogle = true
+                                    launchInteractiveGoogleSignIn(
+                                        context = context,
+                                        credentialManager = credentialManager,
+                                        scope = scope,
+                                        onAuthSuccess = {
+                                            isLinkingGoogle = false
+                                            onLinkedGoogleAccount()
+                                        },
+                                        onAuthError = { msg ->
+                                            isLinkingGoogle = false
+                                            vm.emitMessage(msg)
+                                        },
+                                        onAuthCancelled = {
+                                            isLinkingGoogle = false
+                                        }
+                                    )
+                                }
+                            },
                             onUpdateProfile = { name, phone ->
                                 vm.updateProfileBasic(name, phone) {}
                             },
@@ -612,6 +698,7 @@ private fun AuthenticatedQuickiApp(
                             },
                             onOpenAddresses = { navController.navigate(Routes.ADDRESSES) },
                             onOpenFavorites = { navController.navigate(Routes.FAVOURITES) },
+                            onOpenRewards = { navController.navigate(Routes.REWARDS) },
                             onOpenDeals = { navController.navigate(Routes.DEALS) },
                             onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
                             onOpenHelp = { navController.navigate(Routes.HELP) },
@@ -794,11 +881,13 @@ private fun AuthenticatedQuickiApp(
                             cart = cart,
                             config = config,
                             couponsState = couponsState,
+                            availableCoins = profile?.coinsBalance ?: 50L,
                             onBack = { navController.popBackStack() },
                             onIncrement = { vm.incrementCartItem(it) },
                             onDecrement = { vm.decrementCartItem(it) },
                             onApplyCoupon = { vm.applyCoupon(it) },
                             onRemoveCoupon = { vm.removeCoupon() },
+                            onToggleRedeemCoins = { vm.toggleRedeemCoins() },
                             onClearCart = { vm.clearCart() },
                             onProceedCheckout = { navController.navigate(Routes.CHECKOUT) },
                             onBrowseHome = {
@@ -813,13 +902,33 @@ private fun AuthenticatedQuickiApp(
                             config = config,
                             addressesState = addressesState,
                             defaultAddressText = profile?.defaultAddressText,
+                            availableCoins = profile?.coinsBalance ?: 50L,
                             isPlacingOrder = isPlacingOrder,
                             onBack = { navController.popBackStack() },
                             onAddAddress = { navController.navigate(Routes.ADDRESSES) },
+                            onToggleRedeemCoins = { vm.toggleRedeemCoins() },
                             onPlaceOrder = { addr, payment ->
-                                vm.placeOrder(addr, payment) { orderId ->
-                                    navController.navigate("order_success/$orderId") {
-                                        popUpTo(Routes.HOME) { inclusive = false }
+                                if (payment == PaymentMethod.RAZORPAY) {
+                                    val activity = context.findActivity()
+                                    if (activity == null) {
+                                        vm.emitMessage("Unable to open Razorpay checkout from this screen.")
+                                    } else {
+                                        val payable = cart.payableTotal(config, profile?.coinsBalance ?: 50L)
+                                        pendingRazorpay = PendingRazorpayAction.OrderAction(addr)
+                                        RazorpayCoordinator.startCheckout(
+                                            activity = activity,
+                                            amountRupees = payable,
+                                            customerName = profile?.name.orEmpty(),
+                                            customerEmail = profile?.email.orEmpty(),
+                                            customerPhone = profile?.phone.orEmpty().ifBlank { verifiedPhone },
+                                            description = "Quicki Order • ${cart.storeName}"
+                                        )
+                                    }
+                                } else {
+                                    vm.placeOrder(addr, payment) { orderId ->
+                                        navController.navigate("order_success/$orderId") {
+                                            popUpTo(Routes.HOME) { inclusive = false }
+                                        }
                                     }
                                 }
                             }
@@ -981,11 +1090,40 @@ private fun AuthenticatedQuickiApp(
                                 isCreatingBooking = isCreatingBooking,
                                 initialPackageId = pkgId,
                                 onBack = { navController.popBackStack() },
+                                onAddAddress = { navController.navigate(Routes.ADDRESSES) },
                                 onDateChanged = { dateKey -> vm.loadLockedSlots(provider.id, dateKey) },
                                 onBookSlot = { dateKey, dateLabel, slot, notes, payment, overridePrice ->
-                                    vm.createBooking(provider, dateKey, dateLabel, slot, profile?.defaultAddressText.orEmpty(), notes, payment, overridePrice) { bookingId ->
-                                        navController.navigate("booking_success/$bookingId") {
-                                            popUpTo(Routes.HOME) { inclusive = false }
+                                    val serviceAddr = profile?.defaultAddressText.orEmpty()
+                                    if (payment == PaymentMethod.RAZORPAY) {
+                                        val activity = context.findActivity()
+                                        if (activity == null) {
+                                            vm.emitMessage("Unable to open Razorpay checkout from this screen.")
+                                        } else {
+                                            val serviceCharge = (overridePrice ?: provider.priceStart).toInt()
+                                            val total = serviceCharge + provider.visitingFee.toInt() + config.platformFee.toInt()
+                                            pendingRazorpay = PendingRazorpayAction.BookingAction(
+                                                provider = provider,
+                                                dateKey = dateKey,
+                                                dateLabel = dateLabel,
+                                                slot = slot,
+                                                addressText = serviceAddr,
+                                                notes = notes,
+                                                overrideServicePrice = overridePrice
+                                            )
+                                            RazorpayCoordinator.startCheckout(
+                                                activity = activity,
+                                                amountRupees = total,
+                                                customerName = profile?.name.orEmpty(),
+                                                customerEmail = profile?.email.orEmpty(),
+                                                customerPhone = profile?.phone.orEmpty().ifBlank { verifiedPhone },
+                                                description = "${provider.serviceTypeLabel} • ${provider.name}"
+                                            )
+                                        }
+                                    } else {
+                                        vm.createBooking(provider, dateKey, dateLabel, slot, serviceAddr, notes, payment, overridePrice) { bookingId ->
+                                            navController.navigate("booking_success/$bookingId") {
+                                                popUpTo(Routes.HOME) { inclusive = false }
+                                            }
                                         }
                                     }
                                 }
@@ -1035,14 +1173,26 @@ private fun AuthenticatedQuickiApp(
                         )
                     }
 
+                    composable(Routes.REWARDS) {
+                        RewardsAndReferralScreen(
+                            profile = profile,
+                            transactionsState = coinTransactionsState,
+                            onBack = { navController.popBackStack() },
+                            onClaimDailyCheckIn = { vm.claimDailyCheckIn() },
+                            onApplyReferralCode = { code, onDone -> vm.applyReferralCode(code, onDone) },
+                            onShowMessage = { vm.emitMessage(it) },
+                            onRetry = { vm.emitMessage("Refreshing coins wallet...") }
+                        )
+                    }
+
                     composable(Routes.HELP) {
                         InfoPageScreen(
                             title = "Help & Support",
                             sections = listOf(
                                 "How do I cancel an order?" to "Food and grocery orders can be cancelled only while status is Placed. Cancelling restores item stock immediately.",
                                 "What is the delivery OTP?" to "Every order and service booking generates a unique 4-digit OTP. Share it with your rider or service pro at arrival.",
-                                "How does Demo Mode work?" to "When Demo Mode is enabled in config/app, order and booking statuses auto-advance every 20 seconds while the app is open, and resume smoothly when you reopen.",
-                                "Payment methods" to "Quicki currently supports Cash on Delivery and UPI on Delivery across all orders and home service bookings."
+                                "How do Quicki Coins & Referrals work?" to "Earn 5% Coins on orders, +25 Coins on bookings, +20 daily check-in, and +50 per friend who applies your referral code. Redeem up to ₹50 per order!",
+                                "Payment methods" to "Quicki supports Cash on Delivery, UPI on Delivery, and online UPI/Card payments powered by Razorpay."
                             ),
                             onBack = { navController.popBackStack() }
                         )

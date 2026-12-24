@@ -31,6 +31,8 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PrivacyTip
+import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.ui.platform.LocalContext
 import com.example.core.QuickiNotificationHelper
@@ -92,6 +95,9 @@ import com.example.ui.theme.FoodTint
 import com.example.ui.theme.GroceryPrimary
 import com.example.ui.theme.GroceryTint
 import com.example.ui.theme.LocalQuickiAccent
+import com.example.ui.theme.OfferGold
+import com.example.ui.theme.OfferGoldText
+import com.example.ui.theme.OfferGoldTint
 import androidx.compose.ui.res.stringResource
 
 @Composable
@@ -100,10 +106,14 @@ fun ProfileScreen(
     config: AppConfig,
     unreadNotifications: Int,
     isSeeding: Boolean,
+    isCloudAccount: Boolean = true,
+    isLinkingGoogle: Boolean = false,
+    onConnectGoogleSync: () -> Unit = {},
     onUpdateProfile: (name: String, phone: String) -> Unit,
     onOpenOrders: () -> Unit,
     onOpenAddresses: () -> Unit,
     onOpenFavorites: () -> Unit,
+    onOpenRewards: () -> Unit = {},
     onOpenDeals: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenHelp: () -> Unit,
@@ -229,6 +239,126 @@ fun ProfileScreen(
             }
         }
 
+        // Quicki Coins & Refer & Earn Gold Card
+        item {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = OfferGoldTint),
+                border = BorderStroke(1.dp, OfferGold.copy(alpha = 0.55f)),
+                elevation = CardDefaults.cardElevation(0.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable(onClick = onOpenRewards)
+                    .testTag("profile_rewards_card")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(shape = CircleShape, color = Color.White, modifier = Modifier.size(44.dp)) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.Stars, contentDescription = null, tint = OfferGold, modifier = Modifier.size(24.dp))
+                            }
+                        }
+                        Column {
+                            Text(
+                                text = "${profile?.coinsBalance ?: 50L} Quicki Coins",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = OfferGoldText
+                            )
+                            Text(
+                                text = "Refer & Earn +50 Coins • Daily check-in +20",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = OfferGoldText.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Open rewards", tint = OfferGoldText)
+                }
+            }
+        }
+
+        // Cloud Database Sync Banner
+        item {
+            if (isCloudAccount) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = GroceryTint,
+                    border = BorderStroke(1.dp, GroceryPrimary.copy(alpha = 0.25f)),
+                    modifier = Modifier.fillMaxWidth().testTag("profile_cloud_synced_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.CloudDone, contentDescription = "Cloud synced", tint = GroceryPrimary, modifier = Modifier.size(22.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Cloud Firestore Synced", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = GroceryPrimary)
+                            Text(
+                                "Profile, addresses, favourites, orders & bookings are live in Firebase Firestore.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = accent.textMuted
+                            )
+                        }
+                    }
+                }
+            } else {
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    border = BorderStroke(1.dp, FoodPrimary.copy(alpha = 0.35f)),
+                    elevation = CardDefaults.cardElevation(0.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("profile_local_sync_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(shape = CircleShape, color = FoodTint, modifier = Modifier.size(38.dp)) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.CloudUpload, contentDescription = null, tint = FoodPrimary, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                            Column {
+                                Text("Local Mode Only", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = FoodPrimary)
+                                Text("Sign in with Google to save & sync your data to Cloud Firestore.", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = onConnectGoogleSync,
+                            enabled = !isLinkingGoogle,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = FoodPrimary),
+                            modifier = Modifier.testTag("profile_connect_google_button")
+                        ) {
+                            if (isLinkingGoogle) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), color = Color.White, strokeWidth = 2.dp)
+                            } else {
+                                Text("Sync Cloud", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         // Demo Seed Data card (Grocery Emerald highlight)
         if (config.demoMode) {
             item {
@@ -293,6 +423,16 @@ fun ProfileScreen(
                         iconTint = FoodPrimary,
                         iconBg = FoodTint,
                         onClick = onOpenFavorites
+                    )
+                    HorizontalDivider(color = accent.border)
+                    ProfileMenuRow(
+                        icon = Icons.Filled.Stars,
+                        title = "Quicki Coins & Referrals",
+                        subtitle = "${profile?.coinsBalance ?: 50L} Coins • Code: ${profile?.referralCode?.takeIf { it.isNotBlank() } ?: "Quicki Wallet"}",
+                        iconTint = OfferGoldText,
+                        iconBg = OfferGoldTint,
+                        onClick = onOpenRewards,
+                        modifier = Modifier.testTag("profile_rewards_row")
                     )
                     HorizontalDivider(color = accent.border)
                     ProfileMenuRow(

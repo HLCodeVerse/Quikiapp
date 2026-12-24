@@ -1,7 +1,9 @@
 package com.example.data.repository
 
+import com.example.core.buildReferralCode
 import com.example.core.generateOtp4
 import com.example.core.safeSlotKey
+import com.example.core.todayDateKey
 import com.example.data.model.Address
 import com.example.data.model.AppConfig
 import com.example.data.model.AppNotification
@@ -9,6 +11,7 @@ import com.example.data.model.Banner
 import com.example.data.model.Booking
 import com.example.data.model.BookingStatus
 import com.example.data.model.CartState
+import com.example.data.model.CoinTransaction
 import com.example.data.model.Coupon
 import com.example.data.model.DEFAULT_SERVICE_SLOTS
 import com.example.data.model.ItemAddOn
@@ -34,6 +37,22 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Date
 import java.util.UUID
+
+data class LocalMigrationSnapshot(
+    val profile: UserProfile?,
+    val addresses: List<Address>,
+    val orders: List<Order>,
+    val bookings: List<Booking>,
+    val notifications: List<AppNotification>
+) {
+    val hasUserData: Boolean
+        get() = (profile?.profileComplete == true) ||
+            addresses.isNotEmpty() ||
+            orders.isNotEmpty() ||
+            bookings.isNotEmpty() ||
+            (profile?.favoriteStoreIds?.isNotEmpty() == true) ||
+            (profile?.favoriteItemKeys?.isNotEmpty() == true)
+}
 
 /**
  * Durable local database store used when signed in with Mobile Number + Dummy OTP.
@@ -79,6 +98,8 @@ class LocalQuickiStore(
             email = "Mobile (+91 $cleanPhone)",
             phone = cleanPhone,
             profileComplete = false,
+            coinsBalance = 50L,
+            referralCode = buildReferralCode(uid),
             createdAt = nowTs(),
             updatedAt = nowTs()
         )
@@ -95,10 +116,30 @@ class LocalQuickiStore(
     private val _slotLocks = MutableStateFlow<Map<String, SlotLock>>(emptyMap())
     private val _reviews = MutableStateFlow<List<Review>>(emptyList())
     private val _notifications = MutableStateFlow<List<AppNotification>>(emptyList())
+    private val _coinTransactions = MutableStateFlow(
+        listOf(
+            CoinTransaction(
+                id = "tx_welcome_${uid.takeLast(6)}",
+                userId = uid,
+                title = "Welcome Bonus • Quicki Coins",
+                amount = 50L,
+                type = "WELCOME",
+                createdAt = nowTs()
+            )
+        )
+    )
 
     init {
         loadFromDisk()
     }
+
+    fun exportSnapshot(): LocalMigrationSnapshot = LocalMigrationSnapshot(
+        profile = _profile.value,
+        addresses = _addresses.value,
+        orders = _orders.value,
+        bookings = _bookings.value,
+        notifications = _notifications.value
+    )
 
     fun observeConfig(): Flow<AppConfig> = _config.asStateFlow()
     fun observeUserProfile(): Flow<UserProfile?> = _profile.asStateFlow()
@@ -128,22 +169,84 @@ class LocalQuickiStore(
         _notifications.map { list ->
             list.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
         }
+    fun observeCoinTransactions(): Flow<List<CoinTransaction>> =
+        _coinTransactions.map { list ->
+            list.sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+        }
 
     fun ensureUserProfileExists(name: String, phone: String): Result<Unit> {
         _profile.update { current ->
-            current ?: UserProfile(
+            (current ?: UserProfile(
                 id = uid,
                 uid = uid,
                 name = name.ifBlank { "Quicki Customer" }.take(80),
                 email = "Mobile (+91 ${phone.ifBlank { cleanPhone }})",
                 phone = phone.ifBlank { cleanPhone }.filter { it.isDigit() }.take(10),
                 profileComplete = false,
+                coinsBalance = 50L,
+                referralCode = buildReferralCode(uid),
                 createdAt = nowTs(),
                 updatedAt = nowTs()
-            )
+            )).let { prof ->
+                if (prof.referralCode.isBlank()) prof.copy(referralCode = buildReferralCode(uid)) else prof
+            }
         }
         saveToDisk()
         return Result.success(Unit)
+    }
+
+    fun claimDailyCheckIn(): Result<Long> = runCatching {
+        val today = todayDateKey()
+        val current = _profile.value ?: error("Profile unavailable.")
+        if (current.lastCheckInDate == today) {
+            throw IllegalStateException("You already claimed today's +20 coins check-in bonus!")
+        }
+        val reward = 20L
+        _profile.update {
+            it?.copy(
+                coinsBalance = it.coinsBalance + reward,
+                lastCheckInDate = today,
+                updatedAt = nowTs()
+            )
+        }
+        addCoinTransaction(
+            title = "Daily Check-In Bonus ($today)",
+            amount = reward,
+            type = "CHECK_IN",
+            referenceId = today
+        )
+        saveToDisk()
+        reward
+    }
+
+    fun applyReferralCode(rawCode: String): Result<Long> = runCatching {
+        val clean = rawCode.trim().uppercase().filter { it.isLetterOrDigit() }
+        require(clean.length >= 6) { "Enter a valid referral code (at least 6 characters)." }
+        val current = _profile.value ?: error("Profile unavailable.")
+        val myCode = current.referralCode.ifBlank { buildReferralCode(uid) }
+        require(!clean.equals(myCode, ignoreCase = true)) { "You cannot apply your own referral code." }
+        require(current.referredBy.isNullOrBlank()) { "Referral bonus already claimed (${current.referredBy})." }
+        val reward = 100L
+        _profile.update {
+            it?.copy(
+                coinsBalance = it.coinsBalance + reward,
+                referredBy = clean,
+                updatedAt = nowTs()
+            )
+        }
+        addCoinTransaction(
+            title = "Referral Welcome Bonus ($clean)",
+            amount = reward,
+            type = "REFERRAL",
+            referenceId = clean
+        )
+        addNotification(
+            title = "+100 Quicki Coins Credited!",
+            body = "Referral code $clean applied. Use coins at checkout for instant savings.",
+            type = "OFFER"
+        )
+        saveToDisk()
+        reward
     }
 
     fun completeProfileSetup(
@@ -320,7 +423,9 @@ class LocalQuickiStore(
         cart: CartState,
         addressText: String,
         paymentMethod: PaymentMethod,
-        config: AppConfig
+        config: AppConfig,
+        paymentStatus: String = "PENDING",
+        paymentId: String? = null
     ): Result<String> = runCatching {
         val storeId = cart.storeId ?: throw IllegalArgumentException("Your cart is empty.")
         require(cart.items.isNotEmpty()) { "Add at least one item to place an order." }
@@ -361,7 +466,10 @@ class LocalQuickiStore(
         val deliveryFee = if (subtotal >= config.freeDeliveryAbove) 0L else config.deliveryFee
         val platformFee = config.platformFee
         val discount = cart.appliedCoupon?.computeDiscount(subtotal.toInt(), cart.vertical.name)?.toLong() ?: 0L
-        val total = (subtotal + deliveryFee + platformFee - discount).coerceAtLeast(0L)
+        val availableCoins = _profile.value?.coinsBalance ?: 0L
+        val coinDiscount = cart.coinDiscount(config, availableCoins).toLong()
+        val total = (subtotal + deliveryFee + platformFee - discount - coinDiscount).coerceAtLeast(0L)
+        val coinsEarned = ((total * 5L) / 100L).coerceAtLeast(10L)
         val otp = generateOtp4()
         val nowMs = System.currentTimeMillis()
         val orderId = "ord_${UUID.randomUUID().toString().take(8)}"
@@ -378,6 +486,11 @@ class LocalQuickiStore(
             platformFee = platformFee,
             discount = discount,
             couponCode = cart.appliedCoupon?.code?.takeIf { discount > 0 },
+            coinsRedeemed = coinDiscount,
+            coinDiscount = coinDiscount,
+            coinsEarned = coinsEarned,
+            paymentStatus = if (paymentMethod == PaymentMethod.RAZORPAY && paymentStatus == "PAID") "PAID" else paymentStatus,
+            paymentId = paymentId,
             total = total,
             addressText = addressText.trim().take(350),
             paymentMethod = paymentMethod.name,
@@ -390,9 +503,29 @@ class LocalQuickiStore(
             updatedAt = nowTs()
         )
         _orders.update { listOf(order) + it }
+        _profile.update { p ->
+            p?.copy(
+                coinsBalance = (availableCoins - coinDiscount + coinsEarned).coerceAtLeast(0L),
+                updatedAt = nowTs()
+            )
+        }
+        if (coinDiscount > 0L) {
+            addCoinTransaction(
+                title = "Redeemed on ${order.storeName}",
+                amount = -coinDiscount,
+                type = "REDEEM",
+                referenceId = orderId
+            )
+        }
+        addCoinTransaction(
+            title = "Order Cashback • ${order.storeName}",
+            amount = coinsEarned,
+            type = "EARN",
+            referenceId = orderId
+        )
         addNotification(
             title = "Order placed at ${order.storeName}",
-            body = "Total ₹$total • Delivery OTP $otp",
+            body = "Total ₹$total • Earned +$coinsEarned Coins • OTP $otp",
             type = "ORDER",
             referenceId = orderId
         )
@@ -474,7 +607,9 @@ class LocalQuickiStore(
         notes: String,
         paymentMethod: PaymentMethod,
         config: AppConfig,
-        overrideServicePrice: Long? = null
+        overrideServicePrice: Long? = null,
+        paymentStatus: String = "PENDING",
+        paymentId: String? = null
     ): Result<String> = runCatching {
         require(addressText.trim().length >= 4) { "Select a service address." }
         val slotKey = safeSlotKey(slot)
@@ -487,6 +622,7 @@ class LocalQuickiStore(
         val nowMs = System.currentTimeMillis()
         val estimatedPrice = (overrideServicePrice ?: provider.priceStart).coerceIn(0L, 50000L)
         val total = provider.visitingFee + estimatedPrice + config.platformFee
+        val coinsEarned = 25L
 
         _slotLocks.update {
             it + (lockId to SlotLock(
@@ -519,6 +655,9 @@ class LocalQuickiStore(
             platformFee = config.platformFee,
             total = total,
             paymentMethod = paymentMethod.name,
+            coinsEarned = coinsEarned,
+            paymentStatus = if (paymentMethod == PaymentMethod.RAZORPAY && paymentStatus == "PAID") "PAID" else paymentStatus,
+            paymentId = paymentId,
             status = BookingStatus.REQUESTED.name,
             otp = otp,
             statusChangedAtMs = nowMs,
@@ -527,9 +666,18 @@ class LocalQuickiStore(
             updatedAt = nowTs()
         )
         _bookings.update { listOf(booking) + it }
+        _profile.update { p ->
+            p?.copy(coinsBalance = p.coinsBalance + coinsEarned, updatedAt = nowTs())
+        }
+        addCoinTransaction(
+            title = "Service Booking Reward • ${provider.name}",
+            amount = coinsEarned,
+            type = "EARN",
+            referenceId = bookingId
+        )
         addNotification(
             title = "${provider.serviceTypeLabel} requested",
-            body = "${provider.name} • $dateLabel at $slot • OTP $otp",
+            body = "${provider.name} • Earned +$coinsEarned Coins • $dateLabel at $slot",
             type = "BOOKING",
             referenceId = bookingId
         )
@@ -636,11 +784,25 @@ class LocalQuickiStore(
         _slotLocks.value = emptyMap()
         _reviews.value = emptyList()
         _notifications.value = emptyList()
+        _coinTransactions.value = emptyList()
         _profile.value = null
         synchronized(ioLock) {
             runCatching { dbFile?.delete() }
         }
         return Result.success(Unit)
+    }
+
+    private fun addCoinTransaction(title: String, amount: Long, type: String, referenceId: String? = null) {
+        val tx = CoinTransaction(
+            id = "tx_${UUID.randomUUID().toString().take(8)}",
+            userId = uid,
+            title = title,
+            amount = amount,
+            type = type,
+            referenceId = referenceId,
+            createdAt = nowTs()
+        )
+        _coinTransactions.update { listOf(tx) + it }
     }
 
     private fun addNotification(title: String, body: String, type: String, referenceId: String? = null) {
@@ -680,6 +842,11 @@ class LocalQuickiStore(
                         put("defaultAddressText", p.defaultAddressText ?: "")
                         put("favoriteStoreIds", JSONArray(p.favoriteStoreIds))
                         put("favoriteItemKeys", JSONArray(p.favoriteItemKeys))
+                        put("coinsBalance", p.coinsBalance)
+                        put("referralCode", p.referralCode)
+                        put("referredBy", p.referredBy ?: "")
+                        put("referralCount", p.referralCount)
+                        put("lastCheckInDate", p.lastCheckInDate ?: "")
                         put("createdAtMs", tsToMs(p.createdAt))
                         put("updatedAtMs", tsToMs(p.updatedAt))
                     })
@@ -726,6 +893,11 @@ class LocalQuickiStore(
                             put("platformFee", o.platformFee)
                             put("discount", o.discount)
                             put("couponCode", o.couponCode ?: "")
+                            put("coinsRedeemed", o.coinsRedeemed)
+                            put("coinDiscount", o.coinDiscount)
+                            put("coinsEarned", o.coinsEarned)
+                            put("paymentStatus", o.paymentStatus)
+                            put("paymentId", o.paymentId ?: "")
                             put("total", o.total)
                             put("addressText", o.addressText)
                             put("paymentMethod", o.paymentMethod)
@@ -761,6 +933,11 @@ class LocalQuickiStore(
                             put("platformFee", b.platformFee)
                             put("total", b.total)
                             put("paymentMethod", b.paymentMethod)
+                            put("coinsRedeemed", b.coinsRedeemed)
+                            put("coinDiscount", b.coinDiscount)
+                            put("coinsEarned", b.coinsEarned)
+                            put("paymentStatus", b.paymentStatus)
+                            put("paymentId", b.paymentId ?: "")
                             put("status", b.status)
                             put("otp", b.otp)
                             put("statusChangedAtMs", b.statusChangedAtMs)
@@ -817,6 +994,19 @@ class LocalQuickiStore(
                         })
                     }
                 })
+                root.put("coinTransactions", JSONArray().apply {
+                    _coinTransactions.value.forEach { t ->
+                        put(JSONObject().apply {
+                            put("id", t.id)
+                            put("userId", t.userId)
+                            put("title", t.title)
+                            put("amount", t.amount)
+                            put("type", t.type)
+                            put("referenceId", t.referenceId ?: "")
+                            put("createdAtMs", tsToMs(t.createdAt))
+                        })
+                    }
+                })
                 val stockObj = JSONObject()
                 _itemsByStore.value.forEach { (storeId, items) ->
                     items.forEach { item ->
@@ -842,9 +1032,10 @@ class LocalQuickiStore(
                 root.optJSONObject("profile")?.let { p ->
                     val favStoresArr = p.optJSONArray("favoriteStoreIds") ?: JSONArray()
                     val favItemsArr = p.optJSONArray("favoriteItemKeys") ?: JSONArray()
+                    val resolvedUid = p.optString("uid", uid)
                     _profile.value = UserProfile(
                         id = p.optString("id", uid),
-                        uid = p.optString("uid", uid),
+                        uid = resolvedUid,
                         name = p.optString("name", "Quicki Customer"),
                         email = p.optString("email", "Mobile (+91 $cleanPhone)"),
                         phone = p.optString("phone", cleanPhone),
@@ -853,6 +1044,11 @@ class LocalQuickiStore(
                         defaultAddressText = p.optString("defaultAddressText").takeIf { it.isNotBlank() },
                         favoriteStoreIds = List(favStoresArr.length()) { favStoresArr.optString(it) },
                         favoriteItemKeys = List(favItemsArr.length()) { favItemsArr.optString(it) },
+                        coinsBalance = p.optLong("coinsBalance", 50L),
+                        referralCode = p.optString("referralCode").ifBlank { buildReferralCode(resolvedUid) },
+                        referredBy = p.optString("referredBy").takeIf { it.isNotBlank() },
+                        referralCount = p.optLong("referralCount", 0L),
+                        lastCheckInDate = p.optString("lastCheckInDate").takeIf { it.isNotBlank() },
                         createdAt = msToTs(p.optLong("createdAtMs", System.currentTimeMillis())),
                         updatedAt = msToTs(p.optLong("updatedAtMs", System.currentTimeMillis()))
                     )
@@ -903,6 +1099,11 @@ class LocalQuickiStore(
                             platformFee = o.optLong("platformFee", 0L),
                             discount = o.optLong("discount", 0L),
                             couponCode = o.optString("couponCode").takeIf { it.isNotBlank() },
+                            coinsRedeemed = o.optLong("coinsRedeemed", 0L),
+                            coinDiscount = o.optLong("coinDiscount", 0L),
+                            coinsEarned = o.optLong("coinsEarned", 0L),
+                            paymentStatus = o.optString("paymentStatus", "PENDING"),
+                            paymentId = o.optString("paymentId").takeIf { it.isNotBlank() },
                             total = o.optLong("total", 0L),
                             addressText = o.optString("addressText"),
                             paymentMethod = o.optString("paymentMethod", PaymentMethod.CASH_ON_DELIVERY.name),
@@ -939,6 +1140,11 @@ class LocalQuickiStore(
                             platformFee = b.optLong("platformFee", 0L),
                             total = b.optLong("total", 0L),
                             paymentMethod = b.optString("paymentMethod", PaymentMethod.CASH_ON_DELIVERY.name),
+                            coinsRedeemed = b.optLong("coinsRedeemed", 0L),
+                            coinDiscount = b.optLong("coinDiscount", 0L),
+                            coinsEarned = b.optLong("coinsEarned", 0L),
+                            paymentStatus = b.optString("paymentStatus", "PENDING"),
+                            paymentId = b.optString("paymentId").takeIf { it.isNotBlank() },
                             status = b.optString("status", BookingStatus.REQUESTED.name),
                             otp = b.optString("otp", "0000"),
                             statusChangedAtMs = b.optLong("statusChangedAtMs", 0L),
@@ -998,6 +1204,20 @@ class LocalQuickiStore(
                             read = n.optBoolean("read", false),
                             createdAt = msToTs(n.optLong("createdAtMs", System.currentTimeMillis())),
                             updatedAt = msToTs(n.optLong("updatedAtMs", System.currentTimeMillis()))
+                        )
+                    }
+                }
+                root.optJSONArray("coinTransactions")?.let { arr ->
+                    _coinTransactions.value = List(arr.length()) { i ->
+                        val t = arr.getJSONObject(i)
+                        CoinTransaction(
+                            id = t.getString("id"),
+                            userId = t.optString("userId", uid),
+                            title = t.optString("title", "Quicki Coins"),
+                            amount = t.optLong("amount", 0L),
+                            type = t.optString("type", "EARN"),
+                            referenceId = t.optString("referenceId").takeIf { it.isNotBlank() },
+                            createdAt = msToTs(t.optLong("createdAtMs", System.currentTimeMillis()))
                         )
                     }
                 }

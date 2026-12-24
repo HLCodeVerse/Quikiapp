@@ -27,7 +27,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.HomeRepairService
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Schedule
@@ -40,11 +42,13 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +74,7 @@ import com.example.data.model.ServiceProvider
 import com.example.data.model.ServiceType
 import com.example.data.model.UiState
 import com.example.data.seed.QuickiSeedData
+import com.example.ui.components.CategoryThumbnailImage
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ListLoadingSkeleton
@@ -77,7 +82,6 @@ import com.example.ui.components.OfferPill
 import com.example.ui.components.QuickiTopBar
 import com.example.ui.components.RatingBadge
 import com.example.ui.components.StoreVisualTile
-import com.example.ui.components.serviceTypeIcon
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.OfferGold
 import com.example.ui.theme.GroceryPrimary
@@ -112,11 +116,12 @@ fun ServicesTypesScreen(
                         .testTag("service_type_${type.name}")
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Surface(shape = CircleShape, color = GroceryTint, modifier = Modifier.size(48.dp)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(serviceTypeIcon(type), contentDescription = type.label, tint = GroceryPrimary, modifier = Modifier.size(24.dp))
-                            }
-                        }
+                        CategoryThumbnailImage(
+                            imageKey = type.name.lowercase(),
+                            contentDescription = type.label,
+                            cornerRadius = 16.dp,
+                            modifier = Modifier.size(64.dp)
+                        )
                         Spacer(Modifier.height(12.dp))
                         Text(type.label, style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(4.dp))
@@ -219,6 +224,7 @@ fun ProviderDetailAndBookingScreen(
     isCreatingBooking: Boolean,
     initialPackageId: String? = null,
     onBack: () -> Unit,
+    onAddAddress: () -> Unit = {},
     onDateChanged: (String) -> Unit,
     onBookSlot: (dateKey: String, dateLabel: String, slot: String, notes: String, paymentMethod: PaymentMethod, overrideServicePrice: Long?) -> Unit
 ) {
@@ -474,6 +480,43 @@ fun ProviderDetailAndBookingScreen(
                     }
                 }
 
+                // Service Address Card (Inline prompt so booking never silently blocks)
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        border = BorderStroke(1.dp, if (addressText.isBlank()) accent.error.copy(alpha = 0.45f) else accent.border),
+                        elevation = CardDefaults.cardElevation(0.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Icon(Icons.Filled.LocationOn, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
+                                    Text("Service Address", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                }
+                                TextButton(onClick = onAddAddress) {
+                                    Text(if (addressText.isBlank()) "+ Add" else "Change", color = GroceryPrimary, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            if (addressText.isBlank()) {
+                                OutlinedButton(
+                                    onClick = onAddAddress,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().testTag("booking_add_address_button")
+                                ) {
+                                    Text("Add Service Address to Book")
+                                }
+                            } else {
+                                Text(addressText, style = MaterialTheme.typography.bodyMedium, color = accent.textPrimary)
+                            }
+                        }
+                    }
+                }
+
                 // Payment & Fees
                 item {
                     Card(
@@ -492,6 +535,11 @@ fun ProviderDetailAndBookingScreen(
                             BillRow("Estimated Total", formatRupees(estimatedTotal), bold = true)
                             Spacer(Modifier.height(6.dp))
                             PaymentMethod.entries.forEach { method ->
+                                val icon = when (method) {
+                                    PaymentMethod.CASH_ON_DELIVERY -> Icons.Filled.Payments
+                                    PaymentMethod.UPI_ON_DELIVERY -> Icons.Filled.QrCode2
+                                    PaymentMethod.RAZORPAY -> Icons.Filled.CreditCard
+                                }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { paymentMethod = method }.padding(vertical = 4.dp)
@@ -502,13 +550,16 @@ fun ProviderDetailAndBookingScreen(
                                         colors = RadioButtonDefaults.colors(selectedColor = GroceryPrimary)
                                     )
                                     Icon(
-                                        if (method == PaymentMethod.CASH_ON_DELIVERY) Icons.Filled.Payments else Icons.Filled.QrCode2,
+                                        icon,
                                         contentDescription = null,
                                         tint = accent.textMuted,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(8.dp))
-                                    Text(method.label, style = MaterialTheme.typography.bodyMedium)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(method.label, style = MaterialTheme.typography.bodyMedium)
+                                        Text(method.subtitle, style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
+                                    }
                                 }
                             }
                         }

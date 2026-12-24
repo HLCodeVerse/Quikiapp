@@ -11,10 +11,10 @@ val GroceryPrimary = Color(0xFF0C831F)  // Fresh Grocery Emerald
 val GroceryTint = Color(0xFFE9F8ED)
 val GroceryDark = Color(0xFF075E15)
 
-// Keep secondary category accents strictly aligned to Food/Grocery + Ink Slate (zero purple)
-val ServicesPrimary = Color(0xFF0C831F)
-val ServicesTint = Color(0xFFE9F8ED)
-val ServicesDark = Color(0xFF075E15)
+// Distinct Services Forest-Teal & Charcoal-Ink Accents (zero purple)
+val ServicesPrimary = Color(0xFF0A7A68)
+val ServicesTint = Color(0xFFE7F6F3)
+val ServicesDark = Color(0xFF064E43)
 
 // Rating & Deal Highlights
 val RatingGreen = Color(0xFF24963F)

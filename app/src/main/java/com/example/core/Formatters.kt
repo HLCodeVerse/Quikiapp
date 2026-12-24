@@ -82,3 +82,11 @@ fun formatRelativeMinutes(changedAtMs: Long, nowMs: Long = System.currentTimeMil
 
 inline fun <reified T : Enum<T>> safeEnum(raw: String?, default: T): T =
     enumValues<T>().firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: default
+
+fun todayDateKey(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+fun buildReferralCode(uid: String): String {
+    val clean = uid.filter { it.isLetterOrDigit() }.uppercase(Locale.US)
+    val suffix = if (clean.length >= 6) clean.takeLast(6) else clean.padEnd(6, 'X')
+    return "QUICKI$suffix"
+}

@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,11 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,23 +30,22 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.HomeRepairService
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalGroceryStore
-import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Restaurant
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,12 +57,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.formatRupees
-import com.example.core.safeEnum
 import com.example.data.model.Banner
 import com.example.data.model.CartState
 import com.example.data.model.Coupon
@@ -81,27 +75,22 @@ import com.example.data.model.StoreItem
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
-import com.example.data.seed.QuickiSeedData
-import com.example.data.seed.ServicePackage
-import com.example.data.seed.SubcategoryInfo
-import com.example.ui.components.ErrorStateView
-import com.example.ui.components.ListLoadingSkeleton
 import com.example.ui.components.OfferPill
 import com.example.ui.components.QuantityStepper
-import com.example.ui.components.QuickiBannerImageCard
 import com.example.ui.components.RatingBadge
 import com.example.ui.components.StoreVisualTile
 import com.example.ui.components.VegIndicator
-import com.example.ui.components.catalogIconForKey
-import com.example.ui.components.serviceTypeIcon
 import androidx.compose.material3.minimumInteractiveComponentSize
-import com.example.ui.theme.FoodDark
 import com.example.ui.theme.FoodPrimary
 import com.example.ui.theme.FoodTint
-import com.example.ui.theme.GroceryDark
 import com.example.ui.theme.GroceryPrimary
 import com.example.ui.theme.GroceryTint
 import com.example.ui.theme.LocalQuickiAccent
+import com.example.ui.theme.OfferGold
+import com.example.ui.theme.OfferGoldText
+import com.example.ui.theme.OfferGoldTint
+import com.example.ui.theme.ServicesPrimary
+import com.example.ui.theme.ServicesTint
 
 @Composable
 fun HomeScreen(
@@ -118,6 +107,7 @@ fun HomeScreen(
     demoMode: Boolean,
     onSelectVertical: (Vertical) -> Unit,
     onOpenAddresses: () -> Unit,
+    onOpenRewards: () -> Unit = {},
     onOpenSearch: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenFavorites: () -> Unit,
@@ -143,584 +133,192 @@ fun HomeScreen(
     var pureVegOnly by remember { mutableStateOf(false) }
 
     val storesList = (storesState as? UiState.Success)?.data.orEmpty()
-    val storeMap = remember(storesList) { storesList.associateBy { it.id } }
-    val allItems = (allItemsState as? UiState.Success)?.data.orEmpty()
-    val minPriceByStore = remember(allItems) {
-        allItems.groupBy { it.storeId }.mapValues { (_, list) -> list.minOfOrNull { it.price } }
+    val foodCount = remember(storesList) { storesList.count { it.vertical == Vertical.FOOD.name }.coerceAtLeast(5) }
+    val groceryItemsCount = remember(allItemsState) {
+        (allItemsState as? UiState.Success)?.data?.count { it.vertical == Vertical.GROCERY.name }?.coerceAtLeast(24) ?: 24
+    }
+    val prosCount = remember(providersState) {
+        (providersState as? UiState.Success)?.data?.size?.coerceAtLeast(12) ?: 12
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(accent.background),
-        contentPadding = PaddingValues(bottom = 110.dp)
+            .background(accent.background)
     ) {
-        // Header with animated tint wash
-        item {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(accent.tint, accent.background)
-                        )
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Location + Veg Toggle + Favorites + Notifications
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable(onClick = onOpenAddresses)
-                                .padding(vertical = 4.dp)
-                                .testTag("home_address_bar"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = accent.primary.copy(alpha = 0.14f),
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.LocationOn, contentDescription = "Delivery address", tint = accent.primary, modifier = Modifier.size(20.dp))
-                                }
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = "Delivering to",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = accent.textPrimary
-                                    )
-                                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp), tint = accent.primary)
-                                }
-                                Text(
-                                    text = addressLine,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = accent.textMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-
-                        if (activeVertical != Vertical.SERVICES) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = if (pureVegOnly) GroceryTint else Color.White,
-                                border = BorderStroke(1.dp, if (pureVegOnly) GroceryPrimary else accent.border),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { pureVegOnly = !pureVegOnly }
-                                    .testTag("home_veg_toggle")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    VegIndicator(veg = true, size = 12.dp)
-                                    Text(
-                                        text = "VEG",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = if (pureVegOnly) GroceryPrimary else accent.textMuted
-                                    )
-                                }
-                            }
-                        }
-
-                        IconButton(onClick = onOpenFavorites, modifier = Modifier.testTag("home_favorites_button")) {
-                            Icon(Icons.Filled.FavoriteBorder, contentDescription = "Favourites", tint = accent.textPrimary)
-                        }
-                        Box {
-                            IconButton(onClick = onOpenNotifications, modifier = Modifier.testTag("home_notifications_button")) {
-                                Icon(Icons.Filled.Notifications, contentDescription = "Notifications", tint = accent.textPrimary)
-                            }
-                            if (unreadNotifications > 0) {
-                                Surface(
-                                    color = FoodPrimary,
-                                    shape = CircleShape,
-                                    modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(16.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Text(
-                                            text = unreadNotifications.coerceAtMost(9).toString(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Search trigger bar (Zomato/Swiggy shadow pill)
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable(onClick = onOpenSearch)
-                            .testTag("home_search_bar"),
-                        color = Color.White,
-                        shape = RoundedCornerShape(14.dp),
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(1.dp, accent.border)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Filled.Search, contentDescription = "Search", tint = accent.primary, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = when (activeVertical) {
-                                    Vertical.FOOD -> "Search 'Biryani', 'Paneer', 'Dosa'..."
-                                    Vertical.GROCERY -> "Search 'Milk', 'Tomatoes', 'Atta'..."
-                                    Vertical.SERVICES -> "Search 'AC Repair', 'Electrician', 'Salon'..."
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = accent.textMuted
-                            )
-                        }
-                    }
-
-                    // Zomato & Swiggy Dual Food / Grocery Spotlight Bento Row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        VerticalSpotlightCard(
-                            title = "Food Delivery",
-                            subtitle = "Hot meals in 25m",
-                            badge = "50% OFF",
-                            icon = Icons.Filled.Restaurant,
-                            gradientColors = listOf(FoodDark, FoodPrimary),
-                            selected = activeVertical == Vertical.FOOD,
-                            onClick = { onSelectVertical(Vertical.FOOD) },
-                            modifier = Modifier.weight(1f).testTag("spotlight_food")
-                        )
-                        VerticalSpotlightCard(
-                            title = "Fresh Grocery",
-                            subtitle = "Instamart in 12m",
-                            badge = "12 MINS",
-                            icon = Icons.Filled.LocalGroceryStore,
-                            gradientColors = listOf(GroceryDark, GroceryPrimary),
-                            selected = activeVertical == Vertical.GROCERY,
-                            onClick = { onSelectVertical(Vertical.GROCERY) },
-                            modifier = Modifier.weight(1f).testTag("spotlight_grocery")
-                        )
-                    }
-
-                    // Animated Food / Grocery / Services Switcher
-                    VerticalSwitcher(
-                        selected = activeVertical,
-                        onSelect = onSelectVertical
-                    )
-                }
-            }
-        }
-
-        // Hero Banners Carousel
-        item {
-            Spacer(Modifier.height(6.dp))
-            when (bannersState) {
-                is UiState.Loading -> {
-                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                        com.example.ui.components.ShimmerBox(
-                            modifier = Modifier.fillMaxWidth().height(164.dp),
-                            cornerRadius = 18.dp
-                        )
-                    }
-                }
-                is UiState.Error -> {
-                    // Show clean default Quicki banner fallback while keeping retry available on catalog
-                }
-                is UiState.Success -> {
-                    val banners = bannersState.data
-                    if (banners.isNotEmpty()) {
-                        val pagerState = rememberPagerState(pageCount = { banners.size })
-                        Column {
-                            HorizontalPager(
-                                state = pagerState,
-                                contentPadding = PaddingValues(horizontal = 16.dp),
-                                pageSpacing = 12.dp,
-                                modifier = Modifier.fillMaxWidth()
-                            ) { idx ->
-                                val b = banners[idx]
-                                QuickiBannerImageCard(
-                                    imageKey = b.imageKey,
-                                    badge = b.badge,
-                                    title = b.title,
-                                    subtitle = b.subtitle,
-                                    ctaLabel = b.ctaLabel,
-                                    onClick = { onSelectVertical(safeEnum(b.vertical, activeVertical)) }
-                                )
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                repeat(banners.size) { i ->
-                                    Box(
-                                        modifier = Modifier
-                                            .padding(horizontal = 3.dp)
-                                            .height(6.dp)
-                                            .width(if (pagerState.currentPage == i) 20.dp else 6.dp)
-                                            .clip(CircleShape)
-                                            .background(if (pagerState.currentPage == i) accent.primary else accent.border)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Deals & Offers strip
-        item {
-            Spacer(Modifier.height(10.dp))
-            val couponCount = (couponsState as? UiState.Success)?.data?.size ?: 0
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = accent.offerTint,
-                border = BorderStroke(1.dp, accent.offer.copy(alpha = 0.65f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .clickable(onClick = onOpenDeals)
-                    .testTag("home_deals_strip")
-            ) {
+        // Sticky Top Location Header + Separate Mini-App Top Tabs (Food | Grocery | Services)
+        Surface(
+            color = Color.White,
+            shadowElevation = 2.dp
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Filled.LocalOffer, contentDescription = null, tint = accent.offerText, modifier = Modifier.size(18.dp))
-                        Column {
-                            Text(
-                                text = "Deals & Coupons Zone",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = accent.offerText
-                            )
-                            Text(
-                                text = if (couponCount > 0) "$couponCount active codes + price drops up to 30% off" else "Save on food, groceries & services",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = accent.offerText.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
-                    OfferPill("VIEW ALL")
-                }
-            }
-        }
-
-        // Subcategories strip tailored to active vertical with starting prices
-        item {
-            Spacer(Modifier.height(16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = when (activeVertical) {
-                        Vertical.FOOD -> "Explore Food Subcategories"
-                        Vertical.GROCERY -> "Shop Grocery Aisles"
-                        Vertical.SERVICES -> "Home Service Categories"
-                    },
-                    style = MaterialTheme.typography.titleMedium
-                )
-                if (activeVertical == Vertical.SERVICES) {
-                    TextButton(onClick = onOpenAllServices) {
-                        Text("All 6", color = accent.primary, fontWeight = FontWeight.Bold)
-                    }
-                } else {
-                    val firstSub = QuickiSeedData.subcategoriesFor(activeVertical).firstOrNull()?.label ?: "All"
-                    TextButton(onClick = { onOpenSubcategory(activeVertical, firstSub) }) {
-                        Text("Browse all", color = accent.primary, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            AnimatedContent(
-                targetState = activeVertical,
-                transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
-                label = "home_cats"
-            ) { v ->
-                when (v) {
-                    Vertical.FOOD -> SubcategoryCardRow(
-                        items = QuickiSeedData.foodSubcategories,
-                        onSubcategoryClick = { sub -> onOpenSubcategory(Vertical.FOOD, sub.label) }
-                    )
-                    Vertical.GROCERY -> SubcategoryCardRow(
-                        items = QuickiSeedData.grocerySubcategories,
-                        onSubcategoryClick = { sub -> onOpenSubcategory(Vertical.GROCERY, sub.label) }
-                    )
-                    Vertical.SERVICES -> LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(ServiceType.entries) { type ->
-                            val pkgs = QuickiSeedData.packagesForService(type)
-                            val minPrice = pkgs.minOfOrNull { it.price } ?: 199
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = Color.White,
-                                border = BorderStroke(1.dp, accent.border),
-                                modifier = Modifier
-                                    .width(114.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { onOpenServiceType(type) }
-                                    .testTag("home_service_chip_${type.name}")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = accent.tint,
-                                        modifier = Modifier.size(44.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(serviceTypeIcon(type), contentDescription = type.label, tint = accent.primary, modifier = Modifier.size(22.dp))
-                                        }
-                                    }
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(
-                                        text = type.label,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(Modifier.height(3.dp))
-                                    Text(
-                                        text = "From ${formatRupees(minPrice)}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = GroceryPrimary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Featured Items / Packages with Transparent Prices right on Home
-        if (activeVertical == Vertical.SERVICES) {
-            item {
-                Spacer(Modifier.height(18.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Popular Service Rate Card", style = MaterialTheme.typography.titleMedium)
-                    TextButton(onClick = onOpenAllServices) {
-                        Text("See all", color = accent.primary, fontWeight = FontWeight.Bold)
-                    }
-                }
-                val topPackages = remember {
-                    ServiceType.entries.mapNotNull { QuickiSeedData.packagesForService(it).firstOrNull() }
-                }
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(topPackages, key = { it.id }) { pkg ->
-                        HomeServicePackageCard(
-                            pkg = pkg,
-                            onClick = { onOpenServiceType(pkg.serviceType) }
-                        )
-                    }
-                }
-            }
-        } else {
-            val verticalItems = allItems
-                .filter { it.vertical.equals(activeVertical.name, ignoreCase = true) }
-                .filter { !pureVegOnly || it.veg }
-            val trending = verticalItems.filter { it.recommended }.take(10)
-            val under199 = verticalItems.filter { it.price <= 199L }.sortedBy { it.price }.take(10)
-
-            if (trending.isNotEmpty()) {
-                item {
-                    Spacer(Modifier.height(18.dp))
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenAddresses)
+                            .padding(vertical = 4.dp)
+                            .testTag("home_address_bar"),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (activeVertical == Vertical.FOOD) "Trending Dishes • With Prices" else "Daily Bestsellers • Best Price",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        TextButton(onClick = { onOpenCatalogMode(activeVertical, "BESTSELLERS") }) {
-                            Text("See all", color = accent.primary, fontWeight = FontWeight.Bold)
+                        Surface(
+                            shape = CircleShape,
+                            color = accent.primary.copy(alpha = 0.14f),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.LocationOn, contentDescription = "Delivery address", tint = accent.primary, modifier = Modifier.size(19.dp))
+                            }
                         }
-                    }
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(trending, key = { "trend_${it.storeId}_${it.id}" }) { item ->
-                            val store = storeMap[item.storeId]
-                            val qty = cart.items.filter { it.itemId == item.id }.sumOf { it.quantity }
-                            HomeItemPriceCard(
-                                item = item,
-                                store = store,
-                                qtyInCart = qty,
-                                onOpenDetail = { if (store != null) detailPair = store to item },
-                                onAdd = {
-                                    if (store != null) {
-                                        if (item.addOns.isNotEmpty()) detailPair = store to item
-                                        else onAddItem(store, item, emptyList(), 1)
-                                    }
-                                },
-                                onDecrement = { onDecrementItem(item.id) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (under199.isNotEmpty()) {
-                item {
-                    Spacer(Modifier.height(16.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Pocket Saver • Under ₹199", style = MaterialTheme.typography.titleMedium)
-                        TextButton(onClick = { onOpenCatalogMode(activeVertical, "BUDGET") }) {
-                            Text("See all", color = accent.primary, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(under199, key = { "budget_${it.storeId}_${it.id}" }) { item ->
-                            val store = storeMap[item.storeId]
-                            val qty = cart.items.filter { it.itemId == item.id }.sumOf { it.quantity }
-                            HomeItemPriceCard(
-                                item = item,
-                                store = store,
-                                qtyInCart = qty,
-                                onOpenDetail = { if (store != null) detailPair = store to item },
-                                onAdd = {
-                                    if (store != null) {
-                                        if (item.addOns.isNotEmpty()) detailPair = store to item
-                                        else onAddItem(store, item, emptyList(), 1)
-                                    }
-                                },
-                                onDecrement = { onDecrementItem(item.id) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Main Content Section
-        item {
-            Spacer(Modifier.height(18.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = when (activeVertical) {
-                        Vertical.FOOD -> "Nearby Restaurants"
-                        Vertical.GROCERY -> "Express Grocery Stores"
-                        Vertical.SERVICES -> "Top-Rated Local Pros"
-                    },
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (demoMode) {
-                        Surface(color = accent.tint, shape = RoundedCornerShape(50)) {
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Delivering to",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = accent.textPrimary
+                                )
+                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp), tint = accent.primary)
+                            }
                             Text(
-                                text = "DEMO",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = accent.primary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                text = addressLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = accent.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    if (activeVertical != Vertical.SERVICES) {
-                        TextButton(onClick = { onOpenCatalogMode(activeVertical, "STORES") }) {
-                            Text("See all", color = accent.primary, fontWeight = FontWeight.Bold)
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = OfferGoldTint,
+                        border = BorderStroke(1.dp, OfferGold.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onOpenRewards)
+                            .testTag("home_coins_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Filled.Stars, contentDescription = "Quicki Coins", tint = OfferGoldText, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = (userProfile?.coinsBalance ?: 50L).toString(),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = OfferGoldText
+                            )
+                        }
+                    }
+
+                    IconButton(onClick = onOpenFavorites, modifier = Modifier.testTag("home_favorites_button")) {
+                        Icon(Icons.Filled.FavoriteBorder, contentDescription = "Favourites", tint = accent.textPrimary)
+                    }
+                    Box {
+                        IconButton(onClick = onOpenNotifications, modifier = Modifier.testTag("home_notifications_button")) {
+                            Icon(Icons.Filled.Notifications, contentDescription = "Notifications", tint = accent.textPrimary)
+                        }
+                        if (unreadNotifications > 0) {
+                            Surface(
+                                color = FoodPrimary,
+                                shape = CircleShape,
+                                modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(16.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = unreadNotifications.coerceAtMost(9).toString(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+
+                TopMiniAppTabs(
+                    selected = activeVertical,
+                    foodStat = "24m • $foodCount Kitchens",
+                    groceryStat = "12m • $groceryItemsCount SKUs",
+                    servicesStat = "$prosCount Pros • 4.8★",
+                    onSelect = onSelectVertical
+                )
+                HorizontalDivider(color = accent.border)
             }
-            Spacer(Modifier.height(6.dp))
         }
 
-        if (activeVertical == Vertical.SERVICES) {
-            when (providersState) {
-                is UiState.Loading -> item { ListLoadingSkeleton(3) }
-                is UiState.Error -> item { ErrorStateView(providersState.message, onRetry) }
-                is UiState.Success -> {
-                    val providers = providersState.data
-                    if (providers.isEmpty()) {
-                        item {
-                            SeedPromptCard(isSeeding = isSeeding, onSeedDemo = onSeedDemo)
-                        }
-                    } else {
-                        items(providers, key = { it.id }) { provider ->
-                            ProviderSummaryCard(
-                                provider = provider,
-                                onClick = { onOpenProvider(provider) },
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        } else {
-            when (storesState) {
-                is UiState.Loading -> item { ListLoadingSkeleton(3) }
-                is UiState.Error -> item { ErrorStateView(storesState.message, onRetry) }
-                is UiState.Success -> {
-                    val filtered = storesState.data
-                        .filter { it.vertical.equals(activeVertical.name, ignoreCase = true) }
-                        .filter { !pureVegOnly || it.vegOnly }
-                    if (filtered.isEmpty()) {
-                        item {
-                            SeedPromptCard(isSeeding = isSeeding, onSeedDemo = onSeedDemo)
-                        }
-                    } else {
-                        items(filtered, key = { it.id }) { store ->
-                            StoreSummaryCard(
-                                store = store,
-                                isFavorite = store.id in favStores,
-                                onToggleFavorite = { onToggleFavoriteStore(store.id) },
-                                onClick = { onOpenStore(store) },
-                                minItemPrice = minPriceByStore[store.id],
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
+        // Mini-Application Body: Switching Top Tabs Loads a Complete Separate App Experience
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            AnimatedContent(
+                targetState = activeVertical,
+                transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+                label = "mini_app_host"
+            ) { vertical ->
+                when (vertical) {
+                    Vertical.FOOD -> FoodAppHome(
+                        bannersState = bannersState,
+                        couponsState = couponsState,
+                        storesState = storesState,
+                        allItemsState = allItemsState,
+                        cart = cart,
+                        favStores = favStores,
+                        pureVegOnly = pureVegOnly,
+                        demoMode = demoMode,
+                        isSeeding = isSeeding,
+                        onToggleVeg = { pureVegOnly = !pureVegOnly },
+                        onOpenSearch = onOpenSearch,
+                        onOpenDeals = onOpenDeals,
+                        onOpenSubcategory = onOpenSubcategory,
+                        onOpenCatalogMode = onOpenCatalogMode,
+                        onOpenStore = onOpenStore,
+                        onOpenItemDetail = { s, i -> detailPair = s to i },
+                        onAddItem = onAddItem,
+                        onDecrementItem = onDecrementItem,
+                        onToggleFavoriteStore = onToggleFavoriteStore,
+                        onSwitchVertical = onSelectVertical,
+                        onSeedDemo = onSeedDemo,
+                        onRetry = onRetry
+                    )
+
+                    Vertical.GROCERY -> GroceryAppHome(
+                        storesState = storesState,
+                        allItemsState = allItemsState,
+                        cart = cart,
+                        favStores = favStores,
+                        isSeeding = isSeeding,
+                        onOpenSearch = onOpenSearch,
+                        onOpenDeals = onOpenDeals,
+                        onOpenSubcategory = onOpenSubcategory,
+                        onOpenCatalogMode = onOpenCatalogMode,
+                        onOpenStore = onOpenStore,
+                        onOpenItemDetail = { s, i -> detailPair = s to i },
+                        onAddItem = onAddItem,
+                        onDecrementItem = onDecrementItem,
+                        onToggleFavoriteStore = onToggleFavoriteStore,
+                        onSeedDemo = onSeedDemo,
+                        onRetry = onRetry
+                    )
+
+                    Vertical.SERVICES -> ServicesAppHome(
+                        providersState = providersState,
+                        demoMode = demoMode,
+                        isSeeding = isSeeding,
+                        onOpenSearch = onOpenSearch,
+                        onOpenAllServices = onOpenAllServices,
+                        onOpenServiceType = onOpenServiceType,
+                        onOpenProvider = onOpenProvider,
+                        onSeedDemo = onSeedDemo,
+                        onRetry = onRetry
+                    )
                 }
             }
         }
@@ -740,165 +338,89 @@ fun HomeScreen(
     }
 }
 
-@Composable
-private fun VerticalSpotlightCard(
-    title: String,
-    subtitle: String,
-    badge: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    gradientColors: List<Color>,
-    selected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        border = if (selected) BorderStroke(2.dp, Color.White) else null,
-        shadowElevation = if (selected) 4.dp else 1.dp,
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-    ) {
-        Box(
-            modifier = Modifier
-                .background(Brush.linearGradient(gradientColors))
-                .padding(horizontal = 12.dp, vertical = 12.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(color = Color.White.copy(alpha = 0.22f), shape = RoundedCornerShape(50)) {
-                        Text(
-                            text = badge,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                    Icon(icon, contentDescription = null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(20.dp))
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White,
-                    maxLines = 1
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.88f),
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
+private data class MiniAppTabMeta(
+    val vertical: Vertical,
+    val title: String,
+    val stat: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val activeColor: Color,
+    val activeTint: Color
+)
 
 @Composable
-private fun VerticalSwitcher(selected: Vertical, onSelect: (Vertical) -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color.White,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        modifier = Modifier.fillMaxWidth()
+private fun TopMiniAppTabs(
+    selected: Vertical,
+    foodStat: String,
+    groceryStat: String,
+    servicesStat: String,
+    onSelect: (Vertical) -> Unit
+) {
+    val tabs = listOf(
+        MiniAppTabMeta(Vertical.FOOD, stringResource(R.string.tab_food), foodStat, Icons.Filled.Restaurant, FoodPrimary, FoodTint),
+        MiniAppTabMeta(Vertical.GROCERY, stringResource(R.string.tab_grocery), groceryStat, Icons.Filled.LocalGroceryStore, GroceryPrimary, GroceryTint),
+        MiniAppTabMeta(Vertical.SERVICES, stringResource(R.string.tab_services), servicesStat, Icons.Filled.HomeRepairService, ServicesPrimary, ServicesTint)
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            listOf(
-                Triple(Vertical.FOOD, "Food", Icons.Filled.Restaurant to FoodPrimary),
-                Triple(Vertical.GROCERY, "Grocery", Icons.Filled.LocalGroceryStore to GroceryPrimary),
-                Triple(Vertical.SERVICES, "Services", Icons.Filled.HomeRepairService to GroceryPrimary)
-            ).forEach { (vertical, label, iconColor) ->
-                val isSelected = selected == vertical
-                val bg by animateColorAsState(if (isSelected) iconColor.second else Color.Transparent, tween(280), label = "sw_bg")
-                val fg by animateColorAsState(if (isSelected) Color.White else Color(0xFF1C1C28), tween(280), label = "sw_fg")
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(bg)
-                        .clickable { onSelect(vertical) }
-                        .padding(vertical = 11.dp)
-                        .testTag("vertical_tab_${vertical.name}"),
-                    contentAlignment = Alignment.Center
+        tabs.forEach { tab ->
+            val isSelected = selected == tab.vertical
+            val containerColor by animateColorAsState(
+                targetValue = if (isSelected) tab.activeTint else Color(0xFFF6F6F9),
+                animationSpec = tween(220),
+                label = "tab_bg_${tab.vertical.name}"
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (isSelected) tab.activeColor else Color(0xFF4F5362),
+                animationSpec = tween(220),
+                label = "tab_fg_${tab.vertical.name}"
+            )
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = containerColor,
+                border = if (isSelected) BorderStroke(1.5.dp, tab.activeColor.copy(alpha = 0.45f)) else null,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onSelect(tab.vertical) }
+                    .testTag("vertical_tab_${tab.vertical.name}")
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 0.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(iconColor.first, contentDescription = null, tint = fg, modifier = Modifier.size(16.dp))
+                        Icon(tab.icon, contentDescription = tab.title, tint = contentColor, modifier = Modifier.size(16.dp))
                         Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = fg,
+                            text = tab.title,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold
+                            ),
+                            color = contentColor,
                             maxLines = 1
                         )
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SubcategoryCardRow(
-    items: List<SubcategoryInfo>,
-    onSubcategoryClick: (SubcategoryInfo) -> Unit
-) {
-    val accent = LocalQuickiAccent.current
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        items(items, key = { it.id }) { sub ->
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color.White,
-                border = BorderStroke(1.dp, accent.border),
-                modifier = Modifier
-                    .width(114.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { onSubcategoryClick(sub) }
-                    .testTag("home_subcat_${sub.id}")
-            ) {
-                Column(
-                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = accent.tint,
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = catalogIconForKey(sub.imageKey),
-                                contentDescription = sub.label,
-                                tint = accent.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = sub.label,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = accent.textPrimary,
+                        text = tab.stat,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isSelected) tab.activeColor.copy(alpha = 0.88f) else Color(0xFF7B8090),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = "From ${formatRupees(sub.startingPrice)}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = accent.primary,
-                        maxLines = 1
+                    Spacer(Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.55f)
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                            .background(if (isSelected) tab.activeColor else Color.Transparent)
                     )
                 }
             }
@@ -907,7 +429,7 @@ private fun SubcategoryCardRow(
 }
 
 @Composable
-private fun HomeItemPriceCard(
+fun HomeItemPriceCard(
     item: StoreItem,
     store: Store?,
     qtyInCart: Int,
@@ -936,7 +458,7 @@ private fun HomeItemPriceCard(
                 StoreVisualTile(
                     imageKey = item.imageKey ?: store?.imageKey ?: "food_curry",
                     accentHex = store?.accentHex ?: if (item.veg) "#0B7A43" else "#D93A24",
-                    iconSize = 28.dp,
+                    iconSize = 26.dp,
                     cornerRadius = 12.dp,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -996,64 +518,6 @@ private fun HomeItemPriceCard(
 }
 
 @Composable
-private fun HomeServicePackageCard(
-    pkg: ServicePackage,
-    onClick: () -> Unit
-) {
-    val accent = LocalQuickiAccent.current
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, accent.border),
-        elevation = CardDefaults.cardElevation(0.dp),
-        modifier = Modifier
-            .width(194.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .testTag("home_pkg_${pkg.id}")
-    ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(color = accent.tint, shape = RoundedCornerShape(50)) {
-                    Text(
-                        text = pkg.serviceType.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = GroceryPrimary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                    )
-                }
-                Text("${pkg.durationMins}m", style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
-            }
-            Text(
-                text = pkg.name,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                minLines = 2
-            )
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = formatRupees(pkg.price),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                    color = GroceryPrimary
-                )
-                if (pkg.mrp > pkg.price) {
-                    Text(
-                        text = formatRupees(pkg.mrp),
-                        style = MaterialTheme.typography.bodySmall.copy(textDecoration = TextDecoration.LineThrough),
-                        color = accent.textMuted
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 fun StoreSummaryCard(
     store: Store,
     isFavorite: Boolean,
@@ -1075,12 +539,11 @@ fun StoreSummaryCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column {
-            // Zomato / Swiggy Hero Cover Header
             Box(modifier = Modifier.fillMaxWidth().height(134.dp)) {
                 StoreVisualTile(
                     imageKey = store.imageKey,
                     accentHex = store.accentHex,
-                    iconSize = 52.dp,
+                    iconSize = 44.dp,
                     cornerRadius = 0.dp,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -1138,7 +601,6 @@ fun StoreSummaryCard(
                 }
             }
 
-            // Card Details Footer
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1208,7 +670,7 @@ fun ProviderSummaryCard(
             StoreVisualTile(
                 imageKey = provider.imageKey ?: provider.serviceType.lowercase(),
                 accentHex = provider.accentHex,
-                iconSize = 30.dp,
+                iconSize = 28.dp,
                 cornerRadius = 14.dp,
                 modifier = Modifier.size(72.dp)
             )
@@ -1223,7 +685,7 @@ fun ProviderSummaryCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (provider.verified) {
-                        Icon(Icons.Filled.Verified, contentDescription = "Verified pro", tint = GroceryPrimary, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Verified, contentDescription = "Verified pro", tint = ServicesPrimary, modifier = Modifier.size(16.dp))
                     }
                 }
                 Text(
@@ -1240,7 +702,7 @@ fun ProviderSummaryCard(
                     Text(
                         text = "Starts ${formatRupees(provider.priceStart)}",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = GroceryPrimary
+                        color = ServicesPrimary
                     )
                     Text(
                         text = "• ${provider.etaMinutes}m ETA",

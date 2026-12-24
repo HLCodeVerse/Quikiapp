@@ -45,8 +45,7 @@ class QuickiPrefsDataStore(context: Context) {
     }
 
     val lastVertical: Flow<Vertical> = dataStore.data.map { prefs ->
-        val raw = safeEnum(prefs[Keys.LAST_VERTICAL], Vertical.FOOD)
-        if (raw == Vertical.SERVICES) Vertical.FOOD else raw
+        safeEnum(prefs[Keys.LAST_VERTICAL], Vertical.FOOD)
     }
 
     val verifiedPhone: Flow<String> = dataStore.data.map { prefs ->

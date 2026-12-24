@@ -40,4 +40,9 @@
     <string name="notif_perm_enabled">Notifications On</string>
     <string name="loc_perm_subtitle">Allow location to center the live delivery map on your position.</string>
     <string name="loc_perm_my_location">My Location</string>
+    <string name="tab_food">Food</string>
+    <string name="tab_grocery">Grocery</string>
+    <string name="tab_services">Services</string>
+    <string name="cloud_synced_label">Cloud Firestore Synced</string>
+    <string name="local_only_label">Local Mode Only</string>
 </resources>

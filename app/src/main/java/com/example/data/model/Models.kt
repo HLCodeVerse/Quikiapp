@@ -48,7 +48,8 @@ enum class BookingStatus(val label: String, val stepIndex: Int) {
 
 enum class PaymentMethod(val label: String, val subtitle: String) {
     CASH_ON_DELIVERY("Cash on Delivery", "Pay with cash at your doorstep"),
-    UPI_ON_DELIVERY("UPI on Delivery", "Scan rider QR code on arrival")
+    UPI_ON_DELIVERY("UPI on Delivery", "Scan rider QR code on arrival"),
+    RAZORPAY("Pay Online (Razorpay)", "UPI, Cards, Wallets & NetBanking")
 }
 
 enum class ServiceType(val label: String, val subtitle: String, val accentHex: String) {
@@ -97,6 +98,11 @@ data class UserProfile(
     val defaultAddressText: String? = null,
     val favoriteStoreIds: List<String> = emptyList(),
     val favoriteItemKeys: List<String> = emptyList(),
+    val coinsBalance: Long = 50L,
+    val referralCode: String = "",
+    val referredBy: String? = null,
+    val referralCount: Long = 0L,
+    val lastCheckInDate: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -222,6 +228,11 @@ data class Order(
     val platformFee: Long = 0L,
     val discount: Long = 0L,
     val couponCode: String? = null,
+    val coinsRedeemed: Long = 0L,
+    val coinDiscount: Long = 0L,
+    val coinsEarned: Long = 0L,
+    val paymentStatus: String = "PENDING",
+    val paymentId: String? = null,
     val total: Long = 0L,
     val addressText: String = "",
     val paymentMethod: String = PaymentMethod.CASH_ON_DELIVERY.name,
@@ -256,6 +267,11 @@ data class Booking(
     val platformFee: Long = 0L,
     val total: Long = 0L,
     val paymentMethod: String = PaymentMethod.CASH_ON_DELIVERY.name,
+    val coinsRedeemed: Long = 0L,
+    val coinDiscount: Long = 0L,
+    val coinsEarned: Long = 0L,
+    val paymentStatus: String = "PENDING",
+    val paymentId: String? = null,
     val status: String = BookingStatus.REQUESTED.name,
     val otp: String = "0000",
     val statusChangedAtMs: Long = 0L,
@@ -351,6 +367,18 @@ data class AppNotification(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class CoinTransaction(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val amount: Long = 0L,
+    val type: String = "EARN",
+    val referenceId: String? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
 // --- Local Cart State ---
 
 data class CartItem(
@@ -373,7 +401,8 @@ data class CartState(
     val storeName: String = "",
     val vertical: Vertical = Vertical.FOOD,
     val items: List<CartItem> = emptyList(),
-    val appliedCoupon: Coupon? = null
+    val appliedCoupon: Coupon? = null,
+    val redeemCoins: Boolean = false
 ) {
     val itemCount: Int get() = items.sumOf { it.quantity }
     val subtotal: Int get() = items.sumOf { it.lineTotal }
@@ -391,6 +420,23 @@ data class CartState(
 
     fun grandTotal(config: AppConfig): Int =
         (subtotal + deliveryFee(config) + platformFee(config) - discount(config)).coerceAtLeast(0)
+
+    fun maxRedeemableCoins(config: AppConfig, availableCoins: Long): Int {
+        if (empty || availableCoins <= 0L) return 0
+        val afterCoupon = (subtotal - discount(config)).coerceAtLeast(0)
+        val pctCap = (afterCoupon * 20) / 100
+        val preCoinPayable = grandTotal(config)
+        return availableCoins.toInt().coerceAtMost(minOf(50, pctCap, preCoinPayable)).coerceAtLeast(0)
+    }
+
+    fun coinDiscount(config: AppConfig, availableCoins: Long): Int =
+        if (!redeemCoins) 0 else maxRedeemableCoins(config, availableCoins)
+
+    fun payableTotal(config: AppConfig, availableCoins: Long): Int =
+        (grandTotal(config) - coinDiscount(config, availableCoins)).coerceAtLeast(0)
+
+    fun coinsToEarn(config: AppConfig, availableCoins: Long): Long =
+        if (empty) 0L else ((payableTotal(config, availableCoins) * 5L) / 100L).coerceAtLeast(10L)
 }
 
 val DEFAULT_SERVICE_SLOTS = listOf(

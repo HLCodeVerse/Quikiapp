@@ -13,6 +13,7 @@ import com.example.data.model.Booking
 import com.example.data.model.BookingStatus
 import com.example.data.model.CartItem
 import com.example.data.model.CartState
+import com.example.data.model.CoinTransaction
 import com.example.data.model.Coupon
 import com.example.data.model.ItemAddOn
 import com.example.data.model.Order
@@ -25,6 +26,7 @@ import com.example.data.model.StoreItem
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
+import com.example.data.repository.LocalQuickiStore
 import com.example.data.repository.QuickiRepository
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -64,6 +66,9 @@ class QuickiViewModel(
     private val userEmail: String,
     private val userDisplayName: String,
     private val userPhotoUrl: String?,
+    val isCloudAccount: Boolean = true,
+    private val pendingLocalStore: LocalQuickiStore? = null,
+    private val onLocalMigrated: (suspend () -> Unit)? = null,
     private val onSystemNotify: ((title: String, body: String, notificationId: Int, deepLinkRoute: String?) -> Unit)? = null
 ) : ViewModel() {
 
@@ -144,6 +149,9 @@ class QuickiViewModel(
     val notificationsState: StateFlow<UiState<List<AppNotification>>> =
         repository.observeNotifications(currentUserId).asUiState("Could not load notifications.")
 
+    val coinTransactionsState: StateFlow<UiState<List<CoinTransaction>>> =
+        repository.observeCoinTransactions(currentUserId).asUiState("Could not load coins ledger.")
+
     val recentSearches: StateFlow<List<String>> = prefs.recentSearches
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
@@ -211,12 +219,47 @@ class QuickiViewModel(
         viewModelScope.launch {
             val savedPhone = runCatching { prefs.verifiedPhone.first() }.getOrDefault("")
             val savedName = runCatching { prefs.pendingSignUpName.first() }.getOrDefault("")
-            repository.ensureUserProfileExists(
-                name = savedName.ifBlank { userDisplayName }.ifBlank { "Quicki User" },
-                email = userEmail,
-                photoUrl = userPhotoUrl,
-                phone = savedPhone
-            )
+            val effectiveName = savedName.ifBlank { userDisplayName }.ifBlank { "Quicki User" }
+            val localToMigrate = pendingLocalStore
+            if (isCloudAccount && localToMigrate != null) {
+                repository.migrateLocalToFirestore(
+                    sourceStore = localToMigrate,
+                    googleName = effectiveName,
+                    googleEmail = userEmail,
+                    googlePhotoUrl = userPhotoUrl
+                ).onSuccess { count ->
+                    localToMigrate.clearAllUserData()
+                    onLocalMigrated?.invoke()
+                    if (count > 0) {
+                        emitMessage("Synced your profile, addresses & orders to Cloud Firestore!")
+                    }
+                }.onFailure { err ->
+                    repository.ensureUserProfileExists(
+                        name = effectiveName,
+                        email = userEmail,
+                        photoUrl = userPhotoUrl,
+                        phone = savedPhone
+                    )
+                    emitMessage(friendlyFirestoreMessage(err, "Signed in to Google. Could not migrate local items."))
+                }
+            } else {
+                repository.ensureUserProfileExists(
+                    name = effectiveName,
+                    email = userEmail,
+                    photoUrl = userPhotoUrl,
+                    phone = savedPhone
+                ).onFailure { err ->
+                    emitMessage(friendlyFirestoreMessage(err, "Could not connect to Cloud Firestore profile."))
+                }
+            }
+            if (isCloudAccount) {
+                repository.seedIfCatalogEmpty()
+                repository.syncReferralRewards().onSuccess { bonus ->
+                    if (bonus > 0L) {
+                        emitMessage("You earned +$bonus Quicki Coins from friend referrals!")
+                    }
+                }
+            }
         }
         viewModelScope.launch {
             prefs.lastVertical.collect { _activeVertical.value = it }
@@ -507,6 +550,30 @@ class QuickiViewModel(
         persistCartAsync()
     }
 
+    fun toggleRedeemCoins() {
+        _cart.update { it.copy(redeemCoins = !it.redeemCoins) }
+        persistCartAsync()
+    }
+
+    fun claimDailyCheckIn() {
+        viewModelScope.launch {
+            repository.claimDailyCheckIn()
+                .onSuccess { reward -> emitMessage("Claimed +$reward Quicki Coins!") }
+                .onFailure { err -> emitMessage(friendlyFirestoreMessage(err, "Could not claim daily check-in.")) }
+        }
+    }
+
+    fun applyReferralCode(code: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.applyReferralCode(code)
+                .onSuccess { reward ->
+                    emitMessage("Referral applied! +$reward Quicki Coins credited!")
+                    onSuccess()
+                }
+                .onFailure { err -> emitMessage(friendlyFirestoreMessage(err, "Could not apply referral code.")) }
+        }
+    }
+
     fun clearCart() {
         _cart.value = CartState()
         persistCartAsync()
@@ -543,6 +610,8 @@ class QuickiViewModel(
     fun placeOrder(
         addressText: String,
         paymentMethod: PaymentMethod,
+        paymentStatus: String = "PENDING",
+        paymentId: String? = null,
         onSuccess: (String) -> Unit
     ) {
         if (_isPlacingOrder.value) return
@@ -553,7 +622,14 @@ class QuickiViewModel(
         }
         _isPlacingOrder.value = true
         viewModelScope.launch {
-            repository.placeOrderTransaction(currentCart, addressText, paymentMethod, config.value)
+            repository.placeOrderTransaction(
+                cart = currentCart,
+                addressText = addressText,
+                paymentMethod = paymentMethod,
+                config = config.value,
+                paymentStatus = paymentStatus,
+                paymentId = paymentId
+            )
                 .onSuccess { orderId ->
                     _cart.value = CartState()
                     persistCartAsync()
@@ -598,13 +674,25 @@ class QuickiViewModel(
         notes: String,
         paymentMethod: PaymentMethod,
         overrideServicePrice: Long? = null,
+        paymentStatus: String = "PENDING",
+        paymentId: String? = null,
         onSuccess: (String) -> Unit
     ) {
         if (_isCreatingBooking.value) return
         _isCreatingBooking.value = true
         viewModelScope.launch {
             repository.createBookingTransaction(
-                provider, dateKey, dateLabel, slot, addressText, notes, paymentMethod, config.value, overrideServicePrice
+                provider = provider,
+                dateKey = dateKey,
+                dateLabel = dateLabel,
+                slot = slot,
+                addressText = addressText,
+                notes = notes,
+                paymentMethod = paymentMethod,
+                config = config.value,
+                overrideServicePrice = overrideServicePrice,
+                paymentStatus = paymentStatus,
+                paymentId = paymentId
             )
                 .onSuccess { bookingId ->
                     _isCreatingBooking.value = false

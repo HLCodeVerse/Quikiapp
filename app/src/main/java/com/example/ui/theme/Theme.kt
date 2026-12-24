@@ -24,6 +24,8 @@ data class QuickiAccentPalette(
     val foodTint: Color = FoodTint,
     val groceryPrimary: Color = GroceryPrimary,
     val groceryTint: Color = GroceryTint,
+    val servicesPrimary: Color = ServicesPrimary,
+    val servicesTint: Color = ServicesTint,
     val ratingGreen: Color = RatingGreen,
     val onPrimary: Color = Color.White,
     val offer: Color = OfferGold,
@@ -54,17 +56,17 @@ fun QuickiTheme(
     val targetPrimary = when (vertical) {
         Vertical.FOOD -> FoodPrimary
         Vertical.GROCERY -> GroceryPrimary
-        Vertical.SERVICES -> GroceryPrimary
+        Vertical.SERVICES -> ServicesPrimary
     }
     val targetTint = when (vertical) {
         Vertical.FOOD -> FoodTint
         Vertical.GROCERY -> GroceryTint
-        Vertical.SERVICES -> GroceryTint
+        Vertical.SERVICES -> ServicesTint
     }
     val targetDark = when (vertical) {
         Vertical.FOOD -> FoodDark
         Vertical.GROCERY -> GroceryDark
-        Vertical.SERVICES -> GroceryDark
+        Vertical.SERVICES -> ServicesDark
     }
 
     val animSpec = tween<Color>(durationMillis = 320)

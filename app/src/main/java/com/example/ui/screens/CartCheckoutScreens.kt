@@ -22,12 +22,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -41,6 +43,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -70,17 +74,22 @@ import com.example.ui.components.VegIndicator
 import com.example.ui.theme.GroceryPrimary
 import com.example.ui.theme.GroceryTint
 import com.example.ui.theme.LocalQuickiAccent
+import com.example.ui.theme.OfferGold
+import com.example.ui.theme.OfferGoldText
+import com.example.ui.theme.OfferGoldTint
 
 @Composable
 fun CartScreen(
     cart: CartState,
     config: AppConfig,
     couponsState: UiState<List<Coupon>>,
+    availableCoins: Long = 50L,
     onBack: () -> Unit,
     onIncrement: (String) -> Unit,
     onDecrement: (String) -> Unit,
     onApplyCoupon: (Coupon) -> Unit,
     onRemoveCoupon: () -> Unit,
+    onToggleRedeemCoins: () -> Unit = {},
     onClearCart: () -> Unit,
     onProceedCheckout: () -> Unit,
     onBrowseHome: () -> Unit
@@ -116,7 +125,10 @@ fun CartScreen(
         val delivery = cart.deliveryFee(config)
         val platform = cart.platformFee(config)
         val discount = cart.discount(config)
-        val grandTotal = cart.grandTotal(config)
+        val maxCoins = cart.maxRedeemableCoins(config, availableCoins)
+        val coinDiscount = cart.coinDiscount(config, availableCoins)
+        val grandTotal = cart.payableTotal(config, availableCoins)
+        val coinsToEarn = cart.coinsToEarn(config, availableCoins)
         val coupons = (couponsState as? UiState.Success)?.data.orEmpty()
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -263,6 +275,63 @@ fun CartScreen(
                     }
                 }
 
+                // Quicki Coins Wallet Redemption Card
+                item {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = if (cart.redeemCoins && coinDiscount > 0) OfferGoldTint else Color.White),
+                        border = BorderStroke(1.dp, if (cart.redeemCoins && coinDiscount > 0) OfferGold else accent.border),
+                        elevation = CardDefaults.cardElevation(0.dp),
+                        modifier = Modifier.fillMaxWidth().testTag("cart_coins_card")
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.Stars, contentDescription = null, tint = OfferGold, modifier = Modifier.size(20.dp))
+                                    Column {
+                                        Text(
+                                            text = "Quicki Coins Wallet ($availableCoins available)",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = accent.textPrimary
+                                        )
+                                        Text(
+                                            text = if (maxCoins > 0) "Redeem $maxCoins Coins to save ${formatRupees(maxCoins)}" else "Need more coins or eligible total",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = accent.textMuted
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = cart.redeemCoins && maxCoins > 0,
+                                    onCheckedChange = { onToggleRedeemCoins() },
+                                    enabled = maxCoins > 0,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = OfferGold
+                                    ),
+                                    modifier = Modifier.testTag("cart_coins_switch")
+                                )
+                            }
+                            Surface(color = GroceryTint, shape = RoundedCornerShape(8.dp)) {
+                                Text(
+                                    text = "You will earn +$coinsToEarn Quicki Coins cashback on this order!",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = GroceryPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Bill Breakup
                 item {
                     Card(
@@ -285,6 +354,13 @@ fun CartScreen(
                                     label = "Coupon (${cart.appliedCoupon?.code.orEmpty()})",
                                     value = "-${formatRupees(discount)}",
                                     valueColor = Color(0xFF0B7A43)
+                                )
+                            }
+                            if (coinDiscount > 0) {
+                                BillRow(
+                                    label = "Quicki Coins ($coinDiscount Coins)",
+                                    value = "-${formatRupees(coinDiscount)}",
+                                    valueColor = OfferGoldText
                                 )
                             }
                             HorizontalDivider(color = accent.border)
@@ -349,9 +425,11 @@ fun CheckoutScreen(
     config: AppConfig,
     addressesState: UiState<List<Address>>,
     defaultAddressText: String?,
+    availableCoins: Long = 50L,
     isPlacingOrder: Boolean,
     onBack: () -> Unit,
     onAddAddress: () -> Unit,
+    onToggleRedeemCoins: () -> Unit = {},
     onPlaceOrder: (addressText: String, paymentMethod: PaymentMethod) -> Unit
 ) {
     val accent = LocalQuickiAccent.current
@@ -364,7 +442,10 @@ fun CheckoutScreen(
         )
     }
     var paymentMethod by remember { mutableStateOf(PaymentMethod.CASH_ON_DELIVERY) }
-    val grandTotal = cart.grandTotal(config)
+    val coinDiscount = cart.coinDiscount(config, availableCoins)
+    val maxCoins = cart.maxRedeemableCoins(config, availableCoins)
+    val grandTotal = cart.payableTotal(config, availableCoins)
+    val coinsToEarn = cart.coinsToEarn(config, availableCoins)
 
     Column(modifier = Modifier.fillMaxSize().background(accent.background)) {
         QuickiTopBar(title = "Checkout", subtitle = cart.storeName, onBack = onBack)
@@ -454,6 +535,11 @@ fun CheckoutScreen(
                             }
                             PaymentMethod.entries.forEach { method ->
                                 val isSel = paymentMethod == method
+                                val icon = when (method) {
+                                    PaymentMethod.CASH_ON_DELIVERY -> Icons.Filled.Payments
+                                    PaymentMethod.UPI_ON_DELIVERY -> Icons.Filled.QrCode2
+                                    PaymentMethod.RAZORPAY -> Icons.Filled.CreditCard
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = if (isSel) accent.tint else accent.background,
@@ -469,7 +555,7 @@ fun CheckoutScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
-                                            imageVector = if (method == PaymentMethod.CASH_ON_DELIVERY) Icons.Filled.Payments else Icons.Filled.QrCode2,
+                                            imageVector = icon,
                                             contentDescription = null,
                                             tint = if (isSel) accent.primary else accent.textMuted
                                         )
@@ -500,13 +586,37 @@ fun CheckoutScreen(
                     ) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Order Summary (${cart.itemCount} items)", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                            if (maxCoins > 0) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Redeem $maxCoins Quicki Coins", style = MaterialTheme.typography.bodyMedium, color = OfferGoldText)
+                                    Switch(
+                                        checked = cart.redeemCoins,
+                                        onCheckedChange = { onToggleRedeemCoins() },
+                                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = OfferGold)
+                                    )
+                                }
+                            }
                             BillRow("Item Subtotal", formatRupees(cart.subtotal))
                             BillRow("Delivery Fee", if (cart.deliveryFee(config) == 0) "FREE" else formatRupees(cart.deliveryFee(config)))
                             BillRow("Platform Fee", formatRupees(cart.platformFee(config)))
                             val d = cart.discount(config)
                             if (d > 0) BillRow("Discount", "-${formatRupees(d)}", valueColor = Color(0xFF0B7A43))
+                            if (coinDiscount > 0) BillRow("Quicki Coins ($coinDiscount Coins)", "-${formatRupees(coinDiscount)}", valueColor = OfferGoldText)
                             HorizontalDivider(color = accent.border)
-                            BillRow("Payable on Delivery", formatRupees(grandTotal), bold = true)
+                            BillRow(
+                                label = if (paymentMethod == PaymentMethod.RAZORPAY) "Pay Online Total" else "Payable on Delivery",
+                                value = formatRupees(grandTotal),
+                                bold = true
+                            )
+                            Text(
+                                text = "Earn +$coinsToEarn Quicki Coins cashback on completion",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = GroceryPrimary
+                            )
                         }
                     }
                 }
@@ -534,7 +644,11 @@ fun CheckoutScreen(
                         Text("Confirming price & stock...")
                     } else {
                         Text(
-                            text = "Place Order • ${formatRupees(grandTotal)}",
+                            text = if (paymentMethod == PaymentMethod.RAZORPAY) {
+                                "Pay ${formatRupees(grandTotal)} via Razorpay"
+                            } else {
+                                "Place Order • ${formatRupees(grandTotal)}"
+                            },
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                         )
                     }

@@ -66,6 +66,7 @@ import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
 import com.example.data.seed.QuickiSeedData
 import com.example.data.seed.ServicePackage
+import com.example.ui.components.CategoryThumbnailImage
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ListLoadingSkeleton
@@ -284,12 +285,23 @@ fun SubcategoryExplorerScreen(
                                         .clickable { selectedSubcat = sub }
                                         .testTag("subcat_pill_${sub.id}")
                                 ) {
-                                    Text(
-                                        text = "${sub.label} • ₹${sub.startingPrice}+",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = if (isSel) Color.White else accent.textPrimary,
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        CategoryThumbnailImage(
+                                            imageKey = sub.imageKey,
+                                            contentDescription = sub.label,
+                                            cornerRadius = 12.dp,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        Text(
+                                            text = "${sub.label} • ₹${sub.startingPrice}+",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isSel) Color.White else accent.textPrimary
+                                        )
+                                    }
                                 }
                             }
                         }

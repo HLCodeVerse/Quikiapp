@@ -76,6 +76,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -83,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.core.formatRupees
 import com.example.core.parseHexColor
@@ -252,7 +254,8 @@ fun StickyCartBar(
     cart: CartState,
     config: AppConfig,
     onOpenCart: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    availableCoins: Long = 50L
 ) {
     AnimatedVisibility(
         visible = !cart.empty,
@@ -280,7 +283,7 @@ fun StickyCartBar(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${cart.itemCount} item${if (cart.itemCount > 1) "s" else ""} • ${formatRupees(cart.grandTotal(config))}",
+                        text = "${cart.itemCount} item${if (cart.itemCount > 1) "s" else ""} • ${formatRupees(cart.payableTotal(config, availableCoins))}",
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                         color = Color.White
                     )
@@ -487,11 +490,95 @@ fun catalogIconForKey(imageKey: String?): ImageVector = when (imageKey?.lowercas
 }
 
 @Composable
-fun bannerDrawableRes(imageKey: String): Int = when (imageKey) {
-    "banner_food" -> R.drawable.img_banner_food
-    "banner_grocery" -> R.drawable.img_banner_grocery
-    "banner_services" -> R.drawable.img_banner_services
+fun bannerDrawableRes(imageKey: String): Int = when (imageKey.lowercase()) {
+    "banner_food", "food_showcase" -> R.drawable.img_banner_food
+    "food_platter" -> R.drawable.img_food_showcase
+    "banner_grocery", "grocery_showcase" -> R.drawable.img_banner_grocery
+    "grocery_crate" -> R.drawable.img_grocery_showcase
+    "banner_services", "services_showcase" -> R.drawable.img_banner_services
     else -> R.drawable.img_banner_food
+}
+
+fun photoDrawableForKey(imageKey: String?): Int? = when (imageKey?.lowercase()) {
+    "food_biryani", "food_rice" -> R.drawable.img_cat_biryani
+    "food_platter" -> R.drawable.img_food_showcase
+    "food_curry", "food_dal", "food_paneer", "food_naan", "food_tandoor", "food_tikka" -> R.drawable.img_cat_north_indian
+    "food_dosa", "food_idli" -> R.drawable.img_cat_south_indian
+    "food_chai", "food_roll" -> R.drawable.img_cat_chai_snacks
+    "food_dessert" -> R.drawable.img_cat_desserts
+    "banner_food" -> R.drawable.img_banner_food
+    "groc_veg", "groc_fruit", "groc_fresh" -> R.drawable.img_cat_produce
+    "grocery_crate" -> R.drawable.img_grocery_showcase
+    "groc_dairy", "groc_bakery" -> R.drawable.img_cat_dairy_bakery
+    "groc_pantry", "groc_snack" -> R.drawable.img_cat_staples_snacks
+    "groc_bev", "groc_home" -> R.drawable.img_cat_beverages_home
+    "banner_grocery" -> R.drawable.img_banner_grocery
+    "electrician" -> R.drawable.img_cat_electrician
+    "plumber" -> R.drawable.img_cat_plumber
+    "ac_repair" -> R.drawable.img_cat_ac_repair
+    "salon" -> R.drawable.img_cat_salon
+    "cleaning" -> R.drawable.img_cat_cleaning
+    "pandit" -> R.drawable.img_cat_pandit
+    "banner_services" -> R.drawable.img_banner_services
+    else -> null
+}
+
+@Composable
+fun CategoryThumbnailImage(
+    imageKey: String?,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 14.dp
+) {
+    val accent = LocalQuickiAccent.current
+    val photoRes = photoDrawableForKey(imageKey)
+    Surface(
+        shape = RoundedCornerShape(cornerRadius),
+        color = accent.tint,
+        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.16f)),
+        modifier = modifier
+    ) {
+        if (photoRes != null) {
+            QuickiShowcaseImage(
+                drawableRes = photoRes,
+                contentDescription = contentDescription,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = catalogIconForKey(imageKey),
+                    contentDescription = contentDescription,
+                    tint = accent.primary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun QuickiShowcaseImage(
+    drawableRes: Int,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop
+) {
+    if (LocalInspectionMode.current) {
+        Box(
+            modifier = modifier.background(LocalQuickiAccent.current.tint),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(Icons.Filled.Restaurant, contentDescription = contentDescription, tint = LocalQuickiAccent.current.primary)
+        }
+    } else {
+        AsyncImage(
+            model = drawableRes,
+            contentDescription = contentDescription,
+            contentScale = contentScale,
+            modifier = modifier
+        )
+    }
 }
 
 @Composable
@@ -500,26 +587,59 @@ fun StoreVisualTile(
     accentHex: String?,
     modifier: Modifier = Modifier,
     iconSize: Dp = 30.dp,
-    cornerRadius: Dp = 12.dp
+    cornerRadius: Dp = 12.dp,
+    usePhotoBackdrop: Boolean = true
 ) {
     val fallback = LocalQuickiAccent.current.primary
     val base = parseHexColor(accentHex, fallback)
+    val photoRes = if (usePhotoBackdrop) photoDrawableForKey(imageKey) else null
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
             .background(
                 Brush.linearGradient(
-                    colors = listOf(base.copy(alpha = 0.88f), base.copy(alpha = 0.58f))
+                    colors = listOf(base.copy(alpha = 0.9f), base.copy(alpha = 0.62f))
                 )
             ),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = catalogIconForKey(imageKey),
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(iconSize)
-        )
+        if (photoRes != null) {
+            QuickiShowcaseImage(
+                drawableRes = photoRes,
+                contentDescription = imageKey ?: "Quicki showcase",
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(base.copy(alpha = 0.22f), Color.Black.copy(alpha = 0.45f))
+                        )
+                    )
+            )
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.35f),
+                modifier = Modifier.size((iconSize + 14.dp))
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = catalogIconForKey(imageKey),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(iconSize * 0.78f)
+                    )
+                }
+            }
+        } else {
+            Icon(
+                imageVector = catalogIconForKey(imageKey),
+                contentDescription = null,
+                tint = Color.White,
+                modifier = Modifier.size(iconSize)
+            )
+        }
     }
 }
 

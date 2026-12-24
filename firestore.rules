@@ -57,6 +57,11 @@ service cloud.firestore {
              (!('defaultAddressText' in data) || data.defaultAddressText == null || (data.defaultAddressText is string && data.defaultAddressText.size() <= 300)) &&
              (!('favoriteStoreIds' in data) || (data.favoriteStoreIds is list && data.favoriteStoreIds.size() <= 50 && (data.favoriteStoreIds.size() == 0 || data.favoriteStoreIds[0] is string))) &&
              (!('favoriteItemKeys' in data) || (data.favoriteItemKeys is list && data.favoriteItemKeys.size() <= 100 && (data.favoriteItemKeys.size() == 0 || data.favoriteItemKeys[0] is string))) &&
+             (!('coinsBalance' in data) || (data.coinsBalance is int && data.coinsBalance >= 0 && data.coinsBalance <= 1000000)) &&
+             (!('referralCode' in data) || (data.referralCode is string && data.referralCode.size() <= 20)) &&
+             (!('referredBy' in data) || data.referredBy == null || (data.referredBy is string && data.referredBy.size() <= 20)) &&
+             (!('referralCount' in data) || (data.referralCount is int && data.referralCount >= 0 && data.referralCount <= 100000)) &&
+             (!('lastCheckInDate' in data) || data.lastCheckInDate == null || (data.lastCheckInDate is string && data.lastCheckInDate.size() <= 20)) &&
              isValidTs(data.createdAt) &&
              isValidTs(data.updatedAt);
     }
@@ -138,9 +143,14 @@ service cloud.firestore {
              data.platformFee is int && data.platformFee >= 0 && data.platformFee <= 200 &&
              data.discount is int && data.discount >= 0 && data.discount <= data.subtotal + data.deliveryFee + data.platformFee &&
              (!('couponCode' in data) || data.couponCode == null || (data.couponCode is string && data.couponCode.size() <= 30)) &&
+             (!('coinsRedeemed' in data) || (data.coinsRedeemed is int && data.coinsRedeemed >= 0 && data.coinsRedeemed <= 10000)) &&
+             (!('coinDiscount' in data) || (data.coinDiscount is int && data.coinDiscount >= 0 && data.coinDiscount <= 10000)) &&
+             (!('coinsEarned' in data) || (data.coinsEarned is int && data.coinsEarned >= 0 && data.coinsEarned <= 10000)) &&
+             (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus in ['PENDING', 'PAID', 'REFUNDED'])) &&
+             (!('paymentId' in data) || data.paymentId == null || (data.paymentId is string && data.paymentId.size() <= 128)) &&
              data.total is int && data.total >= 0 && data.total <= 500000 &&
              data.addressText is string && data.addressText.size() >= 4 && data.addressText.size() <= 350 &&
-             data.paymentMethod is string && data.paymentMethod in ['CASH_ON_DELIVERY', 'UPI_ON_DELIVERY'] &&
+             data.paymentMethod is string && data.paymentMethod in ['CASH_ON_DELIVERY', 'UPI_ON_DELIVERY', 'RAZORPAY'] &&
              data.status is string && data.status in ['PLACED', 'ACCEPTED', 'PREPARING', 'PICKED_UP', 'DELIVERED', 'CANCELLED'] &&
              data.deliveryOtp is string && data.deliveryOtp.size() == 4 &&
              (!('etaMinutes' in data) || (data.etaMinutes is int && data.etaMinutes >= 0 && data.etaMinutes <= 240)) &&
@@ -175,7 +185,12 @@ service cloud.firestore {
              data.estimatedPrice is int && data.estimatedPrice >= 0 && data.estimatedPrice <= 50000 &&
              data.platformFee is int && data.platformFee >= 0 && data.platformFee <= 200 &&
              data.total is int && data.total >= 0 && data.total <= 60000 &&
-             data.paymentMethod is string && data.paymentMethod in ['CASH_ON_DELIVERY', 'UPI_ON_DELIVERY'] &&
+             data.paymentMethod is string && data.paymentMethod in ['CASH_ON_DELIVERY', 'UPI_ON_DELIVERY', 'RAZORPAY'] &&
+             (!('coinsRedeemed' in data) || (data.coinsRedeemed is int && data.coinsRedeemed >= 0 && data.coinsRedeemed <= 10000)) &&
+             (!('coinDiscount' in data) || (data.coinDiscount is int && data.coinDiscount >= 0 && data.coinDiscount <= 10000)) &&
+             (!('coinsEarned' in data) || (data.coinsEarned is int && data.coinsEarned >= 0 && data.coinsEarned <= 10000)) &&
+             (!('paymentStatus' in data) || (data.paymentStatus is string && data.paymentStatus in ['PENDING', 'PAID', 'REFUNDED'])) &&
+             (!('paymentId' in data) || data.paymentId == null || (data.paymentId is string && data.paymentId.size() <= 128)) &&
              data.status is string && data.status in ['REQUESTED', 'CONFIRMED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
              data.otp is string && data.otp.size() == 4 &&
              data.statusChangedAtMs is int && data.statusChangedAtMs >= 0 &&
@@ -252,6 +267,15 @@ service cloud.firestore {
              isValidTs(data.updatedAt);
     }
 
+    function isValidCoinTransaction(data) {
+      return data.userId is string && data.userId == request.auth.uid &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.amount is int && data.amount >= -10000 && data.amount <= 10000 &&
+             data.type is string && data.type in ['EARN', 'REDEEM', 'REFERRAL', 'CHECK_IN', 'WELCOME'] &&
+             (!('referenceId' in data) || data.referenceId == null || (data.referenceId is string && data.referenceId.size() <= 128)) &&
+             isValidTs(data.createdAt);
+    }
+
     // --- Collection Rules ---
 
     // config/app: read-only for customers; creatable during initial demo seeding
@@ -272,11 +296,11 @@ service cloud.firestore {
       allow list: if false;
       allow create: if isOwner(uid) && isValidId(uid) && isValidUserProfile(incoming()) &&
                        incoming().keys().hasAll(['uid', 'name', 'email', 'phone', 'profileComplete', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['uid', 'name', 'email', 'phone', 'photoUrl', 'profileComplete', 'defaultAddressId', 'defaultAddressText', 'favoriteStoreIds', 'favoriteItemKeys', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['uid', 'name', 'email', 'phone', 'photoUrl', 'profileComplete', 'defaultAddressId', 'defaultAddressText', 'favoriteStoreIds', 'favoriteItemKeys', 'coinsBalance', 'referralCode', 'referredBy', 'referralCount', 'lastCheckInDate', 'createdAt', 'updatedAt']);
       allow update: if isOwner(uid) && isValidId(uid) && isValidUserProfile(incoming()) &&
                        incoming().uid == existing().uid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'photoUrl', 'profileComplete', 'defaultAddressId', 'defaultAddressText', 'favoriteStoreIds', 'favoriteItemKeys', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'email', 'phone', 'photoUrl', 'profileComplete', 'defaultAddressId', 'defaultAddressText', 'favoriteStoreIds', 'favoriteItemKeys', 'coinsBalance', 'referralCode', 'referredBy', 'referralCount', 'lastCheckInDate', 'updatedAt']);
       allow delete: if isOwner(uid) && isValidId(uid);
 
       match /addresses/{addressId} {
@@ -345,7 +369,7 @@ service cloud.firestore {
                        incoming().status == 'PLACED' &&
                        incoming().reviewed == false &&
                        incoming().keys().hasAll(['userId', 'storeId', 'storeName', 'vertical', 'items', 'subtotal', 'deliveryFee', 'platformFee', 'discount', 'total', 'addressText', 'paymentMethod', 'status', 'deliveryOtp', 'statusChangedAtMs', 'reviewed', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'storeId', 'storeName', 'vertical', 'items', 'subtotal', 'deliveryFee', 'platformFee', 'discount', 'couponCode', 'total', 'addressText', 'paymentMethod', 'status', 'deliveryOtp', 'etaMinutes', 'statusChangedAtMs', 'reviewed', 'userRating', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['userId', 'storeId', 'storeName', 'vertical', 'items', 'subtotal', 'deliveryFee', 'platformFee', 'discount', 'couponCode', 'coinsRedeemed', 'coinDiscount', 'coinsEarned', 'paymentStatus', 'paymentId', 'total', 'addressText', 'paymentMethod', 'status', 'deliveryOtp', 'etaMinutes', 'statusChangedAtMs', 'reviewed', 'userRating', 'createdAt', 'updatedAt']);
       allow update: if isSignedIn() && isValidId(orderId) && isValidOrder(incoming()) &&
                        existing().userId == request.auth.uid &&
                        incoming().userId == existing().userId &&
@@ -376,7 +400,7 @@ service cloud.firestore {
                        incoming().status == 'REQUESTED' &&
                        incoming().reviewed == false &&
                        incoming().keys().hasAll(['userId', 'providerId', 'providerName', 'serviceType', 'serviceTypeLabel', 'dateKey', 'dateLabel', 'slot', 'slotKey', 'slotLockId', 'addressText', 'visitingFee', 'estimatedPrice', 'platformFee', 'total', 'paymentMethod', 'status', 'otp', 'statusChangedAtMs', 'reviewed', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'providerId', 'providerName', 'serviceType', 'serviceTypeLabel', 'dateKey', 'dateLabel', 'slot', 'slotKey', 'slotLockId', 'addressText', 'notes', 'visitingFee', 'estimatedPrice', 'platformFee', 'total', 'paymentMethod', 'status', 'otp', 'statusChangedAtMs', 'reviewed', 'userRating', 'createdAt', 'updatedAt']);
+                       incoming().keys().hasOnly(['userId', 'providerId', 'providerName', 'serviceType', 'serviceTypeLabel', 'dateKey', 'dateLabel', 'slot', 'slotKey', 'slotLockId', 'addressText', 'notes', 'visitingFee', 'estimatedPrice', 'platformFee', 'coinsRedeemed', 'coinDiscount', 'coinsEarned', 'paymentStatus', 'paymentId', 'total', 'paymentMethod', 'status', 'otp', 'statusChangedAtMs', 'reviewed', 'userRating', 'createdAt', 'updatedAt']);
       allow update: if isSignedIn() && isValidId(bookingId) && isValidBooking(incoming()) &&
                        existing().userId == request.auth.uid &&
                        incoming().userId == existing().userId &&
@@ -449,6 +473,41 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']);
       allow delete: if isSignedIn() && isValidId(notificationId) && existing().userId == request.auth.uid;
+    }
+
+    // coinTransactions: strictly isolated to owner
+    match /coinTransactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(txId) && isValidCoinTransaction(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'title', 'amount', 'type', 'createdAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'amount', 'type', 'referenceId', 'createdAt']);
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(txId) && existing().userId == request.auth.uid;
+    }
+
+    // referrals: point-gettable by code; owner registers, friends increment uses on redeem
+    match /referrals/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(code) &&
+                       incoming().ownerUid == request.auth.uid &&
+                       incoming().code == code &&
+                       incoming().uses == 0 &&
+                       incoming().keys().hasAll(['code', 'ownerUid', 'ownerName', 'uses', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['code', 'ownerUid', 'ownerName', 'uses', 'createdAt', 'updatedAt']) &&
+                       isValidTs(incoming().createdAt) &&
+                       isValidTs(incoming().updatedAt);
+      allow update: if isSignedIn() && isValidId(code) &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().code == existing().code &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().ownerUid != request.auth.uid &&
+                       incoming().uses == existing().uses + 1 &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['uses', 'updatedAt']) &&
+                       isValidTs(incoming().updatedAt);
+      allow delete: if isSignedIn() && isValidId(code) && existing().ownerUid == request.auth.uid;
     }
   }
 }

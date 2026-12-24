@@ -80,6 +80,11 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+// Pin standard-core before the com.razorpay:core split so AGP 9.1.1 manifest merger sees a single com.razorpay namespace.
+configurations.configureEach {
+  resolutionStrategy.force("com.razorpay:standard-core:1.6.56")
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
@@ -112,6 +117,7 @@ dependencies {
   implementation(libs.firebase.auth)
   implementation(libs.firebase.messaging)
   implementation(libs.osmdroid.android)
+  implementation(libs.razorpay.checkout)
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)

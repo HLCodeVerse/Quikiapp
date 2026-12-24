@@ -8,10 +8,13 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.QuickiNotificationHelper
+import com.example.core.RazorpayCoordinator
 import com.example.ui.navigation.QuickiAppRoot
+import com.razorpay.PaymentData
+import com.razorpay.PaymentResultWithDataListener
 import kotlinx.coroutines.flow.MutableStateFlow
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
     private val pendingDeepLink = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -41,5 +44,13 @@ class MainActivity : ComponentActivity() {
         if (!route.isNullOrBlank()) {
             pendingDeepLink.value = route
         }
+    }
+
+    override fun onPaymentSuccess(razorpayPaymentId: String?, paymentData: PaymentData?) {
+        RazorpayCoordinator.emitSuccess(razorpayPaymentId ?: paymentData?.paymentId)
+    }
+
+    override fun onPaymentError(code: Int, response: String?, paymentData: PaymentData?) {
+        RazorpayCoordinator.emitError(code, response)
     }
 }

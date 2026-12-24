@@ -22,5 +22,7 @@
 
 -keep class org.osmdroid.** { *; }
 -dontwarn org.osmdroid.**
+-keep class com.razorpay.** { *; }
+-dontwarn com.razorpay.**
 -keep class com.example.core.QuickiMessagingService { *; }
 

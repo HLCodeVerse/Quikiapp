@@ -77,10 +77,12 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.data.repository.attemptAutoSignIn
+import com.example.data.repository.isGoogleSignInConfigured
 import com.example.data.repository.launchInteractiveGoogleSignIn
 import com.example.ui.theme.BackgroundLight
 import com.example.ui.theme.FoodPrimary
 import com.example.ui.theme.GroceryPrimary
+import com.example.ui.theme.ServicesPrimary
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import kotlinx.coroutines.delay
@@ -410,7 +412,7 @@ fun GoogleSignInScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillTag("Food", FoodPrimary)
             PillTag("Grocery", GroceryPrimary)
-            PillTag("Services", GroceryPrimary)
+            PillTag("Services", ServicesPrimary)
         }
 
         Spacer(Modifier.height(16.dp))
@@ -806,7 +808,7 @@ fun GoogleSignInScreen(
                     }
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = stringResource(R.string.sign_in_google),
+                        text = "${stringResource(R.string.sign_in_google)} (Cloud DB)",
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = TextPrimary
                     )
@@ -814,9 +816,14 @@ fun GoogleSignInScreen(
             }
         }
 
+        val googleConfigured = remember(context) { isGoogleSignInConfigured(context) }
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Demo OTP (123456) logs you in locally without SMS. Use Google Sign-In for cloud sync.",
+            text = if (googleConfigured) {
+                "Google Sign-In syncs your profile, addresses & orders to Cloud Firestore. Demo OTP (123456) saves locally on this device."
+            } else {
+                "Google Sign-In needs google-services.json Web Client ID (in CI add GOOGLE_SERVICES_JSON secret). You can sign in right now with Mobile + Demo OTP 123456."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = TextMuted,
             textAlign = TextAlign.Center

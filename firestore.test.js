@@ -307,3 +307,92 @@ test("AppConfig accepts valid HTTPS update metadata and rejects unsafe URLs", as
   );
 });
 
+test("Quicki Coins ledger and referral codes enforce owner & increment rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const ts = pastTs();
+
+  await assertSucceeds(
+    aliceDb.collection("referrals").doc("QUICKIALICE1").set({
+      code: "QUICKIALICE1",
+      ownerUid: ALICE,
+      ownerName: "Aarav",
+      uses: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Friend Bob can increment uses by +1
+  await assertSucceeds(
+    bobDb.collection("referrals").doc("QUICKIALICE1").update({
+      uses: 1,
+      updatedAt: pastTs(500),
+    })
+  );
+
+  // Friend Bob cannot jump uses by +5 or alter ownerUid
+  await assertFails(
+    bobDb.collection("referrals").doc("QUICKIALICE1").update({
+      uses: 6,
+      updatedAt: pastTs(400),
+    })
+  );
+
+  // Coin transaction isolated to owner
+  await assertSucceeds(
+    aliceDb.collection("coinTransactions").doc("tx_1").set({
+      userId: ALICE,
+      title: "Welcome Bonus",
+      amount: 50,
+      type: "WELCOME",
+      createdAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("coinTransactions").doc("tx_1").get());
+  await assertFails(
+    bobDb.collection("coinTransactions").doc("tx_2").set({
+      userId: ALICE,
+      title: "Spoof",
+      amount: 500,
+      type: "EARN",
+      createdAt: ts,
+    })
+  );
+});
+
+test("Orders support Razorpay payment fields and coin discounts", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const ts = pastTs(30000);
+
+  await assertSucceeds(
+    aliceDb.collection("orders").doc("ord_rzp").set({
+      userId: ALICE,
+      storeId: "rest_1",
+      storeName: "Spice Route",
+      vertical: "FOOD",
+      items: [{ itemId: "item_1", name: "Butter Chicken", quantity: 1, unitPrice: 349, addOnTotal: 0, addOnNames: [], veg: false, unitLabel: "1 bowl" }],
+      subtotal: 349,
+      deliveryFee: 0,
+      platformFee: 5,
+      discount: 0,
+      coinsRedeemed: 20,
+      coinDiscount: 20,
+      coinsEarned: 16,
+      paymentMethod: "RAZORPAY",
+      paymentStatus: "PAID",
+      paymentId: "pay_test_123456",
+      total: 334,
+      addressText: "12th Main, Indiranagar, Bengaluru",
+      status: "PLACED",
+      deliveryOtp: "4821",
+      etaMinutes: 25,
+      statusChangedAtMs: Date.now() - 25000,
+      reviewed: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+
