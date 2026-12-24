@@ -34,4 +34,10 @@
     <string name="auth_or_divider">OR</string>
     <string name="auth_complete_google">Finish Sign-In with Google</string>
     <string name="auth_mobile_verified_note">Mobile verified. Finish Google Sign-In to sync your orders securely.</string>
+    <string name="notif_perm_title">Enable Live Order Alerts</string>
+    <string name="notif_perm_subtitle">Get instant kitchen prep, rider arrival &amp; promo notifications.</string>
+    <string name="notif_perm_allow">Allow</string>
+    <string name="notif_perm_enabled">Notifications On</string>
+    <string name="loc_perm_subtitle">Allow location to center the live delivery map on your position.</string>
+    <string name="loc_perm_my_location">My Location</string>
 </resources>

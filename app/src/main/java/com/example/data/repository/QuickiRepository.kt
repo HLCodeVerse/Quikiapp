@@ -100,6 +100,8 @@ class QuickiRepository(
             .map { snap -> snap.toObjects(StoreItem::class.java, estimate) }
             .logFirestoreErrors(OperationType.LIST, "stores/$storeId/items")
 
+    fun observeLocalAllItems(): Flow<List<StoreItem>>? = localStore?.observeAllStoreItems()
+
     fun observeProviders(): Flow<List<ServiceProvider>> =
         localStore?.observeProviders() ?: db.collection("providers")
             .whereEqualTo("verified", true)
@@ -306,15 +308,35 @@ class QuickiRepository(
     suspend fun updateProfileBasic(name: String, phone: String): Result<Unit> =
         localStore?.updateProfileBasic(name, phone) ?: runFirestoreWrite(OperationType.UPDATE, "users/${auth.currentUser?.uid}") {
             val uid = requireUid()
-            require(name.trim().length >= 2) { "Name must be at least 2 characters." }
-            require(phone.trim().length in 10..20) { "Enter a valid phone number." }
-            db.collection("users").document(uid).update(
-                mapOf(
-                    "name" to name.trim().take(80),
-                    "phone" to phone.trim().take(20),
+            val cleanName = name.trim().take(80)
+            val cleanPhone = phone.filter { it.isDigit() }.take(10)
+            require(cleanName.length >= 2) { "Name must be at least 2 characters." }
+            require(cleanPhone.length == 10) { "Enter a valid 10-digit mobile number." }
+            val userRef = db.collection("users").document(uid)
+            val userSnap = userRef.get().await()
+            if (!userSnap.exists()) {
+                val payload = hashMapOf<String, Any>(
+                    "uid" to uid,
+                    "name" to cleanName,
+                    "email" to (auth.currentUser?.email ?: "").take(160),
+                    "phone" to cleanPhone,
+                    "profileComplete" to true,
+                    "favoriteStoreIds" to emptyList<String>(),
+                    "favoriteItemKeys" to emptyList<String>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+                auth.currentUser?.photoUrl?.toString()?.let { payload["photoUrl"] = it.take(600) }
+                userRef.set(payload).await()
+            } else {
+                userRef.update(
+                    mapOf(
+                        "name" to cleanName,
+                        "phone" to cleanPhone,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
         }
 
     suspend fun saveAddress(
@@ -337,6 +359,7 @@ class QuickiRepository(
         require(cleanPin.length >= 4) { "Enter a valid pincode." }
 
         val userRef = db.collection("users").document(uid)
+        val userSnap = userRef.get().await()
         val addrRef = if (addressId.isNullOrBlank()) {
             userRef.collection("addresses").document()
         } else {
@@ -348,9 +371,11 @@ class QuickiRepository(
             "$cleanCity - $cleanPin"
         ).joinToString(", ").take(300)
 
+        val existingAddrs = userRef.collection("addresses").get().await()
+        val shouldBeDefault = makeDefault || existingAddrs.isEmpty
+
         val batch = db.batch()
-        if (makeDefault) {
-            val existingAddrs = userRef.collection("addresses").get().await()
+        if (shouldBeDefault) {
             existingAddrs.documents.forEach { doc ->
                 if (doc.id != addrRef.id && doc.getBoolean("defaultAddress") == true) {
                     batch.update(
@@ -362,14 +387,32 @@ class QuickiRepository(
                     )
                 }
             }
-            batch.update(
-                userRef,
-                mapOf(
+            if (!userSnap.exists()) {
+                val profileData = hashMapOf<String, Any>(
+                    "uid" to uid,
+                    "name" to (auth.currentUser?.displayName ?: "Quicki User").ifBlank { "Quicki User" }.take(80),
+                    "email" to (auth.currentUser?.email ?: "").take(160),
+                    "phone" to "",
+                    "profileComplete" to false,
                     "defaultAddressId" to addrRef.id,
                     "defaultAddressText" to formatted,
+                    "favoriteStoreIds" to emptyList<String>(),
+                    "favoriteItemKeys" to emptyList<String>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            )
+                auth.currentUser?.photoUrl?.toString()?.let { profileData["photoUrl"] = it.take(600) }
+                batch.set(userRef, profileData)
+            } else {
+                batch.update(
+                    userRef,
+                    mapOf(
+                        "defaultAddressId" to addrRef.id,
+                        "defaultAddressText" to formatted,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
         }
 
         if (addressId.isNullOrBlank()) {
@@ -378,7 +421,7 @@ class QuickiRepository(
                 "fullAddress" to cleanAddr,
                 "city" to cleanCity,
                 "pincode" to cleanPin,
-                "defaultAddress" to makeDefault,
+                "defaultAddress" to shouldBeDefault,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -390,10 +433,14 @@ class QuickiRepository(
                 "fullAddress" to cleanAddr,
                 "city" to cleanCity,
                 "pincode" to cleanPin,
-                "defaultAddress" to makeDefault,
+                "defaultAddress" to shouldBeDefault,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (landmark.trim().isNotBlank()) updates["landmark"] = landmark.trim().take(120)
+            if (landmark.trim().isNotBlank()) {
+                updates["landmark"] = landmark.trim().take(120)
+            } else {
+                updates["landmark"] = FieldValue.delete()
+            }
             batch.update(addrRef, updates)
         }
         batch.commit().await()
@@ -402,7 +449,44 @@ class QuickiRepository(
     suspend fun deleteAddress(addressId: String): Result<Unit> =
         localStore?.deleteAddress(addressId) ?: runFirestoreWrite(OperationType.DELETE, "users/${auth.currentUser?.uid}/addresses/$addressId") {
             val uid = requireUid()
-            db.collection("users").document(uid).collection("addresses").document(addressId).delete().await()
+            val userRef = db.collection("users").document(uid)
+            val addrRef = userRef.collection("addresses").document(addressId)
+            val userSnap = userRef.get().await()
+            val wasDefault = userSnap.getString("defaultAddressId") == addressId
+            addrRef.delete().await()
+            if (wasDefault && userSnap.exists()) {
+                val remaining = userRef.collection("addresses").get().await().documents
+                val nextDoc = remaining.firstOrNull()
+                val batch = db.batch()
+                if (nextDoc != null) {
+                    val nextAddr = nextDoc.toObject(Address::class.java, estimate)
+                    batch.update(
+                        nextDoc.reference,
+                        mapOf(
+                            "defaultAddress" to true,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    batch.update(
+                        userRef,
+                        mapOf(
+                            "defaultAddressId" to nextDoc.id,
+                            "defaultAddressText" to (nextAddr?.formattedLine ?: ""),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    batch.update(
+                        userRef,
+                        mapOf(
+                            "defaultAddressId" to FieldValue.delete(),
+                            "defaultAddressText" to FieldValue.delete(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
         }
 
     suspend fun setDefaultAddress(address: Address): Result<Unit> =
@@ -419,25 +503,61 @@ class QuickiRepository(
     suspend fun toggleFavoriteStore(storeId: String, currentList: List<String>): Result<Unit> =
         localStore?.toggleFavoriteStore(storeId) ?: runFirestoreWrite(OperationType.UPDATE, "users/${auth.currentUser?.uid}") {
             val uid = requireUid()
+            val userRef = db.collection("users").document(uid)
+            val userSnap = userRef.get().await()
             val updated = if (storeId in currentList) currentList - storeId else (currentList + storeId).takeLast(50)
-            db.collection("users").document(uid).update(
-                mapOf(
+            if (!userSnap.exists()) {
+                val payload = hashMapOf<String, Any>(
+                    "uid" to uid,
+                    "name" to (auth.currentUser?.displayName ?: "Quicki User").ifBlank { "Quicki User" }.take(80),
+                    "email" to (auth.currentUser?.email ?: "").take(160),
+                    "phone" to "",
+                    "profileComplete" to false,
                     "favoriteStoreIds" to updated,
+                    "favoriteItemKeys" to emptyList<String>(),
+                    "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+                auth.currentUser?.photoUrl?.toString()?.let { payload["photoUrl"] = it.take(600) }
+                userRef.set(payload).await()
+            } else {
+                userRef.update(
+                    mapOf(
+                        "favoriteStoreIds" to updated,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
         }
 
     suspend fun toggleFavoriteItem(itemKey: String, currentList: List<String>): Result<Unit> =
         localStore?.toggleFavoriteItem(itemKey) ?: runFirestoreWrite(OperationType.UPDATE, "users/${auth.currentUser?.uid}") {
             val uid = requireUid()
+            val userRef = db.collection("users").document(uid)
+            val userSnap = userRef.get().await()
             val updated = if (itemKey in currentList) currentList - itemKey else (currentList + itemKey).takeLast(100)
-            db.collection("users").document(uid).update(
-                mapOf(
+            if (!userSnap.exists()) {
+                val payload = hashMapOf<String, Any>(
+                    "uid" to uid,
+                    "name" to (auth.currentUser?.displayName ?: "Quicki User").ifBlank { "Quicki User" }.take(80),
+                    "email" to (auth.currentUser?.email ?: "").take(160),
+                    "phone" to "",
+                    "profileComplete" to false,
+                    "favoriteStoreIds" to emptyList<String>(),
                     "favoriteItemKeys" to updated,
+                    "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+                auth.currentUser?.photoUrl?.toString()?.let { payload["photoUrl"] = it.take(600) }
+                userRef.set(payload).await()
+            } else {
+                userRef.update(
+                    mapOf(
+                        "favoriteItemKeys" to updated,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
         }
 
     suspend fun markNotificationRead(notificationId: String): Result<Unit> =
@@ -696,8 +816,11 @@ class QuickiRepository(
         addressText: String,
         notes: String,
         paymentMethod: PaymentMethod,
-        config: AppConfig
-    ): Result<String> = localStore?.createBooking(provider, dateKey, dateLabel, slot, addressText, notes, paymentMethod, config)
+        config: AppConfig,
+        overrideServicePrice: Long? = null
+    ): Result<String> = localStore?.createBooking(
+        provider, dateKey, dateLabel, slot, addressText, notes, paymentMethod, config, overrideServicePrice
+    )
         ?: runFirestoreWrite(OperationType.WRITE, "bookings") {
         val uid = requireUid()
         require(addressText.trim().length >= 4) { "Select a service address." }
@@ -708,7 +831,7 @@ class QuickiRepository(
         val notifRef = db.collection("notifications").document()
         val otp = generateOtp4()
         val nowMs = System.currentTimeMillis()
-        val estimatedPrice = provider.priceStart
+        val estimatedPrice = (overrideServicePrice ?: provider.priceStart).coerceIn(0L, 50000L)
         val visitingFee = provider.visitingFee
         val platformFee = config.platformFee
         val total = visitingFee + estimatedPrice + platformFee

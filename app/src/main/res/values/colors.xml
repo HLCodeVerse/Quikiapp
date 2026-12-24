@@ -7,4 +7,6 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <color name="quicki_brand_red">#FFE23744</color>
+    <color name="quicki_brand_green">#FF0C831F</color>
 </resources>

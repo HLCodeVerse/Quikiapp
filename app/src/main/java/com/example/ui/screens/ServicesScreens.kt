@@ -57,9 +57,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.core.formatRupees
 import com.example.core.nextBookingDates
+import com.example.core.safeEnum
 import com.example.data.model.AppConfig
 import com.example.data.model.DEFAULT_SERVICE_SLOTS
 import com.example.data.model.PaymentMethod
@@ -67,17 +69,19 @@ import com.example.data.model.Review
 import com.example.data.model.ServiceProvider
 import com.example.data.model.ServiceType
 import com.example.data.model.UiState
+import com.example.data.seed.QuickiSeedData
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ListLoadingSkeleton
+import com.example.ui.components.OfferPill
 import com.example.ui.components.QuickiTopBar
 import com.example.ui.components.RatingBadge
 import com.example.ui.components.StoreVisualTile
 import com.example.ui.components.serviceTypeIcon
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.OfferGold
-import com.example.ui.theme.ServicesPrimary
-import com.example.ui.theme.ServicesTint
+import com.example.ui.theme.GroceryPrimary
+import com.example.ui.theme.GroceryTint
 
 @Composable
 fun ServicesTypesScreen(
@@ -94,6 +98,8 @@ fun ServicesTypesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(ServiceType.entries) { type ->
+                val pkgs = QuickiSeedData.packagesForService(type)
+                val minPrice = pkgs.minOfOrNull { it.price } ?: 199
                 Card(
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = Color.White),
@@ -106,15 +112,21 @@ fun ServicesTypesScreen(
                         .testTag("service_type_${type.name}")
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
-                        Surface(shape = CircleShape, color = ServicesTint, modifier = Modifier.size(48.dp)) {
+                        Surface(shape = CircleShape, color = GroceryTint, modifier = Modifier.size(48.dp)) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(serviceTypeIcon(type), contentDescription = type.label, tint = ServicesPrimary, modifier = Modifier.size(24.dp))
+                                Icon(serviceTypeIcon(type), contentDescription = type.label, tint = GroceryPrimary, modifier = Modifier.size(24.dp))
                             }
                         }
                         Spacer(Modifier.height(12.dp))
                         Text(type.label, style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(4.dp))
                         Text(type.subtitle, style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Starts ${formatRupees(minPrice)} • ${pkgs.size} options",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = GroceryPrimary
+                        )
                     }
                 }
             }
@@ -127,6 +139,7 @@ fun ProvidersListScreen(
     serviceType: ServiceType,
     providersState: UiState<List<ServiceProvider>>,
     onBack: () -> Unit,
+    onOpenPackages: () -> Unit,
     onSelectProvider: (ServiceProvider) -> Unit,
     onRetry: () -> Unit
 ) {
@@ -138,6 +151,7 @@ fun ProvidersListScreen(
             is UiState.Error -> ErrorStateView(providersState.message, onRetry)
             is UiState.Success -> {
                 val filtered = providersState.data.filter { it.serviceType.equals(serviceType.name, ignoreCase = true) }
+                val pkgs = QuickiSeedData.packagesForService(serviceType)
                 if (filtered.isEmpty()) {
                     EmptyStateView(
                         icon = Icons.Filled.HomeRepairService,
@@ -149,6 +163,40 @@ fun ProvidersListScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        if (pkgs.isNotEmpty()) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = GroceryTint,
+                                    border = BorderStroke(1.dp, GroceryPrimary.copy(alpha = 0.28f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .clickable(onClick = onOpenPackages)
+                                        .testTag("providers_rate_card_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Inspect ${serviceType.label} Rate Card",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = GroceryPrimary
+                                            )
+                                            Text(
+                                                text = "${pkgs.size} fixed-price tasks starting ${formatRupees(pkgs.minOf { it.price })}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = accent.textMuted
+                                            )
+                                        }
+                                        OfferPill("PACKAGES")
+                                    }
+                                }
+                            }
+                        }
                         items(filtered, key = { it.id }) { p ->
                             ProviderSummaryCard(provider = p, onClick = { onSelectProvider(p) })
                         }
@@ -169,15 +217,23 @@ fun ProviderDetailAndBookingScreen(
     loadingSlots: Boolean,
     reviewsState: UiState<List<Review>>,
     isCreatingBooking: Boolean,
+    initialPackageId: String? = null,
     onBack: () -> Unit,
     onDateChanged: (String) -> Unit,
-    onBookSlot: (dateKey: String, dateLabel: String, slot: String, notes: String, paymentMethod: PaymentMethod) -> Unit
+    onBookSlot: (dateKey: String, dateLabel: String, slot: String, notes: String, paymentMethod: PaymentMethod, overrideServicePrice: Long?) -> Unit
 ) {
     val accent = LocalQuickiAccent.current
+    val serviceEnum = remember(provider.serviceType) { safeEnum(provider.serviceType, ServiceType.ELECTRICIAN) }
+    val packages = remember(serviceEnum) { QuickiSeedData.packagesForService(serviceEnum) }
+    var selectedPackage by remember(initialPackageId, packages) {
+        mutableStateOf(packages.find { it.id == initialPackageId })
+    }
     val dateOptions = remember { nextBookingDates(7) }
     var selectedDate by remember { mutableStateOf(dateOptions.first()) }
     var selectedSlot by remember { mutableStateOf<String?>(null) }
-    var notes by remember { mutableStateOf("") }
+    var notes by remember(initialPackageId) {
+        mutableStateOf(packages.find { it.id == initialPackageId }?.let { "Task: ${it.name} (${formatRupees(it.price)})" }.orEmpty())
+    }
     var paymentMethod by remember { mutableStateOf(PaymentMethod.CASH_ON_DELIVERY) }
 
     LaunchedEffect(selectedDate.dateKey, provider.id) {
@@ -185,7 +241,8 @@ fun ProviderDetailAndBookingScreen(
         onDateChanged(selectedDate.dateKey)
     }
 
-    val estimatedTotal = provider.priceStart.toInt() + provider.visitingFee.toInt() + config.platformFee.toInt()
+    val serviceCharge = selectedPackage?.price ?: provider.priceStart.toInt()
+    val estimatedTotal = serviceCharge + provider.visitingFee.toInt() + config.platformFee.toInt()
 
     Column(modifier = Modifier.fillMaxSize().background(accent.background)) {
         QuickiTopBar(title = provider.name, subtitle = provider.serviceTypeLabel, onBack = onBack)
@@ -217,7 +274,7 @@ fun ProviderDetailAndBookingScreen(
                                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                         Text(provider.name, style = MaterialTheme.typography.titleLarge)
                                         if (provider.verified) {
-                                            Icon(Icons.Filled.Verified, contentDescription = "Verified", tint = ServicesPrimary, modifier = Modifier.size(18.dp))
+                                            Icon(Icons.Filled.Verified, contentDescription = "Verified", tint = GroceryPrimary, modifier = Modifier.size(18.dp))
                                         }
                                     }
                                     Text("${provider.serviceTypeLabel} • ${provider.experienceYears} years experience", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
@@ -233,13 +290,81 @@ fun ProviderDetailAndBookingScreen(
                             }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 provider.skills.forEach { skill ->
-                                    Surface(color = ServicesTint, shape = RoundedCornerShape(50)) {
+                                    Surface(color = GroceryTint, shape = RoundedCornerShape(50)) {
                                         Text(
                                             text = skill,
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = ServicesPrimary,
+                                            color = GroceryPrimary,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Sub-service / Rate Card Selection
+                if (packages.isNotEmpty()) {
+                    item {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color.White),
+                            border = BorderStroke(1.dp, accent.border),
+                            elevation = CardDefaults.cardElevation(0.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text("Select Service Subcategory / Rate", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                                packages.forEach { pkg ->
+                                    val isSel = selectedPackage?.id == pkg.id
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isSel) GroceryTint else accent.background,
+                                        border = BorderStroke(1.dp, if (isSel) GroceryPrimary else accent.border),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                selectedPackage = if (isSel) null else pkg
+                                                if (!isSel) {
+                                                    notes = "Task: ${pkg.name} (${formatRupees(pkg.price)})"
+                                                }
+                                            }
+                                            .testTag("booking_pkg_${pkg.id}")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = pkg.name,
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                    color = if (isSel) GroceryPrimary else accent.textPrimary
+                                                )
+                                                Text(
+                                                    text = "${pkg.categoryTag} • ${pkg.durationMins} mins",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = accent.textMuted
+                                                )
+                                            }
+                                            Spacer(Modifier.width(8.dp))
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text(
+                                                    text = formatRupees(pkg.price),
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = GroceryPrimary
+                                                )
+                                                if (pkg.mrp > pkg.price) {
+                                                    Text(
+                                                        text = formatRupees(pkg.mrp),
+                                                        style = MaterialTheme.typography.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
+                                                        color = accent.textMuted
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -257,7 +382,7 @@ fun ProviderDetailAndBookingScreen(
                     ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Filled.CalendarToday, contentDescription = null, tint = ServicesPrimary, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.CalendarToday, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
                                 Text("Select Date", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                             }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -265,8 +390,8 @@ fun ProviderDetailAndBookingScreen(
                                     val isSel = selectedDate.dateKey == opt.dateKey
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = if (isSel) ServicesPrimary else accent.background,
-                                        border = BorderStroke(1.dp, if (isSel) ServicesPrimary else accent.border),
+                                        color = if (isSel) GroceryPrimary else accent.background,
+                                        border = BorderStroke(1.dp, if (isSel) GroceryPrimary else accent.border),
                                         modifier = Modifier
                                             .width(68.dp)
                                             .clip(RoundedCornerShape(12.dp))
@@ -297,11 +422,11 @@ fun ProviderDetailAndBookingScreen(
                     ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Icon(Icons.Filled.Schedule, contentDescription = null, tint = ServicesPrimary, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.Schedule, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
                                 Text("Select Time Slot", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                                 if (loadingSlots) {
                                     Spacer(Modifier.width(8.dp))
-                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = ServicesPrimary)
+                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = GroceryPrimary)
                                 }
                             }
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -312,12 +437,12 @@ fun ProviderDetailAndBookingScreen(
                                         shape = RoundedCornerShape(12.dp),
                                         color = when {
                                             isLocked -> accent.background
-                                            isSel -> ServicesPrimary
+                                            isSel -> GroceryPrimary
                                             else -> Color.White
                                         },
                                         border = BorderStroke(1.dp, when {
                                             isLocked -> accent.border
-                                            isSel -> ServicesPrimary
+                                            isSel -> GroceryPrimary
                                             else -> accent.border
                                         }),
                                         modifier = Modifier
@@ -358,7 +483,10 @@ fun ProviderDetailAndBookingScreen(
                         elevation = CardDefaults.cardElevation(0.dp)
                     ) {
                         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            BillRow("Starting Price", formatRupees(provider.priceStart))
+                            BillRow(
+                                label = selectedPackage?.name ?: "Starting Service Charge",
+                                value = formatRupees(serviceCharge)
+                            )
                             BillRow("Visiting Fee", if (provider.visitingFee == 0L) "FREE" else formatRupees(provider.visitingFee))
                             BillRow("Platform Fee", formatRupees(config.platformFee))
                             BillRow("Estimated Total", formatRupees(estimatedTotal), bold = true)
@@ -371,7 +499,7 @@ fun ProviderDetailAndBookingScreen(
                                     RadioButton(
                                         selected = paymentMethod == method,
                                         onClick = { paymentMethod = method },
-                                        colors = RadioButtonDefaults.colors(selectedColor = ServicesPrimary)
+                                        colors = RadioButtonDefaults.colors(selectedColor = GroceryPrimary)
                                     )
                                     Icon(
                                         if (method == PaymentMethod.CASH_ON_DELIVERY) Icons.Filled.Payments else Icons.Filled.QrCode2,
@@ -423,11 +551,11 @@ fun ProviderDetailAndBookingScreen(
                 Button(
                     onClick = {
                         val slot = selectedSlot ?: return@Button
-                        onBookSlot(selectedDate.dateKey, selectedDate.fullLabel, slot, notes, paymentMethod)
+                        onBookSlot(selectedDate.dateKey, selectedDate.fullLabel, slot, notes, paymentMethod, selectedPackage?.price?.toLong())
                     },
                     enabled = !isCreatingBooking && selectedSlot != null && addressText.isNotBlank(),
                     shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ServicesPrimary),
+                    colors = ButtonDefaults.buttonColors(containerColor = GroceryPrimary),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 12.dp)

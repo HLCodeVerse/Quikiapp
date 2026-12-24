@@ -8,7 +8,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-private val inrLocale = Locale("en", "IN")
+private val inrLocale = Locale.forLanguageTag("en-IN")
 
 fun formatRupees(amount: Int): String {
     val nf = NumberFormat.getIntegerInstance(inrLocale)

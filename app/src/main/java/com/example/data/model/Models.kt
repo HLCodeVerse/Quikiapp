@@ -52,7 +52,7 @@ enum class PaymentMethod(val label: String, val subtitle: String) {
 }
 
 enum class ServiceType(val label: String, val subtitle: String, val accentHex: String) {
-    ELECTRICIAN("Electrician", "Wiring, switches, fans & repairs", "#5B4BDB"),
+    ELECTRICIAN("Electrician", "Wiring, switches, fans & repairs", "#E23744"),
     PLUMBER("Plumber", "Leaks, taps, pipes & fittings", "#1D70B8"),
     AC_REPAIR("AC Repair", "Service, gas refill & cooling fix", "#0B8691"),
     SALON("Salon", "Haircut, grooming & spa at home", "#C2407A"),

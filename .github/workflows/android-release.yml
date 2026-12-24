@@ -30,10 +30,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
@@ -48,6 +48,8 @@ jobs:
             echo "::error::Android SDK directory not found at $SDK_DIR"
             exit 1
           fi
+          export ANDROID_HOME="$SDK_DIR"
+          export ANDROID_SDK_ROOT="$SDK_DIR"
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
 
@@ -60,9 +62,10 @@ jobs:
 
           if [[ -n "$SDKMANAGER" ]]; then
             echo "Found sdkmanager at: $SDKMANAGER"
-            (yes || true) | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+            (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null 2>&1 || true
             echo "Ensuring platform-tools and API 37 packages are ready..."
-            "$SDKMANAGER" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || true
+            "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-37" "build-tools;37.0.0" || \
+              "$SDKMANAGER" --sdk_root="$SDK_DIR" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || true
           else
             echo "::warning::sdkmanager not found; relying on preinstalled SDK packages and Gradle auto-install."
           fi
@@ -174,7 +177,7 @@ jobs:
           ls -lh dist/
 
       - name: Upload APK artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: Quicki-${{ steps.version.outputs.tag }}-apk
           path: dist/${{ steps.version.outputs.apk_name }}
@@ -183,7 +186,7 @@ jobs:
       - name: Publish GitHub Release
         id: release
         continue-on-error: true
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Quicki ${{ steps.version.outputs.tag }}

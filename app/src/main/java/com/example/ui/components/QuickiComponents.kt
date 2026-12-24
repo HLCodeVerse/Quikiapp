@@ -89,10 +89,12 @@ import com.example.core.parseHexColor
 import com.example.data.model.AppConfig
 import com.example.data.model.CartState
 import com.example.data.model.ServiceType
+import com.example.ui.theme.GroceryPrimary
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.NonVegRed
 import com.example.ui.theme.OfferGold
 import com.example.ui.theme.OfferGoldText
+import com.example.ui.theme.RatingGreen
 import com.example.ui.theme.VegGreen
 
 @Composable
@@ -127,24 +129,24 @@ fun VegIndicator(veg: Boolean, modifier: Modifier = Modifier, size: Dp = 16.dp) 
 fun RatingBadge(rating: Double, modifier: Modifier = Modifier, compact: Boolean = false) {
     Surface(
         modifier = modifier,
-        color = OfferGold,
-        shape = RoundedCornerShape(50)
+        color = RatingGreen,
+        shape = RoundedCornerShape(6.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = if (compact) 7.dp else 9.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = if (compact) 6.dp else 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
+            Text(
+                text = String.format("%.1f", rating),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                color = Color.White
+            )
             Icon(
                 imageVector = Icons.Filled.Star,
                 contentDescription = null,
-                tint = OfferGoldText,
-                modifier = Modifier.size(12.dp)
-            )
-            Text(
-                text = String.format("%.1f", rating),
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = OfferGoldText
+                tint = Color.White,
+                modifier = Modifier.size(11.dp)
             )
         }
     }
@@ -182,29 +184,31 @@ fun QuantityStepper(
         Surface(
             modifier = modifier
                 .minimumInteractiveComponentSize()
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .clickable(enabled = maxStock > 0, onClick = onAdd)
                 .testTag("${testTagPrefix}_add"),
-            color = if (maxStock > 0) accent.tint else MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(12.dp),
-            border = BorderStroke(1.dp, if (maxStock > 0) accent.primary.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline)
+            color = if (maxStock > 0) Color.White else MaterialTheme.colorScheme.surfaceVariant,
+            shape = RoundedCornerShape(10.dp),
+            shadowElevation = if (maxStock > 0) 2.dp else 0.dp,
+            border = BorderStroke(1.dp, if (maxStock > 0) GroceryPrimary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline)
         ) {
             Box(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = if (maxStock > 0) "ADD" else "OUT",
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                    color = if (maxStock > 0) accent.primary else accent.textMuted
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                    color = if (maxStock > 0) GroceryPrimary else accent.textMuted
                 )
             }
         }
     } else {
         Surface(
             modifier = modifier,
-            color = accent.primary,
-            shape = RoundedCornerShape(12.dp)
+            color = GroceryPrimary,
+            shape = RoundedCornerShape(10.dp),
+            shadowElevation = 2.dp
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -221,7 +225,7 @@ fun QuantityStepper(
                 }
                 Text(
                     text = quantity.toString(),
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
                     color = Color.White
                 )
                 Box(
@@ -250,7 +254,6 @@ fun StickyCartBar(
     onOpenCart: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalQuickiAccent.current
     AnimatedVisibility(
         visible = !cart.empty,
         enter = slideInVertically { it } + fadeIn(),
@@ -264,9 +267,9 @@ fun StickyCartBar(
                 .clip(RoundedCornerShape(16.dp))
                 .clickable(onClick = onOpenCart)
                 .testTag("sticky_cart_bar"),
-            color = accent.primary,
+            color = GroceryPrimary,
             shape = RoundedCornerShape(16.dp),
-            shadowElevation = 6.dp
+            shadowElevation = 8.dp
         ) {
             Row(
                 modifier = Modifier
@@ -278,32 +281,38 @@ fun StickyCartBar(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "${cart.itemCount} item${if (cart.itemCount > 1) "s" else ""} • ${formatRupees(cart.grandTotal(config))}",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
                         color = Color.White
                     )
                     Text(
                         text = cart.storeName,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = Color.White.copy(alpha = 0.88f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    color = Color.White.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text(
-                        text = "View Cart",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                    Icon(
-                        Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = "Open cart",
-                        tint = Color.White,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = "View Cart",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Open cart",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
         }

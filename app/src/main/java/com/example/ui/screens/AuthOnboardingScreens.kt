@@ -81,7 +81,6 @@ import com.example.data.repository.launchInteractiveGoogleSignIn
 import com.example.ui.theme.BackgroundLight
 import com.example.ui.theme.FoodPrimary
 import com.example.ui.theme.GroceryPrimary
-import com.example.ui.theme.ServicesPrimary
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import kotlinx.coroutines.delay
@@ -165,7 +164,7 @@ fun OnboardingScreen(onFinishOnboarding: () -> Unit) {
                 title = "Trusted home pros on tap",
                 subtitle = "Book verified electricians, plumbers, AC experts, salon stylists, cleaners & pandits with slot locking.",
                 badge = "LOCAL SERVICES",
-                accent = ServicesPrimary,
+                accent = GroceryPrimary,
                 imageRes = R.drawable.img_banner_services
             )
         )
@@ -411,7 +410,7 @@ fun GoogleSignInScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillTag("Food", FoodPrimary)
             PillTag("Grocery", GroceryPrimary)
-            PillTag("Services", ServicesPrimary)
+            PillTag("Services", GroceryPrimary)
         }
 
         Spacer(Modifier.height(16.dp))

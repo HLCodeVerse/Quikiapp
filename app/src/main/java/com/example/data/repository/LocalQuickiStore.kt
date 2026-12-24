@@ -29,20 +29,30 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.Date
 import java.util.UUID
 
 /**
- * In-memory local demo store used when a customer signs in via Mobile Number + Dummy OTP
- * without connecting a Google account. Keeps every screen, transaction, stock update,
- * slot lock, review, and 20s demo auto-progression working with zero Firestore errors.
+ * Durable local database store used when signed in with Mobile Number + Dummy OTP.
+ * Persists every profile, address, favourite, order, booking, slot lock, review,
+ * notification, and item stock adjustment atomically to a JSON file in app storage.
  */
 class LocalQuickiStore(
     val uid: String,
     initialPhone: String,
-    initialName: String
+    initialName: String,
+    private val storageDir: File? = null
 ) {
     private val cleanPhone = initialPhone.filter { it.isDigit() }.take(10)
     private val nowTs: () -> Timestamp = { Timestamp.now() }
+    private val ioLock = Any()
+    private val dbFile: File? = storageDir?.let { dir ->
+        val safeName = uid.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+        File(dir, "quicki_local_db_$safeName.json")
+    }
 
     private val _config = MutableStateFlow(
         AppConfig(
@@ -66,7 +76,7 @@ class LocalQuickiStore(
             id = uid,
             uid = uid,
             name = initialName.trim().ifBlank { "Quicki Customer" },
-            email = "Mobile Demo (+91 $cleanPhone)",
+            email = "Mobile (+91 $cleanPhone)",
             phone = cleanPhone,
             profileComplete = false,
             createdAt = nowTs(),
@@ -86,12 +96,18 @@ class LocalQuickiStore(
     private val _reviews = MutableStateFlow<List<Review>>(emptyList())
     private val _notifications = MutableStateFlow<List<AppNotification>>(emptyList())
 
+    init {
+        loadFromDisk()
+    }
+
     fun observeConfig(): Flow<AppConfig> = _config.asStateFlow()
     fun observeUserProfile(): Flow<UserProfile?> = _profile.asStateFlow()
     fun observeAddresses(): Flow<List<Address>> = _addresses.asStateFlow()
     fun observeStores(): Flow<List<Store>> = _stores.asStateFlow()
     fun observeStoreItems(storeId: String): Flow<List<StoreItem>> =
         _itemsByStore.map { it[storeId].orEmpty() }
+    fun observeAllStoreItems(): Flow<List<StoreItem>> =
+        _itemsByStore.map { it.values.flatten() }
     fun observeProviders(): Flow<List<ServiceProvider>> = _providers.asStateFlow()
     fun observeBanners(): Flow<List<Banner>> = _banners.asStateFlow()
     fun observeCoupons(): Flow<List<Coupon>> = _coupons.asStateFlow()
@@ -119,13 +135,14 @@ class LocalQuickiStore(
                 id = uid,
                 uid = uid,
                 name = name.ifBlank { "Quicki Customer" }.take(80),
-                email = "Mobile Demo (+91 ${phone.ifBlank { cleanPhone }})",
+                email = "Mobile (+91 ${phone.ifBlank { cleanPhone }})",
                 phone = phone.ifBlank { cleanPhone }.filter { it.isDigit() }.take(10),
                 profileComplete = false,
                 createdAt = nowTs(),
                 updatedAt = nowTs()
             )
         }
+        saveToDisk()
         return Result.success(Unit)
     }
 
@@ -175,21 +192,26 @@ class LocalQuickiStore(
         }
         addNotification(
             title = "Welcome to Quicki!",
-            body = "Signed in with +91 $cleanPh (Demo OTP). Enjoy food, groceries & home services.",
+            body = "Signed in with +91 $cleanPh. Enjoy food in 25m & groceries in 12m.",
             type = "SYSTEM"
         )
+        saveToDisk()
     }
 
     fun updateProfileBasic(name: String, phone: String): Result<Unit> = runCatching {
-        require(name.trim().length >= 2) { "Name must be at least 2 characters." }
-        require(phone.filter { it.isDigit() }.length >= 10) { "Enter a valid phone number." }
+        val cleanName = name.trim().take(80)
+        val cleanPh = phone.filter { it.isDigit() }.take(10)
+        require(cleanName.length >= 2) { "Name must be at least 2 characters." }
+        require(cleanPh.length >= 10) { "Enter a valid 10-digit phone number." }
         _profile.update { current ->
-            current?.copy(
-                name = name.trim().take(80),
-                phone = phone.filter { it.isDigit() }.take(10),
+            (current ?: UserProfile(id = uid, uid = uid, profileComplete = true)).copy(
+                name = cleanName,
+                phone = cleanPh,
+                email = "Mobile (+91 $cleanPh)",
                 updatedAt = nowTs()
             )
         }
+        saveToDisk()
     }
 
     fun saveAddress(
@@ -211,6 +233,7 @@ class LocalQuickiStore(
 
         val id = addressId?.takeIf { it.isNotBlank() } ?: "addr_${UUID.randomUUID().toString().take(8)}"
         val existing = _addresses.value.find { it.id == id }
+        val shouldDefault = makeDefault || _addresses.value.isEmpty()
         val updatedAddr = Address(
             id = id,
             label = validLabel,
@@ -218,7 +241,7 @@ class LocalQuickiStore(
             landmark = landmark.trim().ifBlank { null },
             city = cleanCity,
             pincode = cleanPin,
-            defaultAddress = makeDefault || _addresses.value.isEmpty(),
+            defaultAddress = shouldDefault,
             createdAt = existing?.createdAt ?: nowTs(),
             updatedAt = nowTs()
         )
@@ -237,28 +260,51 @@ class LocalQuickiStore(
                 )
             }
         }
+        saveToDisk()
     }
 
     fun deleteAddress(addressId: String): Result<Unit> {
-        _addresses.update { it.filterNot { addr -> addr.id == addressId } }
+        val wasDefault = _addresses.value.find { it.id == addressId }?.defaultAddress == true ||
+            _profile.value?.defaultAddressId == addressId
+        val remaining = _addresses.value.filterNot { it.id == addressId }
+        val nextDefault = if (wasDefault) remaining.firstOrNull() else remaining.find { it.defaultAddress }
+        val updatedRemaining = remaining.map { addr ->
+            if (nextDefault != null && addr.id == nextDefault.id) addr.copy(defaultAddress = true)
+            else addr
+        }
+        _addresses.value = updatedRemaining
+        if (wasDefault) {
+            _profile.update {
+                it?.copy(
+                    defaultAddressId = nextDefault?.id,
+                    defaultAddressText = nextDefault?.formattedLine,
+                    updatedAt = nowTs()
+                )
+            }
+        }
+        saveToDisk()
         return Result.success(Unit)
     }
 
     fun toggleFavoriteStore(storeId: String): Result<Unit> {
         _profile.update { current ->
-            val list = current?.favoriteStoreIds.orEmpty()
+            val base = current ?: UserProfile(id = uid, uid = uid, profileComplete = true)
+            val list = base.favoriteStoreIds
             val updated = if (storeId in list) list - storeId else (list + storeId).takeLast(50)
-            current?.copy(favoriteStoreIds = updated, updatedAt = nowTs())
+            base.copy(favoriteStoreIds = updated, updatedAt = nowTs())
         }
+        saveToDisk()
         return Result.success(Unit)
     }
 
     fun toggleFavoriteItem(itemKey: String): Result<Unit> {
         _profile.update { current ->
-            val list = current?.favoriteItemKeys.orEmpty()
+            val base = current ?: UserProfile(id = uid, uid = uid, profileComplete = true)
+            val list = base.favoriteItemKeys
             val updated = if (itemKey in list) list - itemKey else (list + itemKey).takeLast(100)
-            current?.copy(favoriteItemKeys = updated, updatedAt = nowTs())
+            base.copy(favoriteItemKeys = updated, updatedAt = nowTs())
         }
+        saveToDisk()
         return Result.success(Unit)
     }
 
@@ -266,6 +312,7 @@ class LocalQuickiStore(
         _notifications.update { list ->
             list.map { if (it.id == notificationId) it.copy(read = true, updatedAt = nowTs()) else it }
         }
+        saveToDisk()
         return Result.success(Unit)
     }
 
@@ -349,6 +396,7 @@ class LocalQuickiStore(
             type = "ORDER",
             referenceId = orderId
         )
+        saveToDisk()
         orderId
     }
 
@@ -357,7 +405,6 @@ class LocalQuickiStore(
         if (current.status != OrderStatus.PLACED.name) {
             throw IllegalStateException("Orders can only be cancelled while status is Placed.")
         }
-        // Restore stock
         val restoreByItem = current.items.groupBy { it.itemId }.mapValues { (_, list) -> list.sumOf { it.quantity } }
         _itemsByStore.update { map ->
             val storeItems = map[current.storeId].orEmpty().map { item ->
@@ -383,6 +430,7 @@ class LocalQuickiStore(
             type = "ORDER",
             referenceId = order.id
         )
+        saveToDisk()
     }
 
     fun advanceOrderDemoStatus(order: Order, nextStatus: OrderStatus): Result<Unit> {
@@ -405,6 +453,7 @@ class LocalQuickiStore(
                 } else it
             }
         }
+        saveToDisk()
         return Result.success(Unit)
     }
 
@@ -424,7 +473,8 @@ class LocalQuickiStore(
         addressText: String,
         notes: String,
         paymentMethod: PaymentMethod,
-        config: AppConfig
+        config: AppConfig,
+        overrideServicePrice: Long? = null
     ): Result<String> = runCatching {
         require(addressText.trim().length >= 4) { "Select a service address." }
         val slotKey = safeSlotKey(slot)
@@ -435,7 +485,8 @@ class LocalQuickiStore(
         val bookingId = "book_${UUID.randomUUID().toString().take(8)}"
         val otp = generateOtp4()
         val nowMs = System.currentTimeMillis()
-        val total = provider.visitingFee + provider.priceStart + config.platformFee
+        val estimatedPrice = (overrideServicePrice ?: provider.priceStart).coerceIn(0L, 50000L)
+        val total = provider.visitingFee + estimatedPrice + config.platformFee
 
         _slotLocks.update {
             it + (lockId to SlotLock(
@@ -464,7 +515,7 @@ class LocalQuickiStore(
             addressText = addressText.trim().take(350),
             notes = notes.trim().ifBlank { null },
             visitingFee = provider.visitingFee,
-            estimatedPrice = provider.priceStart,
+            estimatedPrice = estimatedPrice,
             platformFee = config.platformFee,
             total = total,
             paymentMethod = paymentMethod.name,
@@ -482,6 +533,7 @@ class LocalQuickiStore(
             type = "BOOKING",
             referenceId = bookingId
         )
+        saveToDisk()
         bookingId
     }
 
@@ -511,6 +563,7 @@ class LocalQuickiStore(
             type = "BOOKING",
             referenceId = booking.id
         )
+        saveToDisk()
     }
 
     fun advanceBookingDemoStatus(booking: Booking, nextStatus: BookingStatus): Result<Unit> {
@@ -525,6 +578,7 @@ class LocalQuickiStore(
                 } else it
             }
         }
+        saveToDisk()
         return Result.success(Unit)
     }
 
@@ -561,6 +615,7 @@ class LocalQuickiStore(
                 list.map { if (it.id == sourceId) it.copy(reviewed = true, userRating = safeRating, updatedAt = nowTs()) else it }
             }
         }
+        saveToDisk()
         return Result.success(Unit)
     }
 
@@ -570,6 +625,7 @@ class LocalQuickiStore(
         _providers.value = seedProviders()
         _banners.value = seedBanners()
         _coupons.value = seedCoupons()
+        saveToDisk()
         return Result.success(Unit)
     }
 
@@ -581,6 +637,9 @@ class LocalQuickiStore(
         _reviews.value = emptyList()
         _notifications.value = emptyList()
         _profile.value = null
+        synchronized(ioLock) {
+            runCatching { dbFile?.delete() }
+        }
         return Result.success(Unit)
     }
 
@@ -597,6 +656,363 @@ class LocalQuickiStore(
             updatedAt = nowTs()
         )
         _notifications.update { listOf(notif) + it }
+    }
+
+    // --- Atomic JSON Disk Persistence ---
+
+    private fun tsToMs(ts: Timestamp?): Long = ts?.toDate()?.time ?: System.currentTimeMillis()
+    private fun msToTs(ms: Long): Timestamp = Timestamp(Date(ms))
+
+    private fun saveToDisk() {
+        val target = dbFile ?: return
+        synchronized(ioLock) {
+            runCatching {
+                val root = JSONObject()
+                _profile.value?.let { p ->
+                    root.put("profile", JSONObject().apply {
+                        put("id", p.id)
+                        put("uid", p.uid)
+                        put("name", p.name)
+                        put("email", p.email)
+                        put("phone", p.phone)
+                        put("profileComplete", p.profileComplete)
+                        put("defaultAddressId", p.defaultAddressId ?: "")
+                        put("defaultAddressText", p.defaultAddressText ?: "")
+                        put("favoriteStoreIds", JSONArray(p.favoriteStoreIds))
+                        put("favoriteItemKeys", JSONArray(p.favoriteItemKeys))
+                        put("createdAtMs", tsToMs(p.createdAt))
+                        put("updatedAtMs", tsToMs(p.updatedAt))
+                    })
+                }
+                root.put("addresses", JSONArray().apply {
+                    _addresses.value.forEach { a ->
+                        put(JSONObject().apply {
+                            put("id", a.id)
+                            put("label", a.label)
+                            put("fullAddress", a.fullAddress)
+                            put("landmark", a.landmark ?: "")
+                            put("city", a.city)
+                            put("pincode", a.pincode)
+                            put("defaultAddress", a.defaultAddress)
+                            put("createdAtMs", tsToMs(a.createdAt))
+                            put("updatedAtMs", tsToMs(a.updatedAt))
+                        })
+                    }
+                })
+                root.put("orders", JSONArray().apply {
+                    _orders.value.forEach { o ->
+                        put(JSONObject().apply {
+                            put("id", o.id)
+                            put("userId", o.userId)
+                            put("storeId", o.storeId)
+                            put("storeName", o.storeName)
+                            put("vertical", o.vertical)
+                            put("items", JSONArray().apply {
+                                o.items.forEach { li ->
+                                    put(JSONObject().apply {
+                                        put("itemId", li.itemId)
+                                        put("name", li.name)
+                                        put("quantity", li.quantity)
+                                        put("unitPrice", li.unitPrice)
+                                        put("addOnTotal", li.addOnTotal)
+                                        put("addOnNames", JSONArray(li.addOnNames))
+                                        put("veg", li.veg)
+                                        put("unitLabel", li.unitLabel)
+                                    })
+                                }
+                            })
+                            put("subtotal", o.subtotal)
+                            put("deliveryFee", o.deliveryFee)
+                            put("platformFee", o.platformFee)
+                            put("discount", o.discount)
+                            put("couponCode", o.couponCode ?: "")
+                            put("total", o.total)
+                            put("addressText", o.addressText)
+                            put("paymentMethod", o.paymentMethod)
+                            put("status", o.status)
+                            put("deliveryOtp", o.deliveryOtp)
+                            put("etaMinutes", o.etaMinutes)
+                            put("statusChangedAtMs", o.statusChangedAtMs)
+                            put("reviewed", o.reviewed)
+                            o.userRating?.let { put("userRating", it) }
+                            put("createdAtMs", tsToMs(o.createdAt))
+                            put("updatedAtMs", tsToMs(o.updatedAt))
+                        })
+                    }
+                })
+                root.put("bookings", JSONArray().apply {
+                    _bookings.value.forEach { b ->
+                        put(JSONObject().apply {
+                            put("id", b.id)
+                            put("userId", b.userId)
+                            put("providerId", b.providerId)
+                            put("providerName", b.providerName)
+                            put("serviceType", b.serviceType)
+                            put("serviceTypeLabel", b.serviceTypeLabel)
+                            put("dateKey", b.dateKey)
+                            put("dateLabel", b.dateLabel)
+                            put("slot", b.slot)
+                            put("slotKey", b.slotKey)
+                            put("slotLockId", b.slotLockId)
+                            put("addressText", b.addressText)
+                            put("notes", b.notes ?: "")
+                            put("visitingFee", b.visitingFee)
+                            put("estimatedPrice", b.estimatedPrice)
+                            put("platformFee", b.platformFee)
+                            put("total", b.total)
+                            put("paymentMethod", b.paymentMethod)
+                            put("status", b.status)
+                            put("otp", b.otp)
+                            put("statusChangedAtMs", b.statusChangedAtMs)
+                            put("reviewed", b.reviewed)
+                            b.userRating?.let { put("userRating", it) }
+                            put("createdAtMs", tsToMs(b.createdAt))
+                            put("updatedAtMs", tsToMs(b.updatedAt))
+                        })
+                    }
+                })
+                root.put("slotLocks", JSONArray().apply {
+                    _slotLocks.value.values.forEach { s ->
+                        put(JSONObject().apply {
+                            put("id", s.id)
+                            put("userId", s.userId)
+                            put("providerId", s.providerId)
+                            put("dateKey", s.dateKey)
+                            put("slot", s.slot)
+                            put("bookingId", s.bookingId)
+                            put("locked", s.locked)
+                            put("updatedAtMs", tsToMs(s.updatedAt))
+                        })
+                    }
+                })
+                root.put("reviews", JSONArray().apply {
+                    _reviews.value.forEach { r ->
+                        put(JSONObject().apply {
+                            put("id", r.id)
+                            put("userId", r.userId)
+                            put("userName", r.userName)
+                            put("targetId", r.targetId)
+                            put("targetName", r.targetName)
+                            put("targetType", r.targetType)
+                            put("sourceId", r.sourceId)
+                            put("rating", r.rating)
+                            put("comment", r.comment ?: "")
+                            put("published", r.published)
+                            put("createdAtMs", tsToMs(r.createdAt))
+                        })
+                    }
+                })
+                root.put("notifications", JSONArray().apply {
+                    _notifications.value.forEach { n ->
+                        put(JSONObject().apply {
+                            put("id", n.id)
+                            put("userId", n.userId)
+                            put("title", n.title)
+                            put("body", n.body)
+                            put("type", n.type)
+                            put("referenceId", n.referenceId ?: "")
+                            put("read", n.read)
+                            put("createdAtMs", tsToMs(n.createdAt))
+                            put("updatedAtMs", tsToMs(n.updatedAt))
+                        })
+                    }
+                })
+                val stockObj = JSONObject()
+                _itemsByStore.value.forEach { (storeId, items) ->
+                    items.forEach { item ->
+                        stockObj.put("${storeId}|${item.id}", item.stock)
+                    }
+                }
+                root.put("itemStocks", stockObj)
+
+                val tmp = File(target.parentFile, "${target.name}.tmp")
+                tmp.writeText(root.toString())
+                if (target.exists()) target.delete()
+                tmp.renameTo(target)
+            }
+        }
+    }
+
+    private fun loadFromDisk() {
+        val target = dbFile ?: return
+        if (!target.exists()) return
+        synchronized(ioLock) {
+            runCatching {
+                val root = JSONObject(target.readText())
+                root.optJSONObject("profile")?.let { p ->
+                    val favStoresArr = p.optJSONArray("favoriteStoreIds") ?: JSONArray()
+                    val favItemsArr = p.optJSONArray("favoriteItemKeys") ?: JSONArray()
+                    _profile.value = UserProfile(
+                        id = p.optString("id", uid),
+                        uid = p.optString("uid", uid),
+                        name = p.optString("name", "Quicki Customer"),
+                        email = p.optString("email", "Mobile (+91 $cleanPhone)"),
+                        phone = p.optString("phone", cleanPhone),
+                        profileComplete = p.optBoolean("profileComplete", false),
+                        defaultAddressId = p.optString("defaultAddressId").takeIf { it.isNotBlank() },
+                        defaultAddressText = p.optString("defaultAddressText").takeIf { it.isNotBlank() },
+                        favoriteStoreIds = List(favStoresArr.length()) { favStoresArr.optString(it) },
+                        favoriteItemKeys = List(favItemsArr.length()) { favItemsArr.optString(it) },
+                        createdAt = msToTs(p.optLong("createdAtMs", System.currentTimeMillis())),
+                        updatedAt = msToTs(p.optLong("updatedAtMs", System.currentTimeMillis()))
+                    )
+                }
+                root.optJSONArray("addresses")?.let { arr ->
+                    _addresses.value = List(arr.length()) { i ->
+                        val a = arr.getJSONObject(i)
+                        Address(
+                            id = a.getString("id"),
+                            label = a.optString("label", "Home"),
+                            fullAddress = a.optString("fullAddress", ""),
+                            landmark = a.optString("landmark").takeIf { it.isNotBlank() },
+                            city = a.optString("city", ""),
+                            pincode = a.optString("pincode", ""),
+                            defaultAddress = a.optBoolean("defaultAddress", false),
+                            createdAt = msToTs(a.optLong("createdAtMs", System.currentTimeMillis())),
+                            updatedAt = msToTs(a.optLong("updatedAtMs", System.currentTimeMillis()))
+                        )
+                    }
+                }
+                root.optJSONArray("orders")?.let { arr ->
+                    _orders.value = List(arr.length()) { i ->
+                        val o = arr.getJSONObject(i)
+                        val liArr = o.optJSONArray("items") ?: JSONArray()
+                        val lines = List(liArr.length()) { idx ->
+                            val li = liArr.getJSONObject(idx)
+                            val aNames = li.optJSONArray("addOnNames") ?: JSONArray()
+                            OrderLineItem(
+                                itemId = li.optString("itemId"),
+                                name = li.optString("name"),
+                                quantity = li.optLong("quantity", 1L),
+                                unitPrice = li.optLong("unitPrice", 0L),
+                                addOnTotal = li.optLong("addOnTotal", 0L),
+                                addOnNames = List(aNames.length()) { aIdx -> aNames.optString(aIdx) },
+                                veg = li.optBoolean("veg", true),
+                                unitLabel = li.optString("unitLabel", "")
+                            )
+                        }
+                        Order(
+                            id = o.getString("id"),
+                            userId = o.optString("userId", uid),
+                            storeId = o.optString("storeId"),
+                            storeName = o.optString("storeName"),
+                            vertical = o.optString("vertical", "FOOD"),
+                            items = lines,
+                            subtotal = o.optLong("subtotal", 0L),
+                            deliveryFee = o.optLong("deliveryFee", 0L),
+                            platformFee = o.optLong("platformFee", 0L),
+                            discount = o.optLong("discount", 0L),
+                            couponCode = o.optString("couponCode").takeIf { it.isNotBlank() },
+                            total = o.optLong("total", 0L),
+                            addressText = o.optString("addressText"),
+                            paymentMethod = o.optString("paymentMethod", PaymentMethod.CASH_ON_DELIVERY.name),
+                            status = o.optString("status", OrderStatus.PLACED.name),
+                            deliveryOtp = o.optString("deliveryOtp", "0000"),
+                            etaMinutes = o.optLong("etaMinutes", 25L),
+                            statusChangedAtMs = o.optLong("statusChangedAtMs", 0L),
+                            reviewed = o.optBoolean("reviewed", false),
+                            userRating = if (o.has("userRating")) o.optLong("userRating") else null,
+                            createdAt = msToTs(o.optLong("createdAtMs", System.currentTimeMillis())),
+                            updatedAt = msToTs(o.optLong("updatedAtMs", System.currentTimeMillis()))
+                        )
+                    }
+                }
+                root.optJSONArray("bookings")?.let { arr ->
+                    _bookings.value = List(arr.length()) { i ->
+                        val b = arr.getJSONObject(i)
+                        Booking(
+                            id = b.getString("id"),
+                            userId = b.optString("userId", uid),
+                            providerId = b.optString("providerId"),
+                            providerName = b.optString("providerName"),
+                            serviceType = b.optString("serviceType"),
+                            serviceTypeLabel = b.optString("serviceTypeLabel"),
+                            dateKey = b.optString("dateKey"),
+                            dateLabel = b.optString("dateLabel"),
+                            slot = b.optString("slot"),
+                            slotKey = b.optString("slotKey"),
+                            slotLockId = b.optString("slotLockId"),
+                            addressText = b.optString("addressText"),
+                            notes = b.optString("notes").takeIf { it.isNotBlank() },
+                            visitingFee = b.optLong("visitingFee", 0L),
+                            estimatedPrice = b.optLong("estimatedPrice", 0L),
+                            platformFee = b.optLong("platformFee", 0L),
+                            total = b.optLong("total", 0L),
+                            paymentMethod = b.optString("paymentMethod", PaymentMethod.CASH_ON_DELIVERY.name),
+                            status = b.optString("status", BookingStatus.REQUESTED.name),
+                            otp = b.optString("otp", "0000"),
+                            statusChangedAtMs = b.optLong("statusChangedAtMs", 0L),
+                            reviewed = b.optBoolean("reviewed", false),
+                            userRating = if (b.has("userRating")) b.optLong("userRating") else null,
+                            createdAt = msToTs(b.optLong("createdAtMs", System.currentTimeMillis())),
+                            updatedAt = msToTs(b.optLong("updatedAtMs", System.currentTimeMillis()))
+                        )
+                    }
+                }
+                root.optJSONArray("slotLocks")?.let { arr ->
+                    val map = mutableMapOf<String, SlotLock>()
+                    for (i in 0 until arr.length()) {
+                        val s = arr.getJSONObject(i)
+                        val id = s.getString("id")
+                        map[id] = SlotLock(
+                            id = id,
+                            userId = s.optString("userId", uid),
+                            providerId = s.optString("providerId"),
+                            dateKey = s.optString("dateKey"),
+                            slot = s.optString("slot"),
+                            bookingId = s.optString("bookingId"),
+                            locked = s.optBoolean("locked", false),
+                            updatedAt = msToTs(s.optLong("updatedAtMs", System.currentTimeMillis()))
+                        )
+                    }
+                    _slotLocks.value = map
+                }
+                root.optJSONArray("reviews")?.let { arr ->
+                    _reviews.value = List(arr.length()) { i ->
+                        val r = arr.getJSONObject(i)
+                        Review(
+                            id = r.getString("id"),
+                            userId = r.optString("userId", uid),
+                            userName = r.optString("userName"),
+                            targetId = r.optString("targetId"),
+                            targetName = r.optString("targetName"),
+                            targetType = r.optString("targetType"),
+                            sourceId = r.optString("sourceId"),
+                            rating = r.optLong("rating", 5L),
+                            comment = r.optString("comment").takeIf { it.isNotBlank() },
+                            published = r.optBoolean("published", true),
+                            createdAt = msToTs(r.optLong("createdAtMs", System.currentTimeMillis()))
+                        )
+                    }
+                }
+                root.optJSONArray("notifications")?.let { arr ->
+                    _notifications.value = List(arr.length()) { i ->
+                        val n = arr.getJSONObject(i)
+                        AppNotification(
+                            id = n.getString("id"),
+                            userId = n.optString("userId", uid),
+                            title = n.optString("title"),
+                            body = n.optString("body"),
+                            type = n.optString("type", "SYSTEM"),
+                            referenceId = n.optString("referenceId").takeIf { it.isNotBlank() },
+                            read = n.optBoolean("read", false),
+                            createdAt = msToTs(n.optLong("createdAtMs", System.currentTimeMillis())),
+                            updatedAt = msToTs(n.optLong("updatedAtMs", System.currentTimeMillis()))
+                        )
+                    }
+                }
+                root.optJSONObject("itemStocks")?.let { stocks ->
+                    _itemsByStore.update { currentMap ->
+                        currentMap.mapValues { (storeId, items) ->
+                            items.map { item ->
+                                val key = "${storeId}|${item.id}"
+                                if (stocks.has(key)) item.copy(stock = stocks.optLong(key, item.stock)) else item
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     private fun seedStores(): List<Store> = QuickiSeedData.stores.map { s ->

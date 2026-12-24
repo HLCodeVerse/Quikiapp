@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -60,7 +61,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import com.example.core.formatRupees
 import com.example.data.model.AppConfig
 import com.example.data.model.CartState
@@ -101,7 +109,11 @@ fun RestaurantMenuScreen(
 ) {
     val accent = LocalQuickiAccent.current
     var vegOnlyFilter by remember { mutableStateOf(false) }
+    var selectedMenuCat by remember { mutableStateOf("All") }
     var selectedItemForSheet by remember { mutableStateOf<StoreItem?>(null) }
+    var showMenuSheet by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val favStores = userProfile?.favoriteStoreIds.orEmpty()
     val favItems = userProfile?.favoriteItemKeys.orEmpty()
 
@@ -123,27 +135,29 @@ fun RestaurantMenuScreen(
             )
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(bottom = 110.dp)
+                contentPadding = PaddingValues(bottom = 136.dp)
             ) {
                 item {
                     Surface(
                         color = Color.White,
-                        shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+                        shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+                        shadowElevation = 2.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 RatingBadge(store.rating)
-                                Text("(${store.reviewCount} reviews)", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                                Text("(${store.reviewCount} ratings)", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Icon(Icons.Filled.AccessTime, contentDescription = null, modifier = Modifier.size(14.dp), tint = accent.textMuted)
-                                    Text("${store.etaMinutes} mins", style = MaterialTheme.typography.labelSmall)
+                                    Icon(Icons.Filled.AccessTime, contentDescription = null, modifier = Modifier.size(14.dp), tint = GroceryPrimary)
+                                    Text("${store.etaMinutes} mins", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
                                 }
-                                Text("• ${store.distanceKm} km", style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
+                                Text("• ${formatRupees(store.costForTwo)} for two", style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
                             }
                             if (!store.offerBadge.isNullOrBlank()) {
                                 Spacer(Modifier.height(10.dp))
@@ -154,11 +168,11 @@ fun RestaurantMenuScreen(
                                 FilterChip(
                                     selected = vegOnlyFilter,
                                     onClick = { vegOnlyFilter = !vegOnlyFilter },
-                                    label = { Text("Veg Only") },
+                                    label = { Text("Veg Only", fontWeight = FontWeight.Bold) },
                                     leadingIcon = { VegIndicator(veg = true, size = 14.dp) },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = Color(0xFFEAF7F0),
-                                        selectedLabelColor = Color(0xFF0B7A43)
+                                        selectedContainerColor = Color(0xFFE9F8ED),
+                                        selectedLabelColor = GroceryPrimary
                                     ),
                                     modifier = Modifier.testTag("menu_veg_filter")
                                 )
@@ -170,6 +184,32 @@ fun RestaurantMenuScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
+                            val menuCategories = remember(itemsState) {
+                                listOf("All") + ((itemsState as? UiState.Success)?.data.orEmpty().map { it.category }.distinct())
+                            }
+                            if (menuCategories.size > 2) {
+                                Spacer(Modifier.height(8.dp))
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(menuCategories) { cat ->
+                                        val isSel = selectedMenuCat == cat
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = if (isSel) accent.primary else accent.background,
+                                            border = BorderStroke(1.dp, if (isSel) accent.primary else accent.border),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .clickable { selectedMenuCat = cat }
+                                        ) {
+                                            Text(
+                                                text = cat,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = if (isSel) Color.White else accent.textPrimary,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     Spacer(Modifier.height(10.dp))
@@ -179,13 +219,15 @@ fun RestaurantMenuScreen(
                     is UiState.Loading -> item { ListLoadingSkeleton(4) }
                     is UiState.Error -> item { ErrorStateView(itemsState.message, onRetry) }
                     is UiState.Success -> {
-                        val filtered = itemsState.data.filter { !vegOnlyFilter || it.veg }
+                        val filtered = itemsState.data
+                            .filter { !vegOnlyFilter || it.veg }
+                            .filter { selectedMenuCat == "All" || it.category == selectedMenuCat }
                         if (filtered.isEmpty()) {
                             item {
                                 EmptyStateView(
                                     icon = Icons.Filled.RestaurantMenu,
                                     title = "No dishes match",
-                                    subtitle = "Turn off Veg Only filter to explore all dishes."
+                                    subtitle = "Turn off Veg Only filter or select All categories to explore dishes."
                                 )
                             }
                         } else {
@@ -194,7 +236,7 @@ fun RestaurantMenuScreen(
                                 item(key = "cat_$category") {
                                     Text(
                                         text = "$category (${list.size})",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                                     )
                                 }
@@ -221,12 +263,90 @@ fun RestaurantMenuScreen(
             }
         }
 
+        // Swiggy-style floating dark MENU quick-jump pill
+        val categoryCounts = remember(itemsState, vegOnlyFilter) {
+            (itemsState as? UiState.Success)?.data.orEmpty()
+                .filter { !vegOnlyFilter || it.veg }
+                .groupBy { it.category }
+                .mapValues { it.value.size }
+        }
+        if (categoryCounts.size > 1) {
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color(0xFF181A1F),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 16.dp, bottom = if (cart.empty) 20.dp else 86.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable { showMenuSheet = true }
+                    .testTag("menu_jump_fab")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = "Menu categories", tint = Color.White, modifier = Modifier.size(16.dp))
+                    Text("MENU", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold), color = Color.White)
+                }
+            }
+        }
+
         StickyCartBar(
             cart = cart,
             config = config,
             onOpenCart = onOpenCart,
             modifier = Modifier.align(Alignment.BottomCenter)
         )
+    }
+
+    if (showMenuSheet) {
+        val cats = (itemsState as? UiState.Success)?.data.orEmpty()
+            .filter { !vegOnlyFilter || it.veg }
+            .groupBy { it.category }
+        ModalBottomSheet(
+            onDismissRequest = { showMenuSheet = false },
+            containerColor = Color.White
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                Text("Menu Categories", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold))
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            selectedMenuCat = "All"
+                            showMenuSheet = false
+                            scope.launch { listState.animateScrollToItem(0) }
+                        }
+                        .padding(vertical = 12.dp, horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("All Dishes", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = FoodPrimary)
+                    Text("${cats.values.sumOf { it.size }}", style = MaterialTheme.typography.labelLarge, color = accent.textMuted)
+                }
+                cats.forEach { (cat, list) ->
+                    HorizontalDivider(color = accent.border)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                selectedMenuCat = cat
+                                showMenuSheet = false
+                            }
+                            .padding(vertical = 12.dp, horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(cat, style = MaterialTheme.typography.titleSmall)
+                        Text("${list.size}", style = MaterialTheme.typography.labelLarge, color = accent.textMuted)
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+            }
+        }
     }
 
     selectedItemForSheet?.let { dish ->
@@ -317,14 +437,17 @@ private fun DishRowCard(
                     Text("Customisable", style = MaterialTheme.typography.labelSmall, color = accent.primary)
                 }
             }
-            Spacer(Modifier.width(10.dp))
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(modifier = Modifier.size(80.dp)) {
+            Spacer(Modifier.width(12.dp))
+            Box(
+                modifier = Modifier.width(104.dp).padding(bottom = 14.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Box(modifier = Modifier.size(96.dp)) {
                     StoreVisualTile(
                         imageKey = item.imageKey ?: "food_curry",
-                        accentHex = if (item.veg) "#0B7A43" else "#D93A24",
-                        iconSize = 28.dp,
-                        cornerRadius = 12.dp,
+                        accentHex = if (item.veg) "#0C831F" else "#E23744",
+                        iconSize = 32.dp,
+                        cornerRadius = 16.dp,
                         modifier = Modifier.fillMaxSize()
                     )
                     IconButton(
@@ -339,13 +462,15 @@ private fun DishRowCard(
                         )
                     }
                 }
-                Spacer(Modifier.height(6.dp))
                 QuantityStepper(
                     quantity = qtyInCart,
                     maxStock = item.stock.toInt(),
                     onAdd = onAdd,
                     onRemove = onDecrement,
-                    testTagPrefix = "item_${item.id}"
+                    testTagPrefix = "item_${item.id}",
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .offset(y = 14.dp)
                 )
             }
         }
@@ -687,37 +812,115 @@ fun ItemDetailAndAddOnSheet(
 @Composable
 fun FavouritesScreen(
     storesState: UiState<List<Store>>,
+    allItemsState: UiState<List<StoreItem>>,
+    cart: CartState,
+    config: AppConfig,
     userProfile: UserProfile?,
     onBack: () -> Unit,
     onOpenStore: (Store) -> Unit,
-    onToggleFavoriteStore: (String) -> Unit
+    onOpenCart: () -> Unit,
+    onAddItem: (Store, StoreItem, List<ItemAddOn>, Int) -> Unit,
+    onDecrementItem: (String) -> Unit,
+    onToggleFavoriteStore: (String) -> Unit,
+    onToggleFavoriteItem: (String) -> Unit
 ) {
     val accent = LocalQuickiAccent.current
     val favIds = userProfile?.favoriteStoreIds.orEmpty()
-    val stores = (storesState as? UiState.Success)?.data.orEmpty().filter { it.id in favIds }
+    val favItemKeys = userProfile?.favoriteItemKeys.orEmpty()
+    val allStores = (storesState as? UiState.Success)?.data.orEmpty()
+    val storeMap = remember(allStores) { allStores.associateBy { it.id } }
+    val favStores = allStores.filter { it.id in favIds }
+    val favItems = (allItemsState as? UiState.Success)?.data.orEmpty()
+        .filter { it.favoriteKey in favItemKeys }
+    var detailPair by remember { mutableStateOf<Pair<Store, StoreItem>?>(null) }
 
-    Column(modifier = Modifier.fillMaxSize().background(accent.background)) {
-        QuickiTopBar(title = "Favourites", subtitle = "${stores.size} saved places", onBack = onBack)
-        if (stores.isEmpty()) {
-            EmptyStateView(
-                icon = Icons.Filled.FavoriteBorder,
-                title = "No favourites yet",
-                subtitle = "Tap the heart on any restaurant or grocery store to save it here."
+    Box(modifier = Modifier.fillMaxSize().background(accent.background)) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            QuickiTopBar(
+                title = "Favourites",
+                subtitle = "${favStores.size} places • ${favItems.size} items saved",
+                onBack = onBack
             )
-        } else {
-            LazyColumn(
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(stores, key = { it.id }) { store ->
-                    StoreSummaryCard(
-                        store = store,
-                        isFavorite = true,
-                        onToggleFavorite = { onToggleFavoriteStore(store.id) },
-                        onClick = { onOpenStore(store) }
-                    )
+            if (favStores.isEmpty() && favItems.isEmpty()) {
+                EmptyStateView(
+                    icon = Icons.Filled.FavoriteBorder,
+                    title = "No favourites yet",
+                    subtitle = "Tap the heart on any restaurant, grocery store, dish, or product to save it here."
+                )
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 110.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (favItems.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "Saved Dishes & Groceries (${favItems.size})",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textMuted
+                            )
+                        }
+                        items(favItems, key = { "fav_item_${it.favoriteKey}" }) { item ->
+                            val store = storeMap[item.storeId]
+                            val qty = cart.items.filter { it.itemId == item.id }.sumOf { it.quantity }
+                            CatalogItemRowCard(
+                                item = item,
+                                store = store,
+                                qtyInCart = qty,
+                                isFav = true,
+                                onToggleFav = { onToggleFavoriteItem(item.favoriteKey) },
+                                onOpenDetail = { if (store != null) detailPair = store to item },
+                                onOpenStore = { if (store != null) onOpenStore(store) },
+                                onAdd = {
+                                    if (store != null) {
+                                        if (item.addOns.isNotEmpty()) detailPair = store to item
+                                        else onAddItem(store, item, emptyList(), 1)
+                                    }
+                                },
+                                onDecrement = { onDecrementItem(item.id) }
+                            )
+                        }
+                    }
+                    if (favStores.isNotEmpty()) {
+                        item {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Saved Stores & Restaurants (${favStores.size})",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textMuted
+                            )
+                        }
+                        items(favStores, key = { it.id }) { store ->
+                            StoreSummaryCard(
+                                store = store,
+                                isFavorite = true,
+                                onToggleFavorite = { onToggleFavoriteStore(store.id) },
+                                onClick = { onOpenStore(store) }
+                            )
+                        }
+                    }
                 }
             }
         }
+
+        StickyCartBar(
+            cart = cart,
+            config = config,
+            onOpenCart = onOpenCart,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+
+    detailPair?.let { (store, item) ->
+        ItemDetailAndAddOnSheet(
+            item = item,
+            isFav = item.favoriteKey in favItemKeys,
+            onToggleFav = { onToggleFavoriteItem(item.favoriteKey) },
+            onDismiss = { detailPair = null },
+            onAddToCart = { addOns, qty ->
+                onAddItem(store, item, addOns, qty)
+                detailPair = null
+            }
+        )
     }
 }

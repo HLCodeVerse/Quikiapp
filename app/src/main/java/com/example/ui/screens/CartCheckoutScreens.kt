@@ -67,6 +67,8 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.QuantityStepper
 import com.example.ui.components.QuickiTopBar
 import com.example.ui.components.VegIndicator
+import com.example.ui.theme.GroceryPrimary
+import com.example.ui.theme.GroceryTint
 import com.example.ui.theme.LocalQuickiAccent
 
 @Composable
@@ -122,7 +124,26 @@ fun CartScreen(
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Free delivery progress nudge
+                // Free delivery progress nudge or Swiggy savings celebration banner
+                val deliverySaved = if (delivery == 0) config.deliveryFee.toInt() else 0
+                val totalSaved = discount + deliverySaved
+                if (totalSaved > 0) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = GroceryTint,
+                            border = BorderStroke(1.dp, GroceryPrimary.copy(alpha = 0.28f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "You saved ${formatRupees(totalSaved)} on this order!",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                color = GroceryPrimary,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            )
+                        }
+                    }
+                }
                 if (delivery > 0) {
                     item {
                         val remaining = (config.freeDeliveryAbove.toInt() - subtotal).coerceAtLeast(0)

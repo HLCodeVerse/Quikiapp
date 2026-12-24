@@ -20,6 +20,11 @@ data class QuickiAccentPalette(
     val primary: Color = FoodPrimary,
     val tint: Color = FoodTint,
     val dark: Color = FoodDark,
+    val foodPrimary: Color = FoodPrimary,
+    val foodTint: Color = FoodTint,
+    val groceryPrimary: Color = GroceryPrimary,
+    val groceryTint: Color = GroceryTint,
+    val ratingGreen: Color = RatingGreen,
     val onPrimary: Color = Color.White,
     val offer: Color = OfferGold,
     val offerTint: Color = OfferGoldTint,
@@ -49,20 +54,20 @@ fun QuickiTheme(
     val targetPrimary = when (vertical) {
         Vertical.FOOD -> FoodPrimary
         Vertical.GROCERY -> GroceryPrimary
-        Vertical.SERVICES -> ServicesPrimary
+        Vertical.SERVICES -> GroceryPrimary
     }
     val targetTint = when (vertical) {
         Vertical.FOOD -> FoodTint
         Vertical.GROCERY -> GroceryTint
-        Vertical.SERVICES -> ServicesTint
+        Vertical.SERVICES -> GroceryTint
     }
     val targetDark = when (vertical) {
         Vertical.FOOD -> FoodDark
         Vertical.GROCERY -> GroceryDark
-        Vertical.SERVICES -> ServicesDark
+        Vertical.SERVICES -> GroceryDark
     }
 
-    val animSpec = tween<Color>(durationMillis = 360)
+    val animSpec = tween<Color>(durationMillis = 320)
     val animatedPrimary by animateColorAsState(targetPrimary, animSpec, label = "quicki_primary")
     val animatedTint by animateColorAsState(targetTint, animSpec, label = "quicki_tint")
     val animatedDark by animateColorAsState(targetDark, animSpec, label = "quicki_dark")
@@ -72,10 +77,10 @@ fun QuickiTheme(
         onPrimary = Color.White,
         primaryContainer = animatedTint,
         onPrimaryContainer = animatedDark,
-        secondary = animatedDark,
+        secondary = GroceryPrimary,
         onSecondary = Color.White,
-        secondaryContainer = SurfaceVariantSoft,
-        onSecondaryContainer = TextPrimary,
+        secondaryContainer = GroceryTint,
+        onSecondaryContainer = GroceryDark,
         tertiary = OfferGold,
         onTertiary = OfferGoldText,
         tertiaryContainer = OfferGoldTint,

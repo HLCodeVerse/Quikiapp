@@ -80,6 +80,27 @@ data class SeedCoupon(
     val category: String
 )
 
+data class SubcategoryInfo(
+    val id: String,
+    val label: String,
+    val vertical: Vertical,
+    val subtitle: String,
+    val startingPrice: Int,
+    val itemCategories: List<String>,
+    val imageKey: String
+)
+
+data class ServicePackage(
+    val id: String,
+    val serviceType: ServiceType,
+    val categoryTag: String,
+    val name: String,
+    val description: String,
+    val price: Int,
+    val mrp: Int,
+    val durationMins: Int
+)
+
 object QuickiSeedData {
 
     private val foodAddOnsCurry = listOf(
@@ -326,8 +347,8 @@ object QuickiSeedData {
 
     // 6 service types x 2 providers each (12 total providers)
     val providers: List<SeedProvider> = listOf(
-        SeedProvider("prov_elec_1", "Rajesh Sharma", ServiceType.ELECTRICIAN, 4.8, 342, 9, 199, 79, 35, "Certified domestic electrician specializing in MCB panels, ceiling fans, inverter wiring & smart switches.", listOf("Fan Install", "MCB & Wiring", "Inverter Setup", "Switchboard"), "#5B4BDB"),
-        SeedProvider("prov_elec_2", "Vikram Nair", ServiceType.ELECTRICIAN, 4.6, 218, 6, 179, 69, 40, "Fast troubleshooting for power trips, LED lighting, geyser points & earthing checks.", listOf("Fault Check", "Light Fitting", "Geyser Point"), "#4A3DC4"),
+        SeedProvider("prov_elec_1", "Rajesh Sharma", ServiceType.ELECTRICIAN, 4.8, 342, 9, 199, 79, 35, "Certified domestic electrician specializing in MCB panels, ceiling fans, inverter wiring & smart switches.", listOf("Fan Install", "MCB & Wiring", "Inverter Setup", "Switchboard"), "#E23744"),
+        SeedProvider("prov_elec_2", "Vikram Nair", ServiceType.ELECTRICIAN, 4.6, 218, 6, 179, 69, 40, "Fast troubleshooting for power trips, LED lighting, geyser points & earthing checks.", listOf("Fault Check", "Light Fitting", "Geyser Point"), "#B81D2B"),
 
         SeedProvider("prov_plum_1", "Suresh Yadav", ServiceType.PLUMBER, 4.7, 290, 11, 219, 79, 38, "Leak detection, mixer tap upgrades, flush tank repairs and kitchen sink unblocking with warranty.", listOf("Tap Repair", "Leak Fix", "Drain Unclog", "Bath Fitting"), "#1D70B8"),
         SeedProvider("prov_plum_2", "Manoj Verma", ServiceType.PLUMBER, 4.5, 174, 7, 189, 69, 45, "Reliable residential plumbing, overhead tank valves, and bathroom accessory installation.", listOf("Pipe Joint", "Flush Repair", "Shower Fix"), "#165C99"),
@@ -349,37 +370,37 @@ object QuickiSeedData {
     val banners: List<SeedBanner> = listOf(
         SeedBanner(
             id = "banner_food",
-            title = "Feast in 25 mins",
-            subtitle = "₹100 off your first biryani or curry order",
+            title = "Craving Biryani?",
+            subtitle = "₹100 off your first hot feast • Delivered in 25 mins",
             ctaLabel = "Order Food",
             vertical = Vertical.FOOD,
-            badge = "USE FIRST100",
+            badge = "FLAT ₹100 OFF",
             imageKey = "banner_food",
-            accentHex = "#D93A24",
+            accentHex = "#E23744",
             couponCode = "FIRST100",
             sortOrder = 0
         ),
         SeedBanner(
             id = "banner_grocery",
-            title = "Fresh at your door",
-            subtitle = "Farm produce & dairy delivered in 12 minutes",
-            ctaLabel = "Shop Fresh",
+            title = "Fresh in 12 mins",
+            subtitle = "Farm produce, A2 dairy & pantry staples at MRP",
+            ctaLabel = "Shop Grocery",
             vertical = Vertical.GROCERY,
             badge = "FREE > ₹299",
             imageKey = "banner_grocery",
-            accentHex = "#0B7A43",
+            accentHex = "#0C831F",
             couponCode = "QUICKI50",
             sortOrder = 1
         ),
         SeedBanner(
             id = "banner_services",
-            title = "Trusted home pros",
-            subtitle = "Verified electricians, AC experts & pandits",
-            ctaLabel = "Book Now",
+            title = "Home Care & Repairs",
+            subtitle = "Verified electricians, AC technicians & cleaners",
+            ctaLabel = "Book Pro",
             vertical = Vertical.SERVICES,
             badge = "4.8★ RATED",
             imageKey = "banner_services",
-            accentHex = "#5B4BDB",
+            accentHex = "#0C831F",
             couponCode = "",
             sortOrder = 2
         )
@@ -410,4 +431,70 @@ object QuickiSeedData {
             category = "ALL"
         )
     )
+
+    val foodSubcategories: List<SubcategoryInfo> = listOf(
+        SubcategoryInfo("biryani", "Biryani", Vertical.FOOD, "Hyderabadi & dum bowls", 249, listOf("Biryani"), "food_biryani"),
+        SubcategoryInfo("north_indian", "North Indian", Vertical.FOOD, "Curries, naans & tandoor", 89, listOf("Mains", "Breads", "Starters", "Rice"), "food_curry"),
+        SubcategoryInfo("south_indian", "South Indian", Vertical.FOOD, "Ghee dosas, idlis & tiffin", 89, listOf("Dosas", "Idli & Vada", "Meals"), "food_dosa"),
+        SubcategoryInfo("chai_snacks", "Chai & Snacks", Vertical.FOOD, "Kulhad chai, rolls & cafes", 69, listOf("Chai", "Snacks", "Bowls", "Rolls", "Beverages", "Sides"), "food_chai"),
+        SubcategoryInfo("thalis", "Thalis & Combos", Vertical.FOOD, "Complete hearty meals", 219, listOf("Thalis", "Combos"), "food_paneer"),
+        SubcategoryInfo("desserts", "Desserts", Vertical.FOOD, "Gulab jamun, halwa & sweets", 89, listOf("Desserts"), "food_dessert")
+    )
+
+    val grocerySubcategories: List<SubcategoryInfo> = listOf(
+        SubcategoryInfo("vegetables", "Vegetables", Vertical.GROCERY, "Farm-fresh daily greens", 22, listOf("Vegetables"), "groc_veg"),
+        SubcategoryInfo("fruits", "Fruits", Vertical.GROCERY, "Seasonal & juicy picks", 39, listOf("Fruits"), "groc_fruit"),
+        SubcategoryInfo("dairy_bakery", "Dairy & Bread", Vertical.GROCERY, "A2 milk, paneer & loaves", 38, listOf("Dairy", "Bakery"), "groc_dairy"),
+        SubcategoryInfo("staples", "Staples", Vertical.GROCERY, "Atta, rice, oil & dals", 149, listOf("Staples"), "groc_pantry"),
+        SubcategoryInfo("snacks_breakfast", "Snacks & Breakfast", Vertical.GROCERY, "Chips, honey & oats", 49, listOf("Snacks", "Breakfast"), "groc_snack"),
+        SubcategoryInfo("beverages", "Beverages", Vertical.GROCERY, "Tea, coffee & coconut water", 99, listOf("Beverages"), "groc_bev"),
+        SubcategoryInfo("household", "Household", Vertical.GROCERY, "Detergents, gels & rolls", 109, listOf("Household"), "groc_home")
+    )
+
+    fun subcategoriesFor(vertical: Vertical): List<SubcategoryInfo> = when (vertical) {
+        Vertical.FOOD -> foodSubcategories
+        Vertical.GROCERY -> grocerySubcategories
+        Vertical.SERVICES -> emptyList()
+    }
+
+    val servicePackages: List<ServicePackage> = listOf(
+        // Electrician
+        ServicePackage("pkg_elec_fan", ServiceType.ELECTRICIAN, "Fans & Lights", "Ceiling Fan Installation", "Standard or BLDC ceiling fan assembly, mounting & regulator check.", 199, 249, 45),
+        ServicePackage("pkg_elec_mcb", ServiceType.ELECTRICIAN, "MCB & Wiring", "MCB Trip & Fault Repair", "Short-circuit tracing, breaker replacement & load balancing.", 249, 299, 40),
+        ServicePackage("pkg_elec_switch", ServiceType.ELECTRICIAN, "Switchboard", "Switchboard & Socket Repair", "Replace burnt modular switches, 16A geyser socket or dimmer.", 179, 229, 30),
+        ServicePackage("pkg_elec_inverter", ServiceType.ELECTRICIAN, "Backup Power", "Inverter & Battery Setup", "Complete single/double battery inverter wiring and load test.", 499, 649, 75),
+
+        // Plumber
+        ServicePackage("pkg_plum_tap", ServiceType.PLUMBER, "Taps & Mixers", "Tap & Mixer Repair / Replace", "Washer replacement, spindle fix or new basin mixer installation.", 189, 249, 35),
+        ServicePackage("pkg_plum_leak", ServiceType.PLUMBER, "Leak & Pipes", "Concealed Pipe & Joint Leak Fix", "Pressure testing, sealant & elbow joint repair under sinks.", 299, 379, 50),
+        ServicePackage("pkg_plum_drain", ServiceType.PLUMBER, "Blockage", "Kitchen / Washbasin Unclog", "High-pressure drain snake cleaning for slow or blocked drains.", 249, 319, 40),
+        ServicePackage("pkg_plum_flush", ServiceType.PLUMBER, "Bathroom", "Flush Tank & Cistern Overhaul", "Internal siphon kit adjustment or replacement with leak check.", 269, 349, 45),
+
+        // AC Repair
+        ServicePackage("pkg_ac_foam", ServiceType.AC_REPAIR, "AC Service", "Foam-Jet AC Deep Service", "Indoor coil high-pressure wash, drain flush, outdoor condenser clean.", 399, 549, 60),
+        ServicePackage("pkg_ac_gas", ServiceType.AC_REPAIR, "Cooling & Gas", "Split AC Gas Refill (Full)", "Nitrogen leak test, vacuuming & R32/R410A refrigerant top-up.", 1499, 1899, 90),
+        ServicePackage("pkg_ac_leak", ServiceType.AC_REPAIR, "Diagnostics", "AC Water Leakage & Cooling Fix", "Drain tray unclogging, thermostat & capacitor health test.", 349, 449, 45),
+        ServicePackage("pkg_ac_install", ServiceType.AC_REPAIR, "Install", "Split AC Standard Installation", "Indoor/outdoor mounting, copper flare connection & vacuum check.", 1199, 1499, 120),
+
+        // Salon
+        ServicePackage("pkg_salon_women", ServiceType.SALON, "Hair & Face", "Haircut + Organic Glow Facial", "Layered trim, blow-dry & botanical fruit cleanup at home.", 499, 699, 75),
+        ServicePackage("pkg_salon_men", ServiceType.SALON, "Men's Groom", "Precision Haircut + Beard Trim", "Fade or classic scissor cut, beard shaping & relaxing head massage.", 299, 399, 45),
+        ServicePackage("pkg_salon_wax", ServiceType.SALON, "Care & Wax", "Full Arms & Underarms Waxing", "Rica honey wax session with soothing aloe after-care gel.", 449, 599, 50),
+        ServicePackage("pkg_salon_spa", ServiceType.SALON, "Detan & Spa", "Champi Head Massage + Detan", "Warm aromatic oil massage followed by instant skin brightening pack.", 349, 449, 45),
+
+        // Cleaning
+        ServicePackage("pkg_clean_home", ServiceType.CLEANING, "Full Home", "1BHK Express Deep Sanitization", "Floor scrubbing, cobweb removal, glass & cabinet exterior wipe.", 599, 799, 120),
+        ServicePackage("pkg_clean_bath", ServiceType.CLEANING, "Bathroom", "Twin Bathroom Descale & Shine", "Hard-water tile descaling, grout scrub & disinfectant steam.", 449, 599, 75),
+        ServicePackage("pkg_clean_kitchen", ServiceType.CLEANING, "Kitchen", "Kitchen Grease & Chimney Clean", "Blower degrease, stove hob polish & tiled backsplash wash.", 499, 649, 90),
+        ServicePackage("pkg_clean_sofa", ServiceType.CLEANING, "Upholstery", "5-Seater Sofa Shampoo & Vac", "Deep suction dust extraction & fabric-safe foam shampoo.", 549, 699, 75),
+
+        // Pandit
+        ServicePackage("pkg_pandit_griha", ServiceType.PANDIT, "Home Rituals", "Griha Pravesh Puja & Vastu", "Complete 2-hour Vedic housewarming ceremony with sankalp & aarti.", 1100, 1400, 120),
+        ServicePackage("pkg_pandit_satya", ServiceType.PANDIT, "Katha & Puja", "Satyanarayan Katha & Prasad Vidhi", "Traditional katha recitation, kalash sthapana & havan samagri list.", 999, 1250, 105),
+        ServicePackage("pkg_pandit_ganesh", ServiceType.PANDIT, "Blessings", "Ganesh Puja & Office Opening", "Auspicious muhurat puja for new beginnings, shops & startups.", 899, 1100, 75),
+        ServicePackage("pkg_pandit_havan", ServiceType.PANDIT, "Havan", "Navagraha Shanti & Havan", "Sacred fire ritual for peace, health & family prosperity.", 1299, 1599, 120)
+    )
+
+    fun packagesForService(type: ServiceType): List<ServicePackage> =
+        servicePackages.filter { it.serviceType == type }
 }

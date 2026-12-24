@@ -46,8 +46,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.example.data.model.CartState
+import com.example.data.model.ItemAddOn
 import com.example.data.model.ServiceProvider
 import com.example.data.model.Store
+import com.example.data.model.StoreItem
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.components.EmptyStateView
@@ -58,14 +61,19 @@ import com.example.ui.theme.LocalQuickiAccent
 @Composable
 fun SearchScreen(
     storesState: UiState<List<Store>>,
+    allItemsState: UiState<List<StoreItem>>,
     providersState: UiState<List<ServiceProvider>>,
+    cart: CartState,
     recentSearches: List<String>,
     userProfile: UserProfile?,
     onSaveRecent: (String) -> Unit,
     onClearRecent: () -> Unit,
     onOpenStore: (Store) -> Unit,
     onOpenProvider: (ServiceProvider) -> Unit,
+    onAddItem: (Store, StoreItem, List<ItemAddOn>, Int) -> Unit,
+    onDecrementItem: (String) -> Unit,
     onToggleFavoriteStore: (String) -> Unit,
+    onToggleFavoriteItem: (String) -> Unit,
     onRetry: () -> Unit
 ) {
     val accent = LocalQuickiAccent.current
@@ -74,8 +82,12 @@ fun SearchScreen(
     var highRated by remember { mutableStateOf(false) }
     var under300 by remember { mutableStateOf(false) }
     var fastDelivery by remember { mutableStateOf(false) }
+    var detailPair by remember { mutableStateOf<Pair<Store, StoreItem>?>(null) }
 
     val favStores = userProfile?.favoriteStoreIds.orEmpty()
+    val favItems = userProfile?.favoriteItemKeys.orEmpty()
+    val allStoresList = (storesState as? UiState.Success)?.data.orEmpty()
+    val storeMap = remember(allStoresList) { allStoresList.associateBy { it.id } }
 
     Column(
         modifier = Modifier
@@ -173,7 +185,8 @@ fun SearchScreen(
                 item { ErrorStateView(storesState.message, onRetry) }
             } else {
                 val q = query.trim().lowercase()
-                val stores = (storesState as? UiState.Success)?.data.orEmpty().filter { s ->
+
+                val stores = allStoresList.filter { s ->
                     val matchesQ = q.isEmpty() ||
                         s.name.lowercase().contains(q) ||
                         s.cuisineOrCategory.lowercase().contains(q) ||
@@ -186,6 +199,21 @@ fun SearchScreen(
                     matchesQ && matchesVeg && matchesRating && matchesPrice && matchesTime
                 }
 
+                val matchedItems = (allItemsState as? UiState.Success)?.data.orEmpty().filter { item ->
+                    val store = storeMap[item.storeId]
+                    val matchesQ = if (q.isEmpty()) item.recommended else (
+                        item.name.lowercase().contains(q) ||
+                            item.category.lowercase().contains(q) ||
+                            item.description.orEmpty().lowercase().contains(q) ||
+                            store?.name?.lowercase()?.contains(q) == true
+                        )
+                    val matchesVeg = !vegOnly || item.veg
+                    val matchesRating = !highRated || item.rating >= 4.5
+                    val matchesPrice = !under300 || item.price <= 300L
+                    val matchesTime = !fastDelivery || (store?.etaMinutes ?: 30L) <= 25L
+                    matchesQ && matchesVeg && matchesRating && matchesPrice && matchesTime
+                }.take(16)
+
                 val providers = if (vegOnly) emptyList() else (providersState as? UiState.Success)?.data.orEmpty().filter { p ->
                     val matchesQ = q.isEmpty() ||
                         p.name.lowercase().contains(q) ||
@@ -197,7 +225,7 @@ fun SearchScreen(
                     matchesQ && matchesRating && matchesPrice && matchesTime
                 }
 
-                if (stores.isEmpty() && providers.isEmpty()) {
+                if (stores.isEmpty() && matchedItems.isEmpty() && providers.isEmpty()) {
                     item {
                         EmptyStateView(
                             icon = Icons.Filled.Search,
@@ -214,8 +242,43 @@ fun SearchScreen(
                         )
                     }
                 } else {
+                    if (matchedItems.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = if (q.isEmpty()) "Popular Items & Prices (${matchedItems.size})" else "Matching Dishes & Products (${matchedItems.size})",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textMuted
+                            )
+                        }
+                        items(matchedItems, key = { "i_${it.storeId}_${it.id}" }) { item ->
+                            val store = storeMap[item.storeId]
+                            val qty = cart.items.filter { it.itemId == item.id }.sumOf { it.quantity }
+                            CatalogItemRowCard(
+                                item = item,
+                                store = store,
+                                qtyInCart = qty,
+                                isFav = item.favoriteKey in favItems,
+                                onToggleFav = { onToggleFavoriteItem(item.favoriteKey) },
+                                onOpenDetail = {
+                                    if (query.isNotBlank()) onSaveRecent(query)
+                                    if (store != null) detailPair = store to item
+                                },
+                                onOpenStore = {
+                                    if (store != null) onOpenStore(store)
+                                },
+                                onAdd = {
+                                    if (store != null) {
+                                        if (item.addOns.isNotEmpty()) detailPair = store to item
+                                        else onAddItem(store, item, emptyList(), 1)
+                                    }
+                                },
+                                onDecrement = { onDecrementItem(item.id) }
+                            )
+                        }
+                    }
                     if (stores.isNotEmpty()) {
                         item {
+                            Spacer(Modifier.height(6.dp))
                             Text(
                                 text = "Stores & Restaurants (${stores.size})",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -257,6 +320,19 @@ fun SearchScreen(
             }
             item { Spacer(Modifier.height(88.dp)) }
         }
+    }
+
+    detailPair?.let { (store, item) ->
+        ItemDetailAndAddOnSheet(
+            item = item,
+            isFav = item.favoriteKey in favItems,
+            onToggleFav = { onToggleFavoriteItem(item.favoriteKey) },
+            onDismiss = { detailPair = null },
+            onAddToCart = { addOns, qty ->
+                onAddItem(store, item, addOns, qty)
+                detailPair = null
+            }
+        )
     }
 }
 

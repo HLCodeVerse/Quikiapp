@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,12 +24,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeliveryDining
 import androidx.compose.material.icons.filled.HomeRepairService
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
@@ -33,17 +38,17 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.TabRowDefaults
-import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,10 +60,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.QuickiNotificationHelper
 import com.example.core.formatRupees
 import com.example.core.formatTimestampShort
 import com.example.core.safeEnum
@@ -70,12 +79,14 @@ import com.example.data.model.UiState
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ListLoadingSkeleton
+import com.example.ui.components.LiveTrackingMapCard
 import com.example.ui.components.QuickiTopBar
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.OfferGold
-import com.example.ui.theme.ServicesPrimary
+import com.example.ui.theme.GroceryPrimary
 import com.example.ui.viewmodel.QuickiViewModel
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OrdersAndBookingsScreen(
     ordersState: UiState<List<Order>>,
@@ -99,13 +110,13 @@ fun OrdersAndBookingsScreen(
                     style = MaterialTheme.typography.headlineSmall,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
                 )
-                TabRow(
+                SecondaryTabRow(
                     selectedTabIndex = sectionTab,
                     containerColor = Color.White,
                     contentColor = accent.primary,
-                    indicator = { positions ->
+                    indicator = {
                         TabRowDefaults.SecondaryIndicator(
-                            modifier = Modifier.tabIndicatorOffset(positions[sectionTab]),
+                            modifier = Modifier.tabIndicatorOffset(sectionTab, matchContentSize = false),
                             color = accent.primary
                         )
                     }
@@ -149,7 +160,7 @@ fun OrdersAndBookingsScreen(
                     }
                     if (list.isEmpty()) {
                         EmptyStateView(
-                            icon = Icons.Filled.ReceiptLong,
+                            icon = Icons.AutoMirrored.Filled.ReceiptLong,
                             title = if (activeFilter == 0) "No active orders" else "No past orders yet",
                             subtitle = "Your food and grocery orders will appear here with live tracking."
                         )
@@ -306,7 +317,7 @@ private fun BookingListCard(
     val statusColor = when (status) {
         BookingStatus.COMPLETED -> Color(0xFF0B7A43)
         BookingStatus.CANCELLED -> accent.error
-        else -> ServicesPrimary
+        else -> GroceryPrimary
     }
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -347,7 +358,7 @@ private fun BookingListCard(
                     Button(
                         onClick = onClick,
                         shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ServicesPrimary)
+                        colors = ButtonDefaults.buttonColors(containerColor = GroceryPrimary)
                     ) {
                         Text("Track Pro")
                     }
@@ -386,14 +397,103 @@ fun OrderTrackingScreen(
             OrderStatus.PICKED_UP to "Delivery partner on the way",
             OrderStatus.DELIVERED to "Delivered to your doorstep"
         )
+        val context = LocalContext.current
+        var notifGranted by remember { mutableStateOf(QuickiNotificationHelper.hasNotificationPermission(context)) }
+        val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            notifGranted = granted
+            if (granted) {
+                QuickiNotificationHelper.showOrderOrBookingNotification(
+                    context = context,
+                    title = "${order.storeName}: ${status.label}",
+                    body = "Live status & rider notifications enabled for your order!",
+                    notificationId = order.id.hashCode(),
+                    deepLinkRoute = "order_track/${order.id}"
+                )
+            }
+        }
+
         val nextInSec = if (demoMode && status.active && order.statusChangedAtMs > 0L) {
             ((QuickiViewModel.DEMO_STEP_INTERVAL_MS - (nowMs - order.statusChangedAtMs)) / 1000L).coerceIn(0L, 20L)
         } else null
+
+        val mapProgress = when (status) {
+            OrderStatus.PLACED -> 0.05f
+            OrderStatus.ACCEPTED -> 0.25f
+            OrderStatus.PREPARING -> 0.45f
+            OrderStatus.PICKED_UP -> {
+                val frac = if (order.statusChangedAtMs > 0L) {
+                    ((nowMs - order.statusChangedAtMs).toFloat() / QuickiViewModel.DEMO_STEP_INTERVAL_MS.toFloat()).coerceIn(0f, 1f)
+                } else 0.5f
+                0.55f + frac * 0.40f
+            }
+            OrderStatus.DELIVERED -> 1.0f
+            OrderStatus.CANCELLED -> 0.0f
+        }
+        val etaBadgeText = when (status) {
+            OrderStatus.DELIVERED -> "Delivered at doorstep"
+            OrderStatus.CANCELLED -> "Order Cancelled"
+            OrderStatus.PICKED_UP -> "Rider en route • ${order.etaMinutes} min"
+            else -> "${status.label} • ETA ${order.etaMinutes} min"
+        }
 
         LazyColumn(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Free Open-Source OpenStreetMap + CartoDB Voyager Live Tracking Map
+            item {
+                LiveTrackingMapCard(
+                    seedKey = "${order.storeId}_${order.id}",
+                    originLabel = order.storeName,
+                    destinationLabel = order.addressText.substringBefore(",").ifBlank { "Home" },
+                    riderTitle = if (status == OrderStatus.PICKED_UP) "Quicki Delivery Partner" else order.storeName,
+                    progress = mapProgress,
+                    etaLabel = etaBadgeText,
+                    isCompleted = status == OrderStatus.DELIVERED,
+                    isCancelled = status == OrderStatus.CANCELLED,
+                    accentColor = accent.primary
+                )
+            }
+
+            // Notification permission quick prompt on Android 13+ when not yet granted
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted && status.active) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = accent.tint,
+                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.25f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.NotificationsActive, contentDescription = null, tint = accent.primary)
+                                Column {
+                                    Text(stringResource(R.string.notif_perm_title), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
+                                    Text("Get push alerts when rider arrives.", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
+                                modifier = Modifier.testTag("order_enable_notif_button")
+                            ) {
+                                Text(stringResource(R.string.notif_perm_allow))
+                            }
+                        }
+                    }
+                }
+            }
+
             // Hero Status + OTP
             item {
                 Card(
@@ -617,10 +717,37 @@ fun BookingTrackingScreen(
             ((QuickiViewModel.DEMO_STEP_INTERVAL_MS - (nowMs - booking.statusChangedAtMs)) / 1000L).coerceIn(0L, 20L)
         } else null
 
+        val bookingMapProgress = when (status) {
+            BookingStatus.REQUESTED -> 0.08f
+            BookingStatus.CONFIRMED -> 0.40f
+            BookingStatus.IN_PROGRESS -> 0.85f
+            BookingStatus.COMPLETED -> 1.0f
+            BookingStatus.CANCELLED -> 0.0f
+        }
+        val bookingEtaBadge = when (status) {
+            BookingStatus.COMPLETED -> "Service Completed"
+            BookingStatus.CANCELLED -> "Booking Cancelled"
+            BookingStatus.IN_PROGRESS -> "${booking.providerName} at your location"
+            else -> "${status.label} • ${booking.slot}"
+        }
+
         LazyColumn(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item {
+                LiveTrackingMapCard(
+                    seedKey = "${booking.providerId}_${booking.id}",
+                    originLabel = booking.providerName,
+                    destinationLabel = booking.addressText.substringBefore(",").ifBlank { "Service Address" },
+                    riderTitle = "${booking.providerName} (${booking.serviceTypeLabel})",
+                    progress = bookingMapProgress,
+                    etaLabel = bookingEtaBadge,
+                    isCompleted = status == BookingStatus.COMPLETED,
+                    isCancelled = status == BookingStatus.CANCELLED,
+                    accentColor = GroceryPrimary
+                )
+            }
             item {
                 Card(
                     shape = RoundedCornerShape(16.dp),
@@ -629,15 +756,15 @@ fun BookingTrackingScreen(
                     elevation = CardDefaults.cardElevation(0.dp)
                 ) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(status.label, style = MaterialTheme.typography.headlineSmall, color = if (status == BookingStatus.CANCELLED) accent.error else ServicesPrimary)
+                        Text(status.label, style = MaterialTheme.typography.headlineSmall, color = if (status == BookingStatus.CANCELLED) accent.error else GroceryPrimary)
                         Text("${booking.serviceTypeLabel} • ${booking.dateLabel} at ${booking.slot}", style = MaterialTheme.typography.bodyMedium)
                         Text("Address: ${booking.addressText}", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
                         if (nextInSec != null) {
-                            Surface(color = ServicesPrimary.copy(alpha = 0.1f), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            Surface(color = GroceryPrimary.copy(alpha = 0.1f), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     text = "Demo mode: next booking status in ${nextInSec}s",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = ServicesPrimary,
+                                    color = GroceryPrimary,
                                     modifier = Modifier.padding(10.dp)
                                 )
                             }
@@ -675,12 +802,12 @@ fun BookingTrackingScreen(
                                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Box(
                                             modifier = Modifier.size(20.dp).clip(CircleShape)
-                                                .background(if (reached) ServicesPrimary else accent.border)
+                                                .background(if (reached) GroceryPrimary else accent.border)
                                         )
                                         if (idx < steps.lastIndex) {
                                             Box(
                                                 modifier = Modifier.width(2.dp).height(26.dp)
-                                                    .background(if (status.stepIndex > st.stepIndex) ServicesPrimary else accent.border)
+                                                    .background(if (status.stepIndex > st.stepIndex) GroceryPrimary else accent.border)
                                             )
                                         }
                                     }
@@ -727,7 +854,7 @@ fun BookingTrackingScreen(
                     Button(
                         onClick = { onRateBooking(booking) },
                         shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ServicesPrimary),
+                        colors = ButtonDefaults.buttonColors(containerColor = GroceryPrimary),
                         modifier = Modifier.fillMaxWidth().height(50.dp)
                     ) {
                         Text("Rate & Review ${booking.providerName}")

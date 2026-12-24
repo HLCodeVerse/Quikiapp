@@ -1,6 +1,10 @@
 package com.example.ui.navigation
 
+import android.Manifest
 import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,13 +13,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
-import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -59,6 +63,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.BuildConfig
 import com.example.R
+import com.example.core.QuickiNotificationHelper
 import com.example.core.QuickiPrefsDataStore
 import com.example.core.safeEnum
 import com.example.data.model.ServiceType
@@ -73,7 +78,9 @@ import com.example.ui.components.openExternalUpdateUrl
 import com.example.ui.screens.AddressesScreen
 import com.example.ui.screens.BookingTrackingScreen
 import com.example.ui.screens.CartScreen
+import com.example.ui.screens.CatalogModeScreen
 import com.example.ui.screens.CheckoutScreen
+import com.example.ui.screens.DealsAndOffersScreen
 import com.example.ui.screens.FavouritesScreen
 import com.example.ui.screens.GoogleSignInScreen
 import com.example.ui.screens.GroceryStoreScreen
@@ -91,8 +98,10 @@ import com.example.ui.screens.ProvidersListScreen
 import com.example.ui.screens.RestaurantMenuScreen
 import com.example.ui.screens.ReviewScreen
 import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.ServicePackagesScreen
 import com.example.ui.screens.ServicesTypesScreen
 import com.example.ui.screens.SplashScreen
+import com.example.ui.screens.SubcategoryExplorerScreen
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.QuickiTheme
 import com.example.ui.viewmodel.QuickiViewModel
@@ -108,6 +117,10 @@ private object Routes {
     const val ORDERS = "orders"
     const val PROFILE = "profile"
     const val STORE = "store/{storeId}"
+    const val SUBCATEGORY = "subcategory/{vertical}/{subcategory}"
+    const val DEALS = "deals"
+    const val CATALOG = "catalog/{vertical}/{mode}"
+    const val SERVICE_PACKAGES = "service_packages/{serviceType}"
     const val CART = "cart"
     const val CHECKOUT = "checkout"
     const val ORDER_SUCCESS = "order_success/{orderId}"
@@ -117,7 +130,7 @@ private object Routes {
     const val REVIEW = "review/{targetType}/{sourceId}/{targetId}/{targetName}"
     const val SERVICES = "services"
     const val PROVIDERS = "providers/{serviceType}"
-    const val PROVIDER_DETAIL = "provider/{providerId}"
+    const val PROVIDER_DETAIL = "provider/{providerId}?pkgId={pkgId}"
     const val FAVOURITES = "favourites"
     const val ADDRESSES = "addresses"
     const val NOTIFICATIONS = "notifications"
@@ -135,12 +148,15 @@ private data class BottomTab(
 private val bottomTabs = listOf(
     BottomTab(Routes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
     BottomTab(Routes.SEARCH, "Search", Icons.Filled.Search, Icons.Outlined.Search),
-    BottomTab(Routes.ORDERS, "Orders", Icons.Filled.ReceiptLong, Icons.Outlined.ReceiptLong),
+    BottomTab(Routes.ORDERS, "Orders", Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
     BottomTab(Routes.PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person)
 )
 
 @Composable
-fun QuickiAppRoot() {
+fun QuickiAppRoot(
+    pendingDeepLinkRoute: String? = null,
+    onDeepLinkConsumed: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { QuickiPrefsDataStore(context) }
@@ -192,7 +208,8 @@ fun QuickiAppRoot() {
                             val localStore = LocalQuickiStore(
                                 uid = mobileUid,
                                 initialPhone = savedMobilePhone,
-                                initialName = savedMobileName
+                                initialName = savedMobileName,
+                                storageDir = app.filesDir
                             )
                             QuickiViewModel(
                                 repository = QuickiRepository(localStore = localStore),
@@ -200,13 +217,18 @@ fun QuickiAppRoot() {
                                 currentUserId = mobileUid,
                                 userEmail = "Mobile Demo (+91 $savedMobilePhone)",
                                 userDisplayName = savedMobileName.ifBlank { "Quicki Customer" },
-                                userPhotoUrl = null
+                                userPhotoUrl = null,
+                                onSystemNotify = { title, body, notifId, route ->
+                                    QuickiNotificationHelper.showOrderOrBookingNotification(app, title, body, notifId, route)
+                                }
                             )
                         }
                     }
                 )
                 AuthenticatedQuickiApp(
                     vm = vm,
+                    pendingDeepLinkRoute = pendingDeepLinkRoute,
+                    onDeepLinkConsumed = onDeepLinkConsumed,
                     onSignedOut = {
                         scope.launch { prefs.clearVerifiedMobile() }
                         currentUser = null
@@ -230,12 +252,20 @@ fun QuickiAppRoot() {
                                 currentUserId = user.uid,
                                 userEmail = user.email.orEmpty(),
                                 userDisplayName = user.displayName.orEmpty(),
-                                userPhotoUrl = user.photoUrl?.toString()
+                                userPhotoUrl = user.photoUrl?.toString(),
+                                onSystemNotify = { title, body, notifId, route ->
+                                    QuickiNotificationHelper.showOrderOrBookingNotification(app, title, body, notifId, route)
+                                }
                             )
                         }
                     }
                 )
-                AuthenticatedQuickiApp(vm = vm, onSignedOut = { currentUser = null })
+                AuthenticatedQuickiApp(
+                    vm = vm,
+                    pendingDeepLinkRoute = pendingDeepLinkRoute,
+                    onDeepLinkConsumed = onDeepLinkConsumed,
+                    onSignedOut = { currentUser = null }
+                )
             }
         }
     }
@@ -244,6 +274,8 @@ fun QuickiAppRoot() {
 @Composable
 private fun AuthenticatedQuickiApp(
     vm: QuickiViewModel,
+    pendingDeepLinkRoute: String?,
+    onDeepLinkConsumed: () -> Unit,
     onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -257,6 +289,7 @@ private fun AuthenticatedQuickiApp(
     val profileState by vm.userProfile.collectAsStateWithLifecycle()
     val addressesState by vm.addresses.collectAsStateWithLifecycle()
     val storesState by vm.storesState.collectAsStateWithLifecycle()
+    val allItemsState by vm.allItemsState.collectAsStateWithLifecycle()
     val providersState by vm.providersState.collectAsStateWithLifecycle()
     val bannersState by vm.bannersState.collectAsStateWithLifecycle()
     val couponsState by vm.couponsState.collectAsStateWithLifecycle()
@@ -292,7 +325,55 @@ private fun AuthenticatedQuickiApp(
         }
     }
 
-    QuickiTheme(vertical = activeVertical) {
+    var askedNotificationOnce by remember { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            QuickiNotificationHelper.subscribeToUpdatesTopic()
+        }
+    }
+    LaunchedEffect(profile?.profileComplete) {
+        if (
+            !askedNotificationOnce &&
+            profile?.profileComplete == true &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !QuickiNotificationHelper.hasNotificationPermission(context)
+        ) {
+            askedNotificationOnce = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    val navController = rememberNavController()
+    LaunchedEffect(pendingDeepLinkRoute, profile?.profileComplete) {
+        if (!pendingDeepLinkRoute.isNullOrBlank() && profile?.profileComplete == true) {
+            runCatching { navController.navigate(pendingDeepLinkRoute) }
+            onDeepLinkConsumed()
+        }
+    }
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val storesList = (storesState as? UiState.Success)?.data.orEmpty()
+
+    val themeVertical = when {
+        profile != null && !profile.profileComplete -> Vertical.FOOD
+        currentRoute == Routes.HOME -> if (activeVertical == Vertical.GROCERY) Vertical.GROCERY else Vertical.FOOD
+        currentRoute == Routes.STORE -> {
+            val sid = navBackStackEntry?.arguments?.getString("storeId").orEmpty()
+            val storeVert = storesList.find { it.id == sid }?.vertical
+            if (storeVert == Vertical.GROCERY.name) Vertical.GROCERY else Vertical.FOOD
+        }
+        currentRoute == Routes.SUBCATEGORY || currentRoute == Routes.CATALOG -> {
+            if (navBackStackEntry?.arguments?.getString("vertical") == Vertical.GROCERY.name) Vertical.GROCERY else Vertical.FOOD
+        }
+        currentRoute == Routes.CART || currentRoute == Routes.CHECKOUT -> {
+            if (!cart.empty && cart.vertical == Vertical.GROCERY) Vertical.GROCERY else Vertical.FOOD
+        }
+        else -> Vertical.FOOD
+    }
+
+    QuickiTheme(vertical = themeVertical) {
         // Gate profile setup on first login before browsing
         if (profile != null && !profile.profileComplete) {
             ProfileSetupScreen(
@@ -322,9 +403,6 @@ private fun AuthenticatedQuickiApp(
             return@QuickiTheme
         }
 
-        val navController = rememberNavController()
-        val navBackStackEntry by navController.currentBackStackEntryAsState()
-        val currentRoute = navBackStackEntry?.destination?.route
         val showBottomBar = currentRoute in bottomTabs.map { it.route }
         val accent = LocalQuickiAccent.current
 
@@ -393,8 +471,11 @@ private fun AuthenticatedQuickiApp(
                                 userProfile = profile,
                                 unreadNotifications = unreadNotifs,
                                 bannersState = bannersState,
+                                couponsState = couponsState,
                                 storesState = storesState,
+                                allItemsState = allItemsState,
                                 providersState = providersState,
+                                cart = cart,
                                 isSeeding = isSeeding,
                                 demoMode = config.demoMode,
                                 onSelectVertical = { vm.setVertical(it) },
@@ -408,19 +489,35 @@ private fun AuthenticatedQuickiApp(
                                 },
                                 onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
                                 onOpenFavorites = { navController.navigate(Routes.FAVOURITES) },
+                                onOpenDeals = { navController.navigate(Routes.DEALS) },
+                                onOpenSubcategory = { vert, sub ->
+                                    vm.setVertical(vert)
+                                    navController.navigate("subcategory/${vert.name}/${Uri.encode(sub)}")
+                                },
+                                onOpenCatalogMode = { vert, mode ->
+                                    vm.setVertical(vert)
+                                    navController.navigate("catalog/${vert.name}/$mode")
+                                },
+                                onOpenAllServices = {
+                                    vm.setVertical(Vertical.SERVICES)
+                                    navController.navigate(Routes.SERVICES)
+                                },
                                 onOpenStore = { store ->
                                     vm.setVertical(safeEnum(store.vertical, Vertical.FOOD))
                                     navController.navigate("store/${store.id}")
                                 },
                                 onOpenServiceType = { type ->
                                     vm.setVertical(Vertical.SERVICES)
-                                    navController.navigate("providers/${type.name}")
+                                    navController.navigate("service_packages/${type.name}")
                                 },
                                 onOpenProvider = { provider ->
                                     vm.setVertical(Vertical.SERVICES)
                                     navController.navigate("provider/${provider.id}")
                                 },
+                                onAddItem = { store, item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
+                                onDecrementItem = { vm.decrementItemById(it) },
                                 onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
+                                onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
                                 onSeedDemo = { vm.seedDemoData() },
                                 onRetry = { vm.emitMessage("Refreshing live catalog...") }
                             )
@@ -437,7 +534,9 @@ private fun AuthenticatedQuickiApp(
                         Box(modifier = Modifier.fillMaxSize()) {
                             SearchScreen(
                                 storesState = storesState,
+                                allItemsState = allItemsState,
                                 providersState = providersState,
+                                cart = cart,
                                 recentSearches = recentSearches,
                                 userProfile = profile,
                                 onSaveRecent = { vm.saveRecentSearch(it) },
@@ -450,7 +549,10 @@ private fun AuthenticatedQuickiApp(
                                     vm.setVertical(Vertical.SERVICES)
                                     navController.navigate("provider/${provider.id}")
                                 },
+                                onAddItem = { store, item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
+                                onDecrementItem = { vm.decrementItemById(it) },
                                 onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
+                                onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
                                 onRetry = { vm.emitMessage("Retrying search...") }
                             )
                             StickyCartBar(
@@ -487,8 +589,19 @@ private fun AuthenticatedQuickiApp(
                             config = config,
                             unreadNotifications = unreadNotifs,
                             isSeeding = isSeeding,
+                            onUpdateProfile = { name, phone ->
+                                vm.updateProfileBasic(name, phone) {}
+                            },
+                            onOpenOrders = {
+                                navController.navigate(Routes.ORDERS) {
+                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
                             onOpenAddresses = { navController.navigate(Routes.ADDRESSES) },
                             onOpenFavorites = { navController.navigate(Routes.FAVOURITES) },
+                            onOpenDeals = { navController.navigate(Routes.DEALS) },
                             onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
                             onOpenHelp = { navController.navigate(Routes.HELP) },
                             onOpenPrivacy = { navController.navigate(Routes.PRIVACY) },
@@ -511,6 +624,114 @@ private fun AuthenticatedQuickiApp(
                                 scope.launch { QuickiPrefsDataStore(context).clearVerifiedMobile() }
                                 performSafeSignOut(credentialManager, scope, onSignedOut)
                             }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.SUBCATEGORY,
+                        arguments = listOf(
+                            navArgument("vertical") { type = NavType.StringType },
+                            navArgument("subcategory") { type = NavType.StringType }
+                        )
+                    ) { backStack ->
+                        val vert = safeEnum(backStack.arguments?.getString("vertical"), Vertical.FOOD)
+                        val sub = Uri.decode(backStack.arguments?.getString("subcategory").orEmpty())
+                        SubcategoryExplorerScreen(
+                            vertical = vert,
+                            initialSubcategory = sub,
+                            storesState = storesState,
+                            allItemsState = allItemsState,
+                            cart = cart,
+                            config = config,
+                            userProfile = profile,
+                            onBack = { navController.popBackStack() },
+                            onOpenStore = { store ->
+                                vm.setVertical(safeEnum(store.vertical, vert))
+                                navController.navigate("store/${store.id}")
+                            },
+                            onOpenCart = { navController.navigate(Routes.CART) },
+                            onAddItem = { store, item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
+                            onDecrementItem = { vm.decrementItemById(it) },
+                            onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
+                            onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
+                            onRetry = { vm.emitMessage("Refreshing items...") }
+                        )
+                    }
+
+                    composable(Routes.DEALS) {
+                        DealsAndOffersScreen(
+                            couponsState = couponsState,
+                            storesState = storesState,
+                            allItemsState = allItemsState,
+                            cart = cart,
+                            config = config,
+                            userProfile = profile,
+                            onBack = { navController.popBackStack() },
+                            onApplyCoupon = { coupon ->
+                                if (cart.empty) {
+                                    vm.emitMessage("Add items to cart first, then use code ${coupon.code}!")
+                                } else {
+                                    vm.applyCoupon(coupon)
+                                    navController.navigate(Routes.CART)
+                                }
+                            },
+                            onOpenStore = { store ->
+                                vm.setVertical(safeEnum(store.vertical, Vertical.FOOD))
+                                navController.navigate("store/${store.id}")
+                            },
+                            onOpenCart = { navController.navigate(Routes.CART) },
+                            onAddItem = { store, item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
+                            onDecrementItem = { vm.decrementItemById(it) },
+                            onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
+                            onRetry = { vm.emitMessage("Refreshing deals...") }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.CATALOG,
+                        arguments = listOf(
+                            navArgument("vertical") { type = NavType.StringType },
+                            navArgument("mode") { type = NavType.StringType }
+                        )
+                    ) { backStack ->
+                        val vert = safeEnum(backStack.arguments?.getString("vertical"), Vertical.FOOD)
+                        val mode = backStack.arguments?.getString("mode").orEmpty()
+                        CatalogModeScreen(
+                            vertical = vert,
+                            mode = mode,
+                            storesState = storesState,
+                            allItemsState = allItemsState,
+                            cart = cart,
+                            config = config,
+                            userProfile = profile,
+                            onBack = { navController.popBackStack() },
+                            onOpenStore = { store ->
+                                vm.setVertical(safeEnum(store.vertical, vert))
+                                navController.navigate("store/${store.id}")
+                            },
+                            onOpenCart = { navController.navigate(Routes.CART) },
+                            onAddItem = { store, item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
+                            onDecrementItem = { vm.decrementItemById(it) },
+                            onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
+                            onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
+                            onRetry = { vm.emitMessage("Refreshing catalog...") }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.SERVICE_PACKAGES,
+                        arguments = listOf(navArgument("serviceType") { type = NavType.StringType })
+                    ) { backStack ->
+                        val serviceType = safeEnum(backStack.arguments?.getString("serviceType"), ServiceType.ELECTRICIAN)
+                        ServicePackagesScreen(
+                            serviceType = serviceType,
+                            providersState = providersState,
+                            onBack = { navController.popBackStack() },
+                            onSelectProvider = { provider, pkg ->
+                                val pkgSuffix = if (pkg != null) "?pkgId=${Uri.encode(pkg.id)}" else ""
+                                navController.navigate("provider/${provider.id}$pkgSuffix")
+                            },
+                            onViewAllPros = { navController.navigate("providers/${serviceType.name}") }
                         )
                     }
 
@@ -701,7 +922,7 @@ private fun AuthenticatedQuickiApp(
                     composable(Routes.SERVICES) {
                         ServicesTypesScreen(
                             onBack = { navController.popBackStack() },
-                            onSelectType = { navController.navigate("providers/${it.name}") }
+                            onSelectType = { navController.navigate("service_packages/${it.name}") }
                         )
                     }
 
@@ -715,6 +936,7 @@ private fun AuthenticatedQuickiApp(
                             serviceType = serviceType,
                             providersState = providersState,
                             onBack = { navController.popBackStack() },
+                            onOpenPackages = { navController.navigate("service_packages/${serviceType.name}") },
                             onSelectProvider = { navController.navigate("provider/${it.id}") },
                             onRetry = { vm.emitMessage("Refreshing professionals...") }
                         )
@@ -722,9 +944,17 @@ private fun AuthenticatedQuickiApp(
 
                     composable(
                         route = Routes.PROVIDER_DETAIL,
-                        arguments = listOf(navArgument("providerId") { type = NavType.StringType })
+                        arguments = listOf(
+                            navArgument("providerId") { type = NavType.StringType },
+                            navArgument("pkgId") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            }
+                        )
                     ) { backStack ->
                         val providerId = backStack.arguments?.getString("providerId").orEmpty()
+                        val pkgId = backStack.arguments?.getString("pkgId")
                         val provider = (providersState as? UiState.Success)?.data?.find { it.id == providerId }
                         LaunchedEffect(providerId) {
                             if (providerId.isNotBlank()) vm.loadReviewsForTarget(providerId)
@@ -738,10 +968,11 @@ private fun AuthenticatedQuickiApp(
                                 loadingSlots = loadingSlots,
                                 reviewsState = targetReviews,
                                 isCreatingBooking = isCreatingBooking,
+                                initialPackageId = pkgId,
                                 onBack = { navController.popBackStack() },
                                 onDateChanged = { dateKey -> vm.loadLockedSlots(provider.id, dateKey) },
-                                onBookSlot = { dateKey, dateLabel, slot, notes, payment ->
-                                    vm.createBooking(provider, dateKey, dateLabel, slot, profile?.defaultAddressText.orEmpty(), notes, payment) { bookingId ->
+                                onBookSlot = { dateKey, dateLabel, slot, notes, payment, overridePrice ->
+                                    vm.createBooking(provider, dateKey, dateLabel, slot, profile?.defaultAddressText.orEmpty(), notes, payment, overridePrice) { bookingId ->
                                         navController.navigate("booking_success/$bookingId") {
                                             popUpTo(Routes.HOME) { inclusive = false }
                                         }
@@ -754,13 +985,20 @@ private fun AuthenticatedQuickiApp(
                     composable(Routes.FAVOURITES) {
                         FavouritesScreen(
                             storesState = storesState,
+                            allItemsState = allItemsState,
+                            cart = cart,
+                            config = config,
                             userProfile = profile,
                             onBack = { navController.popBackStack() },
                             onOpenStore = { store ->
                                 vm.setVertical(safeEnum(store.vertical, Vertical.FOOD))
                                 navController.navigate("store/${store.id}")
                             },
-                            onToggleFavoriteStore = { vm.toggleFavoriteStore(it) }
+                            onOpenCart = { navController.navigate(Routes.CART) },
+                            onAddItem = { store, item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
+                            onDecrementItem = { vm.decrementItemById(it) },
+                            onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
+                            onToggleFavoriteItem = { vm.toggleFavoriteItem(it) }
                         )
                     }
 

@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+-keep class org.osmdroid.** { *; }
+-dontwarn org.osmdroid.**
+-keep class com.example.core.QuickiMessagingService { *; }
+
