@@ -25,6 +25,8 @@ jobs:
   build-release:
     name: Build & Release APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
@@ -59,16 +61,26 @@ jobs:
           if [[ -n "$SDKMANAGER" ]]; then
             echo "Found sdkmanager at: $SDKMANAGER"
             (yes || true) | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-            echo "Ensuring platform-tools and build-tools are ready..."
+            echo "Ensuring platform-tools and API 37 packages are ready..."
             "$SDKMANAGER" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" || true
           else
             echo "::warning::sdkmanager not found; relying on preinstalled SDK packages and Gradle auto-install."
           fi
 
+          # Work around AGP/runner naming mismatch between android-37 and android-37.0
+          mkdir -p "$SDK_DIR/platforms"
+          if [[ -d "$SDK_DIR/platforms/android-37.0" && ! -e "$SDK_DIR/platforms/android-37" ]]; then
+            (ln -s android-37.0 "$SDK_DIR/platforms/android-37" || sudo ln -s android-37.0 "$SDK_DIR/platforms/android-37") || true
+            echo "Linked android-37 -> android-37.0"
+          elif [[ -d "$SDK_DIR/platforms/android-37" && ! -e "$SDK_DIR/platforms/android-37.0" ]]; then
+            (ln -s android-37 "$SDK_DIR/platforms/android-37.0" || sudo ln -s android-37 "$SDK_DIR/platforms/android-37.0") || true
+            echo "Linked android-37.0 -> android-37"
+          fi
+
           echo "Installed platforms:"
-          ls -1 "$SDK_DIR/platforms" 2>/dev/null || true
+          ls -la "$SDK_DIR/platforms" 2>/dev/null || true
           echo "Installed build-tools:"
-          ls -1 "$SDK_DIR/build-tools" 2>/dev/null || true
+          ls -la "$SDK_DIR/build-tools" 2>/dev/null || true
 
       - name: Read app version metadata
         id: version
@@ -135,12 +147,21 @@ jobs:
           TASK="${{ steps.signing.outputs.build_task }}"
           APK_PATH="${{ steps.signing.outputs.apk_path }}"
           java -version
+          free -h || true
           ls -la gradle/wrapper/ || true
+          GRADLE_FLAGS=(
+            --no-daemon
+            --no-configuration-cache
+            --stacktrace
+            "-Dorg.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+            "-Dorg.gradle.workers.max=2"
+            "-Dorg.gradle.parallel=false"
+          )
           if [[ -f ./gradlew ]]; then
             chmod +x ./gradlew
-            ./gradlew "$TASK" --no-daemon --stacktrace
+            ./gradlew "$TASK" "${GRADLE_FLAGS[@]}"
           else
-            gradle "$TASK" --no-daemon --stacktrace
+            gradle "$TASK" "${GRADLE_FLAGS[@]}"
           fi
           if [[ ! -f "$APK_PATH" ]]; then
             echo "::error::Expected APK not found at $APK_PATH"
@@ -171,7 +192,7 @@ jobs:
             - **Signing:** `${{ steps.signing.outputs.build_variant }}`
             - **Commit:** `${{ github.sha }}`
           files: dist/${{ steps.version.outputs.apk_name }}
-          make_latest: true
+          make_latest: "true"
 
       - name: Trigger real-time Firestore update prompt (optional)
         env:
