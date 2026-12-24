@@ -20,6 +20,13 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val googleWebClientId =
+      providers.environmentVariable("GOOGLE_WEB_CLIENT_ID")
+        .orElse(providers.gradleProperty("GOOGLE_WEB_CLIENT_ID"))
+        .orElse("")
+        .get()
+    resValue("string", "default_web_client_id", googleWebClientId)
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
