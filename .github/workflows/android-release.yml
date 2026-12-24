@@ -23,28 +23,39 @@ permissions:
 
 jobs:
   build-release:
-    name: Build Signed Release APK
+    name: Build & Release APK
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
           cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          fi
 
       - name: Read app version metadata
         id: version
         run: |
           VERSION_CODE=$(grep -E '^\s*versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*=\s*([0-9]+).*/\1/')
           VERSION_NAME=$(grep -E '^\s*versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          if [[ -z "$VERSION_CODE" || -z "$VERSION_NAME" ]]; then
+            echo "::error::Could not parse versionCode or versionName from app/build.gradle.kts"
+            exit 1
+          fi
           TAG_NAME="v${VERSION_NAME}-b${VERSION_CODE}"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG_NAME="${{ github.ref_name }}"
@@ -54,43 +65,66 @@ jobs:
           echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "apk_name=Quicki-${TAG_NAME}.apk" >> "$GITHUB_OUTPUT"
 
-      - name: Validate release signing secrets
+      - name: Configure signing keystore
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [[ -z "$KEYSTORE_BASE64" || -z "$STORE_PASSWORD" || -z "$KEY_PASSWORD" ]]; then
-            echo "::error::Missing GitHub signing secrets. Add KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD under Repository Settings -> Secrets and variables -> Actions."
-            exit 1
+          set -euo pipefail
+          if [[ -n "${KEYSTORE_BASE64:-}" && -n "${STORE_PASSWORD:-}" && -n "${KEY_PASSWORD:-}" ]]; then
+            echo "Using custom upload keystore from GitHub Secrets for signed release build."
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${GITHUB_WORKSPACE}/my-upload-key.jks"
+            echo "build_task=assembleRelease" >> "$GITHUB_OUTPUT"
+            echo "apk_path=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
+            echo "build_variant=release (upload key)" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD not set. Falling back to the project's Firebase-registered debug keystore so an installable APK (with working Google Sign-In) is still released."
+            if [[ -f "debug.keystore.base64" ]]; then
+              tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
+            else
+              echo "::warning::debug.keystore.base64 not found; generating a temporary debug keystore."
+              keytool -genkeypair -v \
+                -keystore "${GITHUB_WORKSPACE}/debug.keystore" \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            fi
+            echo "build_task=assembleDebug" >> "$GITHUB_OUTPUT"
+            echo "apk_path=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "build_variant=debug-signed (Firebase SHA-1)" >> "$GITHUB_OUTPUT"
           fi
-          echo "$KEYSTORE_BASE64" | base64 --decode > "${{ github.workspace }}/my-upload-key.jks"
 
-      - name: Ensure Gradle wrapper is executable
-        run: |
-          if [[ -f ./gradlew ]]; then
-            chmod +x ./gradlew
-          fi
-
-      - name: Build release APK
+      - name: Build APK
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          TASK="${{ steps.signing.outputs.build_task }}"
+          APK_PATH="${{ steps.signing.outputs.apk_path }}"
           if [[ -f ./gradlew ]]; then
-            ./gradlew assembleRelease --no-daemon
+            chmod +x ./gradlew
+            ./gradlew "$TASK" --no-daemon --stacktrace
           else
-            gradle assembleRelease --no-daemon
+            gradle "$TASK" --no-daemon --stacktrace
           fi
-          ls -la app/build/outputs/apk/release/
-          cp app/build/outputs/apk/release/app-release.apk "app/build/outputs/apk/release/${{ steps.version.outputs.apk_name }}"
+          if [[ ! -f "$APK_PATH" ]]; then
+            echo "::error::Expected APK not found at $APK_PATH"
+            ls -la app/build/outputs/apk/ || true
+            exit 1
+          fi
+          mkdir -p dist
+          cp "$APK_PATH" "dist/${{ steps.version.outputs.apk_name }}"
+          ls -lh dist/
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Quicki-release-apk
-          path: app/build/outputs/apk/release/${{ steps.version.outputs.apk_name }}
+          name: Quicki-${{ steps.version.outputs.tag }}-apk
+          path: dist/${{ steps.version.outputs.apk_name }}
           retention-days: 90
 
       - name: Publish GitHub Release
@@ -99,9 +133,14 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: Quicki ${{ steps.version.outputs.tag }}
-          body: ${{ github.event.inputs.release_notes || 'New Quicki release build generated automatically on push.' }}
-          files: app/build/outputs/apk/release/${{ steps.version.outputs.apk_name }}
-          make_latest: true
+          body: |
+            ${{ github.event.inputs.release_notes || 'New Quicki APK built automatically on push.' }}
+
+            - **Version:** `${{ steps.version.outputs.name }}` (build `${{ steps.version.outputs.code }}`)
+            - **Signing:** `${{ steps.signing.outputs.build_variant }}`
+            - **Commit:** `${{ github.sha }}`
+          files: dist/${{ steps.version.outputs.apk_name }}
+          make_latest: "true"
 
       - name: Trigger real-time Firestore update prompt (optional)
         env:
@@ -114,9 +153,9 @@ jobs:
           UPDATE_MESSAGE: ${{ github.event.inputs.release_notes || 'A new version of Quicki is ready with improvements and fixes.' }}
           FORCE_UPDATE: ${{ github.event.inputs.force_update || 'false' }}
         run: |
-          if [[ -z "$FIREBASE_SERVICE_ACCOUNT_JSON" ]]; then
+          if [[ -z "${FIREBASE_SERVICE_ACCOUNT_JSON:-}" ]]; then
             echo "FIREBASE_SERVICE_ACCOUNT_JSON not set; skipping automatic Firestore update prompt."
-            echo "You can update config/app manually in the Firebase Console to notify users in real time."
+            echo "Update config/app in the Firebase Console to notify users in real time."
             exit 0
           fi
           npm install --no-save firebase-admin
@@ -150,8 +189,9 @@ jobs:
             process.exit(1);
           });
           EOF
-        continue-on-error: false
 
-      - name: Clean up temporary keystore
+      - name: Clean up temporary keystores
         if: always()
-        run: rm -f "${{ github.workspace }}/my-upload-key.jks"
+        run: |
+          rm -f "${{ github.workspace }}/my-upload-key.jks"
+          rm -f "${{ github.workspace }}/debug.keystore"
