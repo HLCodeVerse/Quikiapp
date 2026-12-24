@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -142,6 +143,9 @@ class QuickiViewModel(
     val onboardingDone: StateFlow<Boolean> = prefs.onboardingDone
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), true)
 
+    val verifiedPhone: StateFlow<String> = prefs.verifiedPhone
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), "")
+
     private val _selectedStoreItems = MutableStateFlow<UiState<List<StoreItem>>>(UiState.Loading)
     val selectedStoreItems: StateFlow<UiState<List<StoreItem>>> = _selectedStoreItems.asStateFlow()
 
@@ -162,10 +166,13 @@ class QuickiViewModel(
 
     init {
         viewModelScope.launch {
+            val savedPhone = runCatching { prefs.verifiedPhone.first() }.getOrDefault("")
+            val savedName = runCatching { prefs.pendingSignUpName.first() }.getOrDefault("")
             repository.ensureUserProfileExists(
-                name = userDisplayName.ifBlank { "Quicki User" },
+                name = savedName.ifBlank { userDisplayName }.ifBlank { "Quicki User" },
                 email = userEmail,
-                photoUrl = userPhotoUrl
+                photoUrl = userPhotoUrl,
+                phone = savedPhone
             )
         }
         viewModelScope.launch {

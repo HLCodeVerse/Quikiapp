@@ -23,4 +23,15 @@
     <string name="update_now">Update Now</string>
     <string name="update_later">Later</string>
     <string name="app_version_title">App Version &amp; Updates</string>
+    <string name="auth_tab_login">Login</string>
+    <string name="auth_tab_signup">Sign Up</string>
+    <string name="auth_send_otp">Send OTP</string>
+    <string name="auth_verify_otp">Verify &amp; Continue</string>
+    <string name="auth_resend_otp">Resend OTP</string>
+    <string name="auth_change_number">Change number</string>
+    <string name="auth_demo_otp_badge">Demo OTP: 123456 (no SMS sent)</string>
+    <string name="auth_autofill_otp">Autofill 123456</string>
+    <string name="auth_or_divider">OR</string>
+    <string name="auth_complete_google">Finish Sign-In with Google</string>
+    <string name="auth_mobile_verified_note">Mobile verified. Finish Google Sign-In to sync your orders securely.</string>
 </resources>

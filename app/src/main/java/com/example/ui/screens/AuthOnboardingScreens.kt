@@ -35,16 +35,20 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -65,6 +69,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -291,9 +296,15 @@ fun OnboardingScreen(onFinishOnboarding: () -> Unit) {
     }
 }
 
+private const val DEMO_OTP_CODE = "123456"
+
+private enum class AuthMode { LOGIN, SIGN_UP }
+private enum class MobileAuthStep { ENTER_DETAILS, VERIFY_OTP, VERIFIED }
+
 @Composable
 fun GoogleSignInScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    onMobileVerified: suspend (phone: String, name: String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -301,6 +312,13 @@ fun GoogleSignInScreen(
 
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    var authMode by remember { mutableStateOf(AuthMode.LOGIN) }
+    var step by remember { mutableStateOf(MobileAuthStep.ENTER_DETAILS) }
+    var fullName by remember { mutableStateOf("") }
+    var mobileNumber by remember { mutableStateOf("") }
+    var otpCode by remember { mutableStateOf("") }
+    var resendSeconds by remember { mutableStateOf(0) }
 
     // Silent auto sign-in check on startup
     LaunchedEffect(Unit) {
@@ -313,26 +331,55 @@ fun GoogleSignInScreen(
         )
     }
 
+    LaunchedEffect(step, resendSeconds) {
+        if (step == MobileAuthStep.VERIFY_OTP && resendSeconds > 0) {
+            delay(1000L)
+            resendSeconds -= 1
+        }
+    }
+
+    fun startGoogleSignIn() {
+        if (isLoading) return
+        errorMessage = null
+        isLoading = true
+        launchInteractiveGoogleSignIn(
+            context = context,
+            credentialManager = credentialManager,
+            scope = scope,
+            onAuthSuccess = {
+                isLoading = false
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                isLoading = false
+                errorMessage = msg
+            },
+            onAuthCancelled = {
+                isLoading = false
+            }
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(BackgroundLight)
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(24.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Spacer(Modifier.height(16.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Surface(
-                modifier = Modifier.size(38.dp),
+                modifier = Modifier.size(36.dp),
                 shape = RoundedCornerShape(12.dp),
                 color = FoodPrimary
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Bolt, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Filled.Bolt, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
             Text(
@@ -342,48 +389,371 @@ fun GoogleSignInScreen(
             )
         }
 
-        Spacer(Modifier.weight(1f))
-
+        Spacer(Modifier.height(14.dp))
         Image(
             painter = painterResource(id = R.drawable.img_hero_quicki),
             contentDescription = "Quicki food, grocery, and home services",
-            contentScale = ContentScale.Fit,
+            contentScale = ContentScale.Crop,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(250.dp)
-                .clip(RoundedCornerShape(24.dp))
+                .height(150.dp)
+                .clip(RoundedCornerShape(20.dp))
         )
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(16.dp))
         Text(
-            text = "Everything at your doorstep",
-            style = MaterialTheme.typography.headlineMedium,
+            text = if (authMode == AuthMode.LOGIN) "Welcome back" else "Create your account",
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
             color = TextPrimary,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "Sign in with Google to order fresh meals, everyday groceries, and verified home services across India.",
-            style = MaterialTheme.typography.bodyLarge,
-            color = TextMuted,
-            textAlign = TextAlign.Center
-        )
-
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PillTag("Food", FoodPrimary)
             PillTag("Grocery", GroceryPrimary)
             PillTag("Services", ServicesPrimary)
         }
 
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(16.dp))
+
+        // Login / Sign Up segmented switcher
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color(0xFFECECF2),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(modifier = Modifier.padding(4.dp)) {
+                AuthModeTab(
+                    label = stringResource(R.string.auth_tab_login),
+                    selected = authMode == AuthMode.LOGIN,
+                    modifier = Modifier.weight(1f).testTag("auth_tab_login"),
+                    onClick = {
+                        authMode = AuthMode.LOGIN
+                        step = MobileAuthStep.ENTER_DETAILS
+                        otpCode = ""
+                        errorMessage = null
+                    }
+                )
+                AuthModeTab(
+                    label = stringResource(R.string.auth_tab_signup),
+                    selected = authMode == AuthMode.SIGN_UP,
+                    modifier = Modifier.weight(1f).testTag("auth_tab_signup"),
+                    onClick = {
+                        authMode = AuthMode.SIGN_UP
+                        step = MobileAuthStep.ENTER_DETAILS
+                        otpCode = ""
+                        errorMessage = null
+                    }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // Mobile + Dummy OTP card
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                when (step) {
+                    MobileAuthStep.ENTER_DETAILS -> {
+                        if (authMode == AuthMode.SIGN_UP) {
+                            OutlinedTextField(
+                                value = fullName,
+                                onValueChange = { fullName = it },
+                                label = { Text("Full Name") },
+                                leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().testTag("auth_name_input")
+                            )
+                        }
+                        OutlinedTextField(
+                            value = mobileNumber,
+                            onValueChange = {
+                                mobileNumber = it.filter { ch -> ch.isDigit() }.take(10)
+                                errorMessage = null
+                            },
+                            label = { Text("Mobile Number") },
+                            prefix = { Text("+91 ") },
+                            leadingIcon = { Icon(Icons.Filled.Phone, contentDescription = null) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("auth_phone_input")
+                        )
+
+                        Surface(
+                            color = Color(0xFFFFF7E6),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFFFB020).copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Sms,
+                                    contentDescription = null,
+                                    tint = Color(0xFF9A6200),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.auth_demo_otp_badge),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color(0xFF6B4400)
+                                )
+                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                when {
+                                    authMode == AuthMode.SIGN_UP && fullName.trim().length < 2 -> {
+                                        errorMessage = "Please enter your full name."
+                                    }
+                                    mobileNumber.length != 10 -> {
+                                        errorMessage = "Enter a valid 10-digit mobile number."
+                                    }
+                                    else -> {
+                                        errorMessage = null
+                                        otpCode = ""
+                                        resendSeconds = 30
+                                        step = MobileAuthStep.VERIFY_OTP
+                                    }
+                                }
+                            },
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = FoodPrimary, contentColor = Color.White),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("send_otp_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.auth_send_otp),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                    }
+
+                    MobileAuthStep.VERIFY_OTP -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Enter OTP",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "Sent to +91 $mobileNumber (Demo)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextMuted
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    step = MobileAuthStep.ENTER_DETAILS
+                                    otpCode = ""
+                                    errorMessage = null
+                                },
+                                modifier = Modifier.testTag("change_phone_button")
+                            ) {
+                                Text(stringResource(R.string.auth_change_number), color = FoodPrimary)
+                            }
+                        }
+
+                        Surface(
+                            color = Color(0xFFFFF7E6),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFFFB020).copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.auth_demo_otp_badge),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = Color(0xFF6B4400),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        otpCode = DEMO_OTP_CODE
+                                        errorMessage = null
+                                    },
+                                    modifier = Modifier.testTag("autofill_otp_chip")
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.auth_autofill_otp),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = FoodPrimary
+                                    )
+                                }
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = otpCode,
+                            onValueChange = {
+                                otpCode = it.filter { ch -> ch.isDigit() }.take(6)
+                                errorMessage = null
+                            },
+                            label = { Text("6-Digit Demo OTP") },
+                            leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                            placeholder = { Text(DEMO_OTP_CODE) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("otp_input")
+                        )
+
+                        Button(
+                            onClick = {
+                                if (otpCode != DEMO_OTP_CODE) {
+                                    errorMessage = "Invalid OTP. Please enter demo OTP $DEMO_OTP_CODE."
+                                } else {
+                                    errorMessage = null
+                                    isLoading = true
+                                    scope.launch {
+                                        onMobileVerified(mobileNumber, if (authMode == AuthMode.SIGN_UP) fullName.trim() else "")
+                                        isLoading = false
+                                    }
+                                }
+                            },
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = FoodPrimary, contentColor = Color.White),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("verify_otp_button")
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Verifying...")
+                            } else {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = stringResource(R.string.auth_verify_otp),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    otpCode = ""
+                                    resendSeconds = 30
+                                    errorMessage = null
+                                },
+                                enabled = resendSeconds == 0,
+                                modifier = Modifier.testTag("resend_otp_button")
+                            ) {
+                                Text(
+                                    text = if (resendSeconds > 0) "Resend Demo OTP in ${resendSeconds}s" else stringResource(R.string.auth_resend_otp),
+                                    color = if (resendSeconds > 0) TextMuted else FoodPrimary
+                                )
+                            }
+                        }
+                    }
+
+                    MobileAuthStep.VERIFIED -> {
+                        Surface(
+                            color = Color(0xFFEAF7F0),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, GroceryPrimary.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = GroceryPrimary)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "+91 $mobileNumber verified",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = GroceryPrimary
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.auth_mobile_verified_note),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary
+                                    )
+                                }
+                            }
+                        }
+
+                        Button(
+                            onClick = { startGoogleSignIn() },
+                            enabled = !isLoading,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = Color.White),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("finish_google_sign_in_button")
+                        ) {
+                            if (isLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color.White, strokeWidth = 2.dp)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Signing in...")
+                            } else {
+                                Text(
+                                    text = stringResource(R.string.auth_complete_google),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                        }
+
+                        TextButton(
+                            onClick = {
+                                step = MobileAuthStep.ENTER_DETAILS
+                                otpCode = ""
+                                errorMessage = null
+                            },
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        ) {
+                            Text("Use a different mobile number", color = TextMuted)
+                        }
+                    }
+                }
+            }
+        }
 
         if (!errorMessage.isNullOrBlank()) {
+            Spacer(Modifier.height(10.dp))
             Surface(
                 color = Color(0xFFFDECEB),
                 shape = RoundedCornerShape(12.dp),
                 border = BorderStroke(1.dp, Color(0xFFB3261E).copy(alpha = 0.3f)),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
                     text = errorMessage.orEmpty(),
@@ -394,61 +764,90 @@ fun GoogleSignInScreen(
             }
         }
 
-        Button(
-            onClick = {
-                if (isLoading) return@Button
-                errorMessage = null
-                isLoading = true
-                launchInteractiveGoogleSignIn(
-                    context = context,
-                    credentialManager = credentialManager,
-                    scope = scope,
-                    onAuthSuccess = {
-                        isLoading = false
-                        onAuthSuccess()
-                    },
-                    onAuthError = { msg ->
-                        isLoading = false
-                        errorMessage = msg
-                    },
-                    onAuthCancelled = {
-                        isLoading = false
-                    }
+        if (step != MobileAuthStep.VERIFIED) {
+            Spacer(Modifier.height(14.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
+                Text(
+                    text = stringResource(R.string.auth_or_divider),
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = TextMuted
                 )
-            },
-            enabled = !isLoading,
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = TextPrimary, contentColor = Color.White),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(54.dp)
-                .testTag("google_sign_in_button")
-        ) {
-            if (isLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    color = Color.White,
-                    strokeWidth = 2.dp
-                )
-                Spacer(Modifier.width(10.dp))
-                Text("Signing in...", style = MaterialTheme.typography.labelLarge)
-            } else {
-                Surface(shape = CircleShape, color = Color.White, modifier = Modifier.size(24.dp)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text("G", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold), color = FoodPrimary)
+                HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outline)
+            }
+
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = { startGoogleSignIn() },
+                enabled = !isLoading,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .testTag("google_sign_in_button")
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = FoodPrimary,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Signing in...", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                } else {
+                    Surface(shape = CircleShape, color = Color(0xFFFFF0ED), modifier = Modifier.size(24.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("G", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold), color = FoodPrimary)
+                        }
                     }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = stringResource(R.string.sign_in_google),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = TextPrimary
+                    )
                 }
-                Spacer(Modifier.width(10.dp))
-                Text("Continue with Google", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
             }
         }
+
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "Secure sign-in powered by Google. Prices in ₹.",
+            text = "Demo OTP (123456) logs you in locally without SMS. Use Google Sign-In for cloud sync.",
             style = MaterialTheme.typography.bodySmall,
             color = TextMuted,
             textAlign = TextAlign.Center
         )
+    }
+}
+
+@Composable
+private fun AuthModeTab(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) Color.White else Color.Transparent,
+        shadowElevation = if (selected) 2.dp else 0.dp,
+        modifier = modifier.height(48.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                ),
+                color = if (selected) FoodPrimary else TextMuted
+            )
+        }
     }
 }
 
@@ -467,6 +866,7 @@ private fun PillTag(label: String, color: Color) {
 @Composable
 fun ProfileSetupScreen(
     initialName: String,
+    initialPhone: String = "",
     email: String,
     onSave: (
         name: String,
@@ -478,8 +878,8 @@ fun ProfileSetupScreen(
         pincode: String
     ) -> Unit
 ) {
-    var name by remember { mutableStateOf(initialName) }
-    var phone by remember { mutableStateOf("") }
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var phone by remember(initialPhone) { mutableStateOf(initialPhone.filter { it.isDigit() }.take(10)) }
     var label by remember { mutableStateOf("Home") }
     var fullAddress by remember { mutableStateOf("") }
     var landmark by remember { mutableStateOf("") }

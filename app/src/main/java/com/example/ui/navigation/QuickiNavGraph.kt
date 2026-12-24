@@ -64,6 +64,7 @@ import com.example.core.safeEnum
 import com.example.data.model.ServiceType
 import com.example.data.model.UiState
 import com.example.data.model.Vertical
+import com.example.data.repository.LocalQuickiStore
 import com.example.data.repository.QuickiRepository
 import com.example.data.repository.performSafeSignOut
 import com.example.ui.components.StickyCartBar
@@ -144,6 +145,9 @@ fun QuickiAppRoot() {
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { QuickiPrefsDataStore(context) }
     val onboardingDone by prefs.onboardingDone.collectAsStateWithLifecycle(initialValue = false)
+    val mobileSessionActive by prefs.mobileSessionActive.collectAsStateWithLifecycle(initialValue = false)
+    val savedMobilePhone by prefs.verifiedPhone.collectAsStateWithLifecycle(initialValue = "")
+    val savedMobileName by prefs.pendingSignUpName.collectAsStateWithLifecycle(initialValue = "")
 
     var showSplash by remember { mutableStateOf(true) }
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
@@ -156,21 +160,59 @@ fun QuickiAppRoot() {
         onDispose { Firebase.auth.removeAuthStateListener(listener) }
     }
 
+    val isMobileMode = currentUser == null && mobileSessionActive && savedMobilePhone.length == 10
+
     when {
         showSplash -> QuickiTheme(Vertical.FOOD) {
             SplashScreen(onFinished = { showSplash = false })
         }
-        currentUser == null && !onboardingDone -> QuickiTheme(Vertical.FOOD) {
+        currentUser == null && !isMobileMode && !onboardingDone -> QuickiTheme(Vertical.FOOD) {
             OnboardingScreen(
                 onFinishOnboarding = {
                     scope.launch { prefs.setOnboardingDone(true) }
                 }
             )
         }
-        currentUser == null -> QuickiTheme(Vertical.FOOD) {
+        currentUser == null && !isMobileMode -> QuickiTheme(Vertical.FOOD) {
             GoogleSignInScreen(
-                onAuthSuccess = { currentUser = Firebase.auth.currentUser }
+                onAuthSuccess = { currentUser = Firebase.auth.currentUser },
+                onMobileVerified = { phone, name ->
+                    prefs.startMobileSession(phone, name)
+                }
             )
+        }
+        isMobileMode -> {
+            val mobileUid = "mobile_$savedMobilePhone"
+            key(mobileUid) {
+                val vm: QuickiViewModel = viewModel(
+                    key = mobileUid,
+                    factory = viewModelFactory {
+                        initializer {
+                            val app = checkNotNull(this[APPLICATION_KEY])
+                            val localStore = LocalQuickiStore(
+                                uid = mobileUid,
+                                initialPhone = savedMobilePhone,
+                                initialName = savedMobileName
+                            )
+                            QuickiViewModel(
+                                repository = QuickiRepository(localStore = localStore),
+                                prefs = QuickiPrefsDataStore(app),
+                                currentUserId = mobileUid,
+                                userEmail = "Mobile Demo (+91 $savedMobilePhone)",
+                                userDisplayName = savedMobileName.ifBlank { "Quicki Customer" },
+                                userPhotoUrl = null
+                            )
+                        }
+                    }
+                )
+                AuthenticatedQuickiApp(
+                    vm = vm,
+                    onSignedOut = {
+                        scope.launch { prefs.clearVerifiedMobile() }
+                        currentUser = null
+                    }
+                )
+            }
         }
         else -> {
             val user = currentUser!!
@@ -183,7 +225,7 @@ fun QuickiAppRoot() {
                             val dbId = app.getString(R.string.firestore_database_id)
                             val db = FirebaseFirestore.getInstance(dbId)
                             QuickiViewModel(
-                                repository = QuickiRepository(db),
+                                repository = QuickiRepository(firestoreDb = db),
                                 prefs = QuickiPrefsDataStore(app),
                                 currentUserId = user.uid,
                                 userEmail = user.email.orEmpty(),
@@ -232,6 +274,7 @@ private fun AuthenticatedQuickiApp(
     val nowMs by vm.nowMs.collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success)?.data
+    val verifiedPhone by vm.verifiedPhone.collectAsStateWithLifecycle()
     val unreadNotifs = (notificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -254,6 +297,7 @@ private fun AuthenticatedQuickiApp(
         if (profile != null && !profile.profileComplete) {
             ProfileSetupScreen(
                 initialName = profile.name,
+                initialPhone = profile.phone.ifBlank { verifiedPhone },
                 email = profile.email,
                 onSave = { name, phone, label, fullAddr, landmark, city, pin ->
                     vm.completeProfileSetup(name, phone, label, fullAddr, landmark, city, pin) {}
@@ -459,10 +503,12 @@ private fun AuthenticatedQuickiApp(
                             onSeedDemo = { vm.seedDemoData() },
                             onDeleteAccount = {
                                 vm.deleteAccount {
+                                    scope.launch { QuickiPrefsDataStore(context).clearVerifiedMobile() }
                                     performSafeSignOut(credentialManager, scope, onSignedOut)
                                 }
                             },
                             onLogout = {
+                                scope.launch { QuickiPrefsDataStore(context).clearVerifiedMobile() }
                                 performSafeSignOut(credentialManager, scope, onSignedOut)
                             }
                         )

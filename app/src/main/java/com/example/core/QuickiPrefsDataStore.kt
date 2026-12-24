@@ -20,6 +20,9 @@ class QuickiPrefsDataStore(context: Context) {
         val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         val LAST_VERTICAL = stringPreferencesKey("last_vertical")
+        val VERIFIED_PHONE = stringPreferencesKey("verified_phone")
+        val PENDING_SIGNUP_NAME = stringPreferencesKey("pending_signup_name")
+        val MOBILE_SESSION_ACTIVE = booleanPreferencesKey("mobile_session_active")
     }
 
     val onboardingDone: Flow<Boolean> = dataStore.data.map { prefs ->
@@ -38,12 +41,44 @@ class QuickiPrefsDataStore(context: Context) {
         safeEnum(prefs[Keys.LAST_VERTICAL], Vertical.FOOD)
     }
 
+    val verifiedPhone: Flow<String> = dataStore.data.map { prefs ->
+        prefs[Keys.VERIFIED_PHONE].orEmpty()
+    }
+
+    val pendingSignUpName: Flow<String> = dataStore.data.map { prefs ->
+        prefs[Keys.PENDING_SIGNUP_NAME].orEmpty()
+    }
+
+    val mobileSessionActive: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[Keys.MOBILE_SESSION_ACTIVE] ?: false
+    }
+
     suspend fun setOnboardingDone(done: Boolean) {
         dataStore.edit { it[Keys.ONBOARDING_DONE] = done }
     }
 
     suspend fun setLastVertical(vertical: Vertical) {
         dataStore.edit { it[Keys.LAST_VERTICAL] = vertical.name }
+    }
+
+    suspend fun startMobileSession(phone: String, name: String) {
+        val cleanPhone = phone.filter { it.isDigit() }.take(10)
+        val cleanName = name.trim().take(80)
+        dataStore.edit { prefs ->
+            prefs[Keys.VERIFIED_PHONE] = cleanPhone
+            if (cleanName.isNotBlank()) {
+                prefs[Keys.PENDING_SIGNUP_NAME] = cleanName
+            }
+            prefs[Keys.MOBILE_SESSION_ACTIVE] = true
+        }
+    }
+
+    suspend fun clearVerifiedMobile() {
+        dataStore.edit { prefs ->
+            prefs.remove(Keys.VERIFIED_PHONE)
+            prefs.remove(Keys.PENDING_SIGNUP_NAME)
+            prefs[Keys.MOBILE_SESSION_ACTIVE] = false
+        }
     }
 
     suspend fun addRecentSearch(query: String) {
