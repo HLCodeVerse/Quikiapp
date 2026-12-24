@@ -34,11 +34,15 @@ class QuickiApplication : Application(), ImageLoaderFactory {
         runCatching {
             val baseDir = File(cacheDir, "osmdroid").apply { mkdirs() }
             val tileCacheDir = File(baseDir, "tiles").apply { mkdirs() }
+            // Clear stale cached CARTO tiles (which may contain "API key required" watermarks)
+            listOf("CartoVoyager", "CartoPositron").forEach { legacy ->
+                File(tileCacheDir, legacy).takeIf { it.exists() }?.deleteRecursively()
+            }
             Configuration.getInstance().apply {
-                userAgentValue = "QuickiApp/${BuildConfig.VERSION_NAME} ($packageName; Android)"
+                userAgentValue = "QuikiApp/${BuildConfig.VERSION_NAME} ($packageName; Android)"
                 osmdroidBasePath = baseDir
                 osmdroidTileCache = tileCacheDir
-                tileDownloadThreads = 6
+                tileDownloadThreads = 2
                 tileFileSystemThreads = 4
                 cacheMapTileCount = 128
                 tileFileSystemCacheMaxBytes = 64L * 1024L * 1024L

@@ -51,7 +51,7 @@ data class NominatimPlace(
  * Gracefully falls back to deterministic curved routing if offline or rate-limited.
  */
 object OsmRoutingService {
-    private const val USER_AGENT = "QuickiApp/1.0 (Android; contact@quicki.local)"
+    private const val USER_AGENT = "QuikiApp/1.0 (Android; com.aistudio.quicki.mkrvqp)"
     private const val CONNECT_TIMEOUT_MS = 5500
     private const val READ_TIMEOUT_MS = 6500
 

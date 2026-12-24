@@ -119,9 +119,9 @@ private data class ResolvedAddress(
 )
 
 /**
- * Interactive OpenStreetMap (OSMDroid + CartoDB Voyager) location picker sheet with
+ * Interactive OpenStreetMap (OSMDroid) location picker sheet with
  * forward search, GPS "Use Current Location", fixed center pin, and debounced reverse geocoding.
- * Completely API-key-free.
+ * 100% free and API-key-free.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,7 +147,7 @@ fun LocationPickerSheet(
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
     var centerPoint by remember { mutableStateOf(initialCenter) }
     var moveCounter by remember { mutableIntStateOf(0) }
-    var mapLayer by remember { mutableStateOf(QuickiMapLayer.VOYAGER) }
+    var mapLayer by remember { mutableStateOf(QuickiMapLayer.STREET) }
 
     var showRoute by remember { mutableStateOf(initialShowRoute) }
     var isFetchingRoute by remember { mutableStateOf(false) }
@@ -458,7 +458,7 @@ fun LocationPickerSheet(
                     }
                 }
 
-                // Top-end free map layer switcher (Voyager / OSM / Light)
+                // Top-end free map layer switcher (Street / Clean / Detail)
                 Surface(
                     onClick = { mapLayer = mapLayer.next() },
                     shape = RoundedCornerShape(QuickiRadius.pill),
@@ -485,6 +485,24 @@ fun LocationPickerSheet(
                             text = mapLayer.label,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = accent.textPrimary
+                        )
+                    }
+                }
+
+                // Subtle OpenStreetMap attribution when route badge isn't occupying top-start
+                if (!showRoute) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = Color.White.copy(alpha = 0.84f),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = "© OpenStreetMap",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF334155),
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
                 }

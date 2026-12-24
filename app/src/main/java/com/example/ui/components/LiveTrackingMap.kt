@@ -83,22 +83,20 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Free, open-source, API-key-free Google Maps-style raster cartography powered by
- * OpenStreetMap + CartoDB Voyager tiles via OSMDroid.
+ * Free, open-source, zero-API-key raster cartography powered purely by
+ * OpenStreetMap community tile servers via OSMDroid.
  */
-internal val CartoVoyagerTiles = object : OnlineTileSourceBase(
-    "CartoVoyager",
+internal val OsmHotTiles = object : OnlineTileSourceBase(
+    "OsmHot",
     0,
     19,
     256,
     ".png",
     arrayOf(
-        "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
-        "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
-        "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
-        "https://d.basemaps.cartocdn.com/rastertiles/voyager/"
+        "https://a.tile.openstreetmap.fr/hot/",
+        "https://b.tile.openstreetmap.fr/hot/"
     ),
-    "© OpenStreetMap contributors • CARTO"
+    "© OpenStreetMap contributors • HOT"
 ) {
     override fun getTileURLString(pMapTileIndex: Long): String {
         val z = MapTileIndex.getZoom(pMapTileIndex)
@@ -107,19 +105,17 @@ internal val CartoVoyagerTiles = object : OnlineTileSourceBase(
         return "$baseUrl$z/$x/$y.png"
     }
 }
-internal val CartoPositronTiles = object : OnlineTileSourceBase(
-    "CartoPositron",
+
+internal val OsmGermanTiles = object : OnlineTileSourceBase(
+    "OsmDe",
     0,
     19,
     256,
     ".png",
     arrayOf(
-        "https://a.basemaps.cartocdn.com/light_all/",
-        "https://b.basemaps.cartocdn.com/light_all/",
-        "https://c.basemaps.cartocdn.com/light_all/",
-        "https://d.basemaps.cartocdn.com/light_all/"
+        "https://tile.openstreetmap.de/"
     ),
-    "© OpenStreetMap contributors • CARTO"
+    "© OpenStreetMap contributors"
 ) {
     override fun getTileURLString(pMapTileIndex: Long): String {
         val z = MapTileIndex.getZoom(pMapTileIndex)
@@ -130,14 +126,14 @@ internal val CartoPositronTiles = object : OnlineTileSourceBase(
 }
 
 internal enum class QuickiMapLayer(val label: String) {
-    VOYAGER("Voyager"),
-    STREET("OSM"),
-    LIGHT("Light");
+    STREET("Street"),
+    CLEAN("Clean"),
+    DETAILED("Detail");
 
     fun tileSource() = when (this) {
-        VOYAGER -> CartoVoyagerTiles
         STREET -> TileSourceFactory.MAPNIK
-        LIGHT -> CartoPositronTiles
+        CLEAN -> OsmHotTiles
+        DETAILED -> OsmGermanTiles
     }
 
     fun next(): QuickiMapLayer = entries[(ordinal + 1) % entries.size]
@@ -148,10 +144,12 @@ internal fun ensureOsmConfig(context: Context) {
         val baseDir = File(context.cacheDir, "osmdroid").apply { mkdirs() }
         val cacheDir = File(baseDir, "tiles").apply { mkdirs() }
         if (userAgentValue.isNullOrBlank() || userAgentValue == "osmdroid") {
-            userAgentValue = "QuickiApp/1.0 (${context.packageName}; Android)"
+            userAgentValue = "QuikiApp/1.0 (${context.packageName}; Android)"
         }
         osmdroidBasePath = baseDir
         osmdroidTileCache = cacheDir
+        tileDownloadThreads = 2
+        tileFileSystemThreads = 4
         isMapViewHardwareAccelerated = true
     }
 }
@@ -176,7 +174,7 @@ fun LiveTrackingMapCard(
     }
     var userGpsPoint by remember { mutableStateOf<GeoPoint?>(null) }
     var showSteps by remember { mutableStateOf(false) }
-    var mapLayer by remember { mutableStateOf(QuickiMapLayer.VOYAGER) }
+    var mapLayer by remember { mutableStateOf(QuickiMapLayer.STREET) }
 
     val fallbackPoints = remember(seedKey) {
         buildDeterministicBengaluruRoute(seedKey)
@@ -426,6 +424,22 @@ fun LiveTrackingMapCard(
                             color = Color(0xFF181A1F)
                         )
                     }
+                }
+
+                // Bottom-start OpenStreetMap attribution pill
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = Color.White.copy(alpha = 0.84f),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 8.dp, bottom = 8.dp)
+                ) {
+                    Text(
+                        text = "© OpenStreetMap",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF334155),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
 
                 // Bottom-end map controls: Navigate, Fit Route & My Location
