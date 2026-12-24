@@ -98,6 +98,11 @@ class QuickiViewModel(
     private val _isSeeding = MutableStateFlow(false)
     val isSeeding: StateFlow<Boolean> = _isSeeding.asStateFlow()
 
+    private val _isRefreshing = MutableStateFlow(false)
+    val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
+
+    private var lastRefreshMs = 0L
+
     private val _nowMs = MutableStateFlow(System.currentTimeMillis())
     val nowMs: StateFlow<Long> = _nowMs.asStateFlow()
 
@@ -140,16 +145,54 @@ class QuickiViewModel(
         repository.observeAddresses(currentUserId).asUiState("Could not load addresses.")
 
     val storesState: StateFlow<UiState<List<Store>>> =
-        repository.observeStores().asUiState("Could not load stores.")
+        _retrySeed.flatMapLatest { repository.observeStores() }.asUiState("Could not load stores.")
 
     val providersState: StateFlow<UiState<List<ServiceProvider>>> =
-        repository.observeProviders().asUiState("Could not load service providers.")
+        _retrySeed.flatMapLatest { repository.observeProviders() }.asUiState("Could not load service providers.")
 
     val bannersState: StateFlow<UiState<List<Banner>>> =
-        repository.observeBanners().asUiState("Could not load banners.")
+        _retrySeed.flatMapLatest { repository.observeBanners() }.asUiState("Could not load banners.")
 
     val couponsState: StateFlow<UiState<List<Coupon>>> =
-        repository.observeCoupons().asUiState("Could not load coupons.")
+        _retrySeed.flatMapLatest { repository.observeCoupons() }.asUiState("Could not load coupons.")
+
+    /**
+     * Gentle swipe-to-refresh: keeps existing content visible, avoids spamming
+     * network requests with a 3-second cooldown, and settles smoothly (~550ms).
+     */
+    fun refreshCatalog(force: Boolean = false) {
+        if (_isRefreshing.value) return
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastRefreshMs) < 3_000L) {
+            viewModelScope.launch {
+                _isRefreshing.value = true
+                delay(420L)
+                _isRefreshing.value = false
+            }
+            return
+        }
+        lastRefreshMs = now
+        viewModelScope.launch {
+            _isRefreshing.value = true
+            try {
+                val hasError = storesState.value is UiState.Error ||
+                    providersState.value is UiState.Error ||
+                    bannersState.value is UiState.Error
+                if (hasError || force) {
+                    _retrySeed.update { it + 1 }
+                }
+                val emptyStores = (storesState.value as? UiState.Success)?.data.isNullOrEmpty()
+                if (emptyStores) {
+                    repository.seedIfCatalogEmpty()
+                }
+                delay(550L)
+            } catch (_: Exception) {
+                // Keep current UI intact on transient refresh hiccups
+            } finally {
+                _isRefreshing.value = false
+            }
+        }
+    }
 
     val ordersState: StateFlow<UiState<List<Order>>> =
         repository.observeOrders(currentUserId).asUiState("Could not load orders.")
@@ -233,7 +276,7 @@ class QuickiViewModel(
         viewModelScope.launch {
             val savedPhone = runCatching { prefs.verifiedPhone.first() }.getOrDefault("")
             val savedName = runCatching { prefs.pendingSignUpName.first() }.getOrDefault("")
-            val effectiveName = savedName.ifBlank { userDisplayName }.ifBlank { "Quicki User" }
+            val effectiveName = savedName.ifBlank { userDisplayName }.ifBlank { "Quiki User" }
             val localToMigrate = pendingLocalStore
             if (isCloudAccount && localToMigrate != null) {
                 repository.migrateLocalToFirestore(
@@ -272,7 +315,7 @@ class QuickiViewModel(
                 }
                 repository.syncReferralRewards().onSuccess { bonus ->
                     if (bonus > 0L) {
-                        emitMessage("You earned +$bonus Quicki Coins from friend referrals!")
+                        emitMessage("You earned +$bonus Quiki Coins from friend referrals!")
                     }
                 }
             }
@@ -308,9 +351,9 @@ class QuickiViewModel(
             val hasUpdate = merged.latestVersionCode > currentCode
             if (manual && !hasUpdate) {
                 if (latest == null) {
-                    emitMessage("Could not reach GitHub Releases. Quicki v${com.example.BuildConfig.VERSION_NAME} is currently installed.")
+                    emitMessage("Couldn't check for updates right now. Quiki v${com.example.BuildConfig.VERSION_NAME} is installed.")
                 } else {
-                    emitMessage("Quicki v${com.example.BuildConfig.VERSION_NAME} (build $currentCode) is up to date.")
+                    emitMessage("You're on the latest version of Quiki (v${com.example.BuildConfig.VERSION_NAME}).")
                 }
             }
             onResult?.invoke(hasUpdate)
@@ -599,7 +642,7 @@ class QuickiViewModel(
     fun claimDailyCheckIn() {
         viewModelScope.launch {
             repository.claimDailyCheckIn()
-                .onSuccess { reward -> emitMessage("Claimed +$reward Quicki Coins!") }
+                .onSuccess { reward -> emitMessage("Claimed +$reward Quiki Coins!") }
                 .onFailure { err -> emitMessage(friendlyFirestoreMessage(err, "Could not claim daily check-in.")) }
         }
     }
@@ -608,7 +651,7 @@ class QuickiViewModel(
         viewModelScope.launch {
             repository.applyReferralCode(code)
                 .onSuccess { reward ->
-                    emitMessage("Referral applied! +$reward Quicki Coins credited!")
+                    emitMessage("Referral applied! +$reward Quiki Coins credited!")
                     onSuccess()
                 }
                 .onFailure { err -> emitMessage(friendlyFirestoreMessage(err, "Could not apply referral code.")) }
@@ -911,7 +954,7 @@ class QuickiViewModel(
                 paymentMethod = paymentMethod,
                 paymentId = paymentId
             ).onSuccess {
-                emitMessage("₹$amount added to Quicki Wallet!")
+                emitMessage("₹$amount added to Quiki Wallet!")
                 onComplete(true)
             }.onFailure {
                 emitMessage(friendlyFirestoreMessage(it, "Could not add money to wallet."))

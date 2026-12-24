@@ -57,9 +57,8 @@ import com.example.data.model.Vertical
 import com.example.data.seed.QuickiSeedData
 import com.example.ui.components.CategoryThumbnailImage
 import com.example.ui.components.ErrorStateView
-import com.example.ui.components.ListLoadingSkeleton
+import com.example.ui.components.HomeLoadingSkeleton
 import com.example.ui.components.QtyStepper
-import com.example.ui.components.QuickiSearchBar
 import com.example.ui.components.QuickiShowcaseImage
 import com.example.ui.components.RestaurantCard
 import com.example.ui.components.VegIndicator
@@ -111,73 +110,26 @@ fun GroceryAppHome(
         groceryItems.filter { it.price <= 99L }.sortedBy { it.price }.take(10)
     }
 
+    val cartQtyByItemId = remember(cart.items) {
+        cart.items.groupBy { it.itemId }.mapValues { (_, list) -> list.sumOf { it.quantity } }
+    }
+    val groceryBannerBrush = remember { Brush.horizontalGradient(listOf(GroceryPrimary, GroceryDark)) }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.White),
-        contentPadding = PaddingValues(bottom = 110.dp)
+        contentPadding = PaddingValues(top = 10.dp, bottom = 110.dp)
     ) {
-        // 1. Clean Search Row + ETA pill matching the redesigned theme
-        item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                QuickiSearchBar(
-                    query = "",
-                    onQueryChange = {},
-                    placeholder = "Search milk, fruits, breads, dal...",
-                    onClickInsteadOfEdit = onOpenSearch,
-                    testTag = "home_search_bar",
-                    modifier = Modifier.weight(1f)
-                )
-                Surface(
-                    shape = RoundedCornerShape(QuickiRadius.input),
-                    color = GroceryTint,
-                    border = BorderStroke(1.dp, GroceryPrimary.copy(alpha = 0.25f)),
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Bolt,
-                            contentDescription = null,
-                            tint = GroceryPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = "$fastestEta min",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                color = GroceryDark
-                            )
-                            Text(
-                                text = "ETA",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = GroceryPrimary
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 2. Green gradient Offer Banner with produce cutout bleeding off the right edge
-        item {
-            Spacer(Modifier.height(6.dp))
+        // 1. Green gradient Offer Banner with produce cutout bleeding off the right edge
+        item(key = "grocery_banner", contentType = "banner") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = QuickiSpacing.screenHorizontal)
                     .height(148.dp)
                     .clip(RoundedCornerShape(QuickiRadius.card))
-                    .background(Brush.horizontalGradient(listOf(GroceryPrimary, GroceryDark)))
+                    .background(groceryBannerBrush)
                     .clickable {
                         onOpenSubcategory(
                             Vertical.GROCERY,
@@ -250,8 +202,8 @@ fun GroceryAppHome(
             }
         }
 
-        // 3. Shop By Aisle 4-column category grid
-        item {
+        // 2. Shop By Aisle 4-column category grid
+        item(key = "grocery_aisles", contentType = "aisles_grid") {
             Spacer(Modifier.height(18.dp))
             Row(
                 modifier = Modifier
@@ -326,8 +278,8 @@ fun GroceryAppHome(
             }
         }
 
-        // 4. Express Dark Stores — sleek horizontal carousel (not stacked vertical cards)
-        item {
+        // 3. Express Dark Stores — sleek horizontal carousel
+        item(key = "grocery_stores_hdr", contentType = "section_header") {
             Spacer(Modifier.height(18.dp))
             Row(
                 modifier = Modifier
@@ -359,13 +311,13 @@ fun GroceryAppHome(
         }
 
         when (storesState) {
-            is UiState.Loading -> item { ListLoadingSkeleton(2) }
-            is UiState.Error -> item { ErrorStateView(storesState.message, onRetry) }
+            is UiState.Loading -> item(key = "grocery_loading", contentType = "skeleton") { HomeLoadingSkeleton() }
+            is UiState.Error -> item(key = "grocery_error", contentType = "error") { ErrorStateView(storesState.message, onRetry) }
             is UiState.Success -> {
                 if (groceryStores.isEmpty()) {
-                    item { SeedPromptCard(isSeeding = isSeeding, onSeedDemo = onSeedDemo) }
+                    item(key = "grocery_seed", contentType = "seed") { SeedPromptCard(isSeeding = isSeeding, onSeedDemo = onSeedDemo) }
                 } else {
-                    item {
+                    item(key = "grocery_stores_row", contentType = "store_carousel") {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -426,7 +378,7 @@ fun GroceryAppHome(
                 ) {
                     items(under99Items, key = { "u99_${it.id}" }, contentType = { "grocery_card" }) { item ->
                         val store = storeMap[item.storeId]
-                        val qty = cart.items.filter { it.itemId == item.id }.sumOf { it.quantity }
+                        val qty = cartQtyByItemId[item.id] ?: 0
                         GroceryProductCard(
                             item = item,
                             storeName = store?.name.orEmpty(),
@@ -481,7 +433,7 @@ fun GroceryAppHome(
                 ) {
                     pair.forEach { item ->
                         val store = storeMap[item.storeId]
-                        val qty = cart.items.filter { it.itemId == item.id }.sumOf { it.quantity }
+                        val qty = cartQtyByItemId[item.id] ?: 0
                         GroceryProductCard(
                             item = item,
                             storeName = store?.name.orEmpty(),

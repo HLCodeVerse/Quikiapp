@@ -36,12 +36,20 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +57,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -79,18 +91,22 @@ import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
 import com.example.data.seed.QuickiSeedData
 import com.example.data.seed.ServicePackage
+import com.example.ui.components.CategoriesLoadingSkeleton
+import com.example.ui.components.CategoryCircle
 import com.example.ui.components.CategoryThumbnailImage
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ListLoadingSkeleton
 import com.example.ui.components.OfferPill
 import com.example.ui.components.QuantityStepper
+import com.example.ui.components.QuickiShowcaseImage
 import com.example.ui.components.QuickiTopBar
 import com.example.ui.components.RatingBadge
 import com.example.ui.components.StickyCartBar
 import com.example.ui.components.StoreVisualTile
 import com.example.ui.components.TopBar
 import com.example.ui.components.VegIndicator
+import com.example.ui.components.photoDrawableForKey
 import com.example.ui.theme.FoodPrimary
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.GroceryPrimary
@@ -240,6 +256,7 @@ fun CatalogItemRowCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SubcategoryExplorerScreen(
     vertical: Vertical,
@@ -249,6 +266,8 @@ fun SubcategoryExplorerScreen(
     cart: CartState,
     config: AppConfig,
     userProfile: UserProfile?,
+    isRefreshing: Boolean = false,
+    onRefresh: () -> Unit = {},
     onBack: () -> Unit,
     onOpenStore: (Store) -> Unit,
     onOpenCart: () -> Unit,
@@ -274,7 +293,10 @@ fun SubcategoryExplorerScreen(
 
     val favStores = userProfile?.favoriteStoreIds.orEmpty()
     val favItems = userProfile?.favoriteItemKeys.orEmpty()
-    val pageBg = Color(0xFFF6F7F9)
+    val cartQtyByItemId = remember(cart.items) {
+        cart.items.groupBy { it.itemId }.mapValues { (_, list) -> list.sumOf { it.quantity } }
+    }
+    val pullState = rememberPullToRefreshState()
 
     val allItemsForVertical = remember(allItemsState, vertical) {
         (allItemsState as? UiState.Success)?.data.orEmpty()
@@ -287,380 +309,360 @@ fun SubcategoryExplorerScreen(
             }
         }
     }
+    val softTints = remember(vertical) {
+        if (vertical == Vertical.GROCERY) {
+            listOf(Color(0xFFEEF9F2), Color(0xFFF3F7FF), Color(0xFFFFF6EA), Color(0xFFF4F1FE))
+        } else {
+            listOf(Color(0xFFFFF4EC), Color(0xFFFFF0F3), Color(0xFFF4F8EE), Color(0xFFF3F1FF))
+        }
+    }
 
-    Box(modifier = Modifier.fillMaxSize().background(pageBg)) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.White)) {
         Column(modifier = Modifier.fillMaxSize()) {
-            TopBar(
-                title = selectedSubcat?.label ?: "All ${vertical.label} Categories",
-                onBack = onBack,
-                showBottomDivider = true,
-                trailing = {
-                    if (selectedSubcat != null) {
-                        IconButton(
-                            onClick = { selectedSubcat = null },
-                            modifier = Modifier.testTag("subcat_show_all_grid")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.GridView,
-                                contentDescription = "View all categories",
-                                tint = accent.primary
-                            )
-                        }
-                    }
-                }
-            )
-
-            // Crisp visual photo-card switcher when a specific subcategory is selected
-            if (selectedSubcat != null && subcats.isNotEmpty()) {
-                Surface(color = Color.White, shadowElevation = 1.dp) {
-                    Column(modifier = Modifier.padding(top = 8.dp, bottom = 10.dp)) {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 14.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            item(key = "subcat_tile_all") {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .width(68.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { selectedSubcat = null }
-                                        .padding(vertical = 4.dp)
-                                        .testTag("subcat_pill_all")
+            // Crisp clean header with subtle tint
+            Surface(color = Color.White, shadowElevation = 0.dp) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    TopBar(
+                        title = selectedSubcat?.label ?: "${vertical.label} Categories",
+                        onBack = onBack,
+                        showBottomDivider = false,
+                        trailing = {
+                            if (selectedSubcat != null) {
+                                IconButton(
+                                    onClick = { selectedSubcat = null },
+                                    modifier = Modifier.testTag("subcat_show_all_grid")
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = accent.tint,
-                                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.25f)),
-                                        modifier = Modifier.size(56.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Apps,
-                                                contentDescription = "All categories",
-                                                tint = accent.primary,
-                                                modifier = Modifier.size(26.dp)
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = "All",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = accent.primary,
-                                        maxLines = 1
+                                    Icon(
+                                        imageVector = Icons.Filled.GridView,
+                                        contentDescription = "View all categories",
+                                        tint = accent.primary
                                     )
                                 }
+                            }
+                        }
+                    )
+
+                    // Circular photo switcher strip matching Home's circular category design
+                    if (selectedSubcat != null && subcats.isNotEmpty()) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            item(key = "subcat_circle_all") {
+                                CategoryCircle(
+                                    label = "All",
+                                    imageKey = null,
+                                    iconOverride = Icons.Filled.Apps,
+                                    selected = false,
+                                    size = 54.dp,
+                                    onClick = { selectedSubcat = null },
+                                    modifier = Modifier.testTag("subcat_pill_all")
+                                )
                             }
                             items(subcats, key = { it.id }) { sub ->
-                                val isSel = selectedSubcat?.id == sub.id
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .width(72.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { selectedSubcat = sub }
-                                        .padding(vertical = 4.dp)
-                                        .testTag("subcat_pill_${sub.id}")
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (isSel) accent.tint else pageBg,
-                                        border = BorderStroke(
-                                            width = if (isSel) 2.dp else 1.dp,
-                                            color = if (isSel) accent.primary else accent.border
-                                        ),
-                                        modifier = Modifier.size(56.dp)
-                                    ) {
-                                        CategoryThumbnailImage(
-                                            imageKey = sub.imageKey,
-                                            contentDescription = sub.label,
-                                            cornerRadius = 12.dp,
-                                            modifier = Modifier.fillMaxSize().padding(2.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = sub.label,
-                                        style = MaterialTheme.typography.labelSmall.copy(
-                                            fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.Medium,
-                                            fontSize = 11.sp
-                                        ),
-                                        color = if (isSel) accent.primary else accent.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
+                                CategoryCircle(
+                                    label = sub.label,
+                                    imageKey = sub.imageKey,
+                                    selected = selectedSubcat?.id == sub.id,
+                                    size = 54.dp,
+                                    badgeCount = subcatItemCounts[sub.id] ?: 0,
+                                    onClick = { selectedSubcat = sub },
+                                    modifier = Modifier.testTag("subcat_pill_${sub.id}")
+                                )
                             }
                         }
 
-                        Spacer(Modifier.height(6.dp))
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             if (vertical == Vertical.FOOD) {
-                                item {
-                                    FilterChip(
-                                        selected = vegOnly,
-                                        onClick = { vegOnly = !vegOnly },
-                                        label = { Text("Veg Only") },
-                                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.tint, selectedLabelColor = accent.primary)
-                                    )
+                                item(key = "chip_veg") {
+                                    CategoryFilterPill("Veg Only", vegOnly) { vegOnly = !vegOnly }
                                 }
                             }
-                            item {
-                                FilterChip(
-                                    selected = under200,
-                                    onClick = { under200 = !under200 },
-                                    label = { Text("Under ₹200") },
-                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.tint, selectedLabelColor = accent.primary)
-                                )
+                            item(key = "chip_under200") {
+                                CategoryFilterPill("Under ₹200", under200) { under200 = !under200 }
                             }
-                            item {
-                                FilterChip(
-                                    selected = sortLowToHigh,
-                                    onClick = { sortLowToHigh = !sortLowToHigh },
-                                    label = { Text("Price: Low to High") },
-                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = accent.tint, selectedLabelColor = accent.primary)
-                                )
+                            item(key = "chip_low_high") {
+                                CategoryFilterPill("Price: Low to High", sortLowToHigh) { sortLowToHigh = !sortLowToHigh }
                             }
                         }
                     }
+                    HorizontalDivider(color = Color(0xFFF0F1F5))
                 }
             }
 
-            when {
-                storesState is UiState.Loading || allItemsState is UiState.Loading -> ListLoadingSkeleton(4)
-                storesState is UiState.Error -> ErrorStateView(storesState.message, onRetry)
-                allItemsState is UiState.Error -> ErrorStateView(allItemsState.message, onRetry)
-                else -> {
-                    val stores = (storesState as? UiState.Success)?.data.orEmpty()
-                        .filter { it.vertical.equals(vertical.name, ignoreCase = true) }
-                    val storeMap = remember(stores) { stores.associateBy { it.id } }
-                    val targetCats = selectedSubcat?.itemCategories.orEmpty()
-
-                    val filteredItems = allItemsForVertical
-                        .filter { item ->
-                            val matchesCat = targetCats.isEmpty() || targetCats.any { it.equals(item.category, ignoreCase = true) }
-                            val matchesVeg = !vegOnly || item.veg
-                            val matchesPrice = !under200 || item.price <= 200L
-                            matchesCat && matchesVeg && matchesPrice
+            PullToRefreshBox(
+                isRefreshing = isRefreshing,
+                onRefresh = onRefresh,
+                state = pullState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = pullState,
+                        isRefreshing = isRefreshing,
+                        color = accent.primary,
+                        containerColor = Color.White,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth()
+            ) {
+                when {
+                    storesState is UiState.Loading || allItemsState is UiState.Loading -> CategoriesLoadingSkeleton()
+                    storesState is UiState.Error -> ErrorStateView(storesState.message, onRetry)
+                    allItemsState is UiState.Error -> ErrorStateView(allItemsState.message, onRetry)
+                    else -> {
+                        val stores = remember(storesState, vertical) {
+                            (storesState as? UiState.Success)?.data.orEmpty()
+                                .filter { it.vertical.equals(vertical.name, ignoreCase = true) }
                         }
-                        .let { list ->
-                            if (sortLowToHigh) list.sortedBy { it.price }
-                            else list.sortedByDescending { it.recommended }
-                        }
+                        val storeMap = remember(stores) { stores.associateBy { it.id } }
+                        val targetCats = selectedSubcat?.itemCategories.orEmpty()
 
-                    val matchingStoreIds = filteredItems.map { it.storeId }.toSet()
-                    val matchingStores = stores.filter { it.id in matchingStoreIds }
-
-                    LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 110.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Full visual 3-column Categories Photo Grid when browsing "All Categories"
-                        if (selectedSubcat == null && subcats.isNotEmpty()) {
-                            item(key = "all_cats_header") {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column {
-                                        Text(
-                                            text = "Browse by category",
-                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = accent.textPrimary
-                                        )
-                                        Text(
-                                            text = "${subcats.size} categories • ${allItemsForVertical.size} items available",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = accent.textMuted
-                                        )
-                                    }
+                        val filteredItems = remember(allItemsForVertical, targetCats, vegOnly, under200, sortLowToHigh) {
+                            allItemsForVertical
+                                .filter { item ->
+                                    val matchesCat = targetCats.isEmpty() || targetCats.any { it.equals(item.category, ignoreCase = true) }
+                                    val matchesVeg = !vegOnly || item.veg
+                                    val matchesPrice = !under200 || item.price <= 200L
+                                    matchesCat && matchesVeg && matchesPrice
                                 }
-                            }
+                                .let { list ->
+                                    if (sortLowToHigh) list.sortedBy { it.price }
+                                    else list.sortedByDescending { it.recommended }
+                                }
+                        }
 
-                            val rows = subcats.chunked(2)
-                            items(rows.size, key = { "cat_grid_row_$it" }) { rowIdx ->
-                                val rowItems = rows[rowIdx]
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    rowItems.forEach { sub ->
-                                        val count = subcatItemCounts[sub.id] ?: 0
-                                        Surface(
-                                            onClick = { selectedSubcat = sub },
-                                            shape = RoundedCornerShape(18.dp),
-                                            color = Color.White,
-                                            border = BorderStroke(1.dp, Color(0xFFEBEDF0)),
-                                            shadowElevation = 0.dp,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("cat_grid_card_${sub.id}")
+                        val matchingStores = remember(stores, filteredItems) {
+                            val ids = filteredItems.map { it.storeId }.toSet()
+                            stores.filter { it.id in ids }
+                        }
+
+                        AnimatedContent(
+                            targetState = selectedSubcat?.id ?: "ALL_GRID",
+                            transitionSpec = { fadeIn(tween(190)) togetherWith fadeOut(tween(130)) },
+                            label = "subcat_content_switch"
+                        ) { _ ->
+                            LazyColumn(
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                // Clean airy 3-column pastel visual Categories Grid (Blinkit/Zepto aesthetic)
+                                if (selectedSubcat == null && subcats.isNotEmpty()) {
+                                    item(key = "all_cats_header", contentType = "header") {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Column(modifier = Modifier.fillMaxWidth()) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .aspectRatio(1.28f)
-                                                        .padding(8.dp)
-                                                ) {
-                                                    CategoryThumbnailImage(
-                                                        imageKey = sub.imageKey,
-                                                        contentDescription = sub.label,
-                                                        cornerRadius = 14.dp,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
-                                                    if (count > 0) {
-                                                        Surface(
-                                                            shape = RoundedCornerShape(50),
-                                                            color = Color.Black.copy(alpha = 0.62f),
-                                                            modifier = Modifier
-                                                                .align(Alignment.TopEnd)
-                                                                .padding(6.dp)
-                                                        ) {
-                                                            Text(
-                                                                text = "$count items",
-                                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                                    fontSize = 10.sp,
-                                                                    fontWeight = FontWeight.Bold
-                                                                ),
-                                                                color = Color.White,
-                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                                Column(
-                                                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                                ) {
-                                                    Text(
-                                                        text = sub.label,
-                                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                                        color = accent.textPrimary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Text(
-                                                        text = sub.subtitle,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = accent.textMuted,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
-                                                    )
-                                                    Spacer(Modifier.height(2.dp))
-                                                    Surface(
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        color = accent.tint
-                                                    ) {
-                                                        Text(
-                                                            text = "From ₹${sub.startingPrice}",
-                                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                                fontWeight = FontWeight.Bold,
-                                                                fontSize = 11.sp
-                                                            ),
-                                                            color = accent.primary,
-                                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                }
+                                            Column {
+                                                Text(
+                                                    text = "Explore ${vertical.label}",
+                                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                                    color = accent.textPrimary
+                                                )
+                                                Text(
+                                                    text = "${subcats.size} categories • ${allItemsForVertical.size} picks available",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = accent.textMuted
+                                                )
+                                            }
+                                            Surface(
+                                                shape = RoundedCornerShape(QuickiRadius.pill),
+                                                color = accent.tint
+                                            ) {
+                                                Text(
+                                                    text = "${allItemsForVertical.size} items",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = accent.primary,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                )
                                             }
                                         }
                                     }
-                                    if (rowItems.size == 1) {
-                                        Spacer(Modifier.weight(1f))
-                                    }
-                                }
-                            }
 
-                            item(key = "all_items_divider") {
-                                Spacer(Modifier.height(4.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Popular in ${vertical.label}",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                        color = accent.textPrimary
-                                    )
-                                    Text(
-                                        text = "${filteredItems.size} items",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = accent.textMuted
-                                    )
-                                }
-                            }
-                        } else if (filteredItems.isEmpty()) {
-                            item(key = "empty_subcat") {
-                                EmptyStateView(
-                                    icon = Icons.Filled.ShoppingBag,
-                                    title = "No items in ${selectedSubcat?.label ?: "this aisle"}",
-                                    subtitle = "Try turning off filters or picking another subcategory.",
-                                    actionLabel = "Clear Filters",
-                                    onAction = {
-                                        vegOnly = false
-                                        under200 = false
-                                        sortLowToHigh = false
-                                    }
-                                )
-                            }
-                        } else {
-                            item(key = "subcat_count_header") {
-                                val minP = filteredItems.minOfOrNull { it.price } ?: 0L
-                                Text(
-                                    text = "${filteredItems.size} items • Starting ${formatRupees(minP)}",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = accent.textMuted
-                                )
-                            }
-                        }
-
-                        if (filteredItems.isNotEmpty()) {
-                            items(filteredItems, key = { "${it.storeId}_${it.id}" }) { item ->
-                                val store = storeMap[item.storeId]
-                                val qty = cart.items.filter { it.itemId == item.id }.sumOf { it.quantity }
-                                CatalogItemRowCard(
-                                    item = item,
-                                    store = store,
-                                    qtyInCart = qty,
-                                    isFav = item.favoriteKey in favItems,
-                                    onToggleFav = { onToggleFavoriteItem(item.favoriteKey) },
-                                    onOpenDetail = { if (store != null) detailPair = store to item },
-                                    onOpenStore = { if (store != null) onOpenStore(store) },
-                                    onAdd = {
-                                        if (store != null) {
-                                            if (item.addOns.isNotEmpty()) detailPair = store to item
-                                            else onAddItem(store, item, emptyList(), 1)
+                                    val rows = subcats.chunked(3)
+                                    items(rows.size, key = { "cat_grid_row_$it" }, contentType = { "cat_row_3col" }) { rowIdx ->
+                                        val rowItems = rows[rowIdx]
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            rowItems.forEachIndexed { colIdx, sub ->
+                                                val count = subcatItemCounts[sub.id] ?: 0
+                                                val tintColor = softTints[(rowIdx * 3 + colIdx) % softTints.size]
+                                                val photoRes = remember(sub.imageKey) { photoDrawableForKey(sub.imageKey) }
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(18.dp))
+                                                        .clickable { selectedSubcat = sub }
+                                                        .padding(bottom = 4.dp)
+                                                        .testTag("cat_grid_card_${sub.id}")
+                                                ) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(20.dp),
+                                                        color = tintColor,
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .aspectRatio(1f)
+                                                    ) {
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier.fillMaxSize().padding(10.dp)
+                                                        ) {
+                                                            Surface(
+                                                                shape = CircleShape,
+                                                                color = Color.White,
+                                                                shadowElevation = 2.dp,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            ) {
+                                                                if (photoRes != null) {
+                                                                    QuickiShowcaseImage(
+                                                                        drawableRes = photoRes,
+                                                                        contentDescription = sub.label,
+                                                                        contentScale = ContentScale.Crop,
+                                                                        modifier = Modifier.fillMaxSize()
+                                                                    )
+                                                                } else {
+                                                                    CategoryThumbnailImage(
+                                                                        imageKey = sub.imageKey,
+                                                                        contentDescription = sub.label,
+                                                                        cornerRadius = 50.dp,
+                                                                        modifier = Modifier.fillMaxSize()
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    Spacer(Modifier.height(7.dp))
+                                                    Text(
+                                                        text = sub.label,
+                                                        style = MaterialTheme.typography.labelMedium.copy(
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontSize = 12.5.sp
+                                                        ),
+                                                        color = accent.textPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        textAlign = TextAlign.Center
+                                                    )
+                                                    Text(
+                                                        text = if (count > 0) "$count items · ₹${sub.startingPrice}+" else "From ₹${sub.startingPrice}",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                                        color = accent.textMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        textAlign = TextAlign.Center
+                                                    )
+                                                }
+                                            }
+                                            repeat(3 - rowItems.size) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
                                         }
-                                    },
-                                    onDecrement = { onDecrementItem(item.id) }
-                                )
-                            }
-                        }
+                                    }
 
-                        if (selectedSubcat != null && matchingStores.isNotEmpty()) {
-                            item(key = "matching_stores_header") {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "Stores serving ${selectedSubcat?.label ?: vertical.label} (${matchingStores.size})",
-                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = accent.textMuted
-                                )
-                            }
-                            items(matchingStores, key = { "sub_s_${it.id}" }) { s ->
-                                StoreSummaryCard(
-                                    store = s,
-                                    isFavorite = s.id in favStores,
-                                    onToggleFavorite = { onToggleFavoriteStore(s.id) },
-                                    onClick = { onOpenStore(s) }
-                                )
+                                    item(key = "all_items_divider", contentType = "header") {
+                                        Spacer(Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "Popular in ${vertical.label}",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = accent.textPrimary
+                                            )
+                                            Text(
+                                                text = "${filteredItems.size} items",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = accent.textMuted
+                                            )
+                                        }
+                                    }
+                                } else if (filteredItems.isEmpty()) {
+                                    item(key = "empty_subcat", contentType = "empty") {
+                                        EmptyStateView(
+                                            icon = Icons.Filled.ShoppingBag,
+                                            title = "No items in ${selectedSubcat?.label ?: "this aisle"}",
+                                            subtitle = "Try turning off filters or picking another category.",
+                                            actionLabel = "Clear Filters",
+                                            onAction = {
+                                                vegOnly = false
+                                                under200 = false
+                                                sortLowToHigh = false
+                                            }
+                                        )
+                                    }
+                                } else {
+                                    item(key = "subcat_count_header", contentType = "header") {
+                                        val minP = filteredItems.minOfOrNull { it.price } ?: 0L
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "${selectedSubcat?.label.orEmpty()}",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = accent.textPrimary
+                                            )
+                                            Text(
+                                                text = "${filteredItems.size} items · from ${formatRupees(minP)}",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = accent.primary
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (filteredItems.isNotEmpty()) {
+                                    items(filteredItems, key = { "${it.storeId}_${it.id}" }, contentType = { "catalog_row" }) { item ->
+                                        val store = storeMap[item.storeId]
+                                        val qty = cartQtyByItemId[item.id] ?: 0
+                                        CatalogItemRowCard(
+                                            item = item,
+                                            store = store,
+                                            qtyInCart = qty,
+                                            isFav = item.favoriteKey in favItems,
+                                            onToggleFav = { onToggleFavoriteItem(item.favoriteKey) },
+                                            onOpenDetail = { if (store != null) detailPair = store to item },
+                                            onOpenStore = { if (store != null) onOpenStore(store) },
+                                            onAdd = {
+                                                if (store != null) {
+                                                    if (item.addOns.isNotEmpty()) detailPair = store to item
+                                                    else onAddItem(store, item, emptyList(), 1)
+                                                }
+                                            },
+                                            onDecrement = { onDecrementItem(item.id) },
+                                            modifier = Modifier.animateItem()
+                                        )
+                                    }
+                                }
+
+                                if (selectedSubcat != null && matchingStores.isNotEmpty()) {
+                                    item(key = "matching_stores_header", contentType = "header") {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = "Stores serving ${selectedSubcat?.label ?: vertical.label} (${matchingStores.size})",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = accent.textMuted
+                                        )
+                                    }
+                                    items(matchingStores, key = { "sub_s_${it.id}" }, contentType = { "store_card" }) { s ->
+                                        StoreSummaryCard(
+                                            store = s,
+                                            isFavorite = s.id in favStores,
+                                            onToggleFavorite = { onToggleFavoriteStore(s.id) },
+                                            onClick = { onOpenStore(s) },
+                                            modifier = Modifier.animateItem()
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -689,6 +691,45 @@ fun SubcategoryExplorerScreen(
         )
     }
 }
+
+@Composable
+private fun CategoryFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val accent = LocalQuickiAccent.current
+    val bg by animateColorAsState(
+        targetValue = if (selected) accent.primary else accent.surfaceSoft,
+        animationSpec = tween(160),
+        label = "cat_pill_bg"
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) Color.White else accent.textPrimary,
+        animationSpec = tween(160),
+        label = "cat_pill_fg"
+    )
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(QuickiRadius.pill),
+        color = bg,
+        border = if (selected) null else BorderStroke(1.dp, accent.border),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .testTag("subcat_filter_${label.lowercase().replace(Regex("[^a-z0-9]+"), "_")}")
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+            ),
+            color = contentColor,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        )
+    }
+}
+
 
 @Composable
 fun DealsAndOffersScreen(
@@ -804,7 +845,7 @@ fun DealsAndOffersScreen(
                                     Surface(
                                         onClick = {
                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            cm?.setPrimaryClip(ClipData.newPlainText("Quicki Coupon", coupon.code))
+                                            cm?.setPrimaryClip(ClipData.newPlainText("Quiki Coupon", coupon.code))
                                             Toast.makeText(context, "Copied ${coupon.code}", Toast.LENGTH_SHORT).show()
                                         },
                                         shape = RoundedCornerShape(QuickiRadius.pill),

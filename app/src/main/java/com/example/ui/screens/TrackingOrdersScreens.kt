@@ -533,7 +533,7 @@ fun OrderTrackingScreen(
                     seedKey = "${order.storeId}_${order.id}",
                     originLabel = order.storeName,
                     destinationLabel = order.addressText.substringBefore(",").ifBlank { "Home" },
-                    riderTitle = if (status == OrderStatus.PICKED_UP) "Quicki Delivery Partner" else order.storeName,
+                    riderTitle = if (status == OrderStatus.PICKED_UP) "Quiki Delivery Partner" else order.storeName,
                     progress = mapProgress,
                     etaLabel = etaBadgeText,
                     isCompleted = status == OrderStatus.DELIVERED,
@@ -579,7 +579,7 @@ fun OrderTrackingScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Quicki Delivery Partner",
+                                text = "Quiki Delivery Partner",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = accent.textPrimary
                             )

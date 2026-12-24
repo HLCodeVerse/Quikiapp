@@ -75,9 +75,8 @@ import com.example.data.seed.QuickiSeedData
 import com.example.ui.components.AddButton
 import com.example.ui.components.CategoryCircle
 import com.example.ui.components.ErrorStateView
-import com.example.ui.components.ListLoadingSkeleton
+import com.example.ui.components.HomeLoadingSkeleton
 import com.example.ui.components.QtyStepper
-import com.example.ui.components.QuickiSearchBar
 import com.example.ui.components.QuickiShowcaseImage
 import com.example.ui.components.RestaurantCard
 import com.example.ui.components.ShimmerBox
@@ -171,6 +170,9 @@ fun FoodAppHome(
             .distinctBy { it.second.id }
             .take(6)
     }
+    val cartQtyByItemId = remember(cart.items) {
+        cart.items.groupBy { it.itemId }.mapValues { (_, list) -> list.sumOf { it.quantity } }
+    }
     val foodGradient = remember { Brush.horizontalGradient(listOf(FoodGradientStart, FoodGradientEnd)) }
     val groceryGradient = remember { Brush.horizontalGradient(listOf(Color(0xFF19A957), Color(0xFF0C6E36))) }
     val servicesGradient = remember { Brush.horizontalGradient(listOf(Color(0xFF6366F1), Color(0xFF3730A3))) }
@@ -179,26 +181,10 @@ fun FoodAppHome(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.White),
-        contentPadding = PaddingValues(bottom = 110.dp)
+        contentPadding = PaddingValues(top = 10.dp, bottom = 110.dp)
     ) {
-        // 1. Grey borderless search bar with inline Veg toggle
-        item {
-            QuickiSearchBar(
-                query = "",
-                onQueryChange = {},
-                placeholder = "Search for restaurants, cuisines...",
-                onClickInsteadOfEdit = onOpenSearch,
-                showVegToggle = true,
-                vegOnly = pureVegOnly,
-                onToggleVeg = onToggleVeg,
-                testTag = "home_search_bar",
-                modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 8.dp)
-            )
-        }
-
-        // 2. Crisp orange gradient Offer Carousel with food cutout bleeding off right edge
-        item {
-            Spacer(Modifier.height(6.dp))
+        // 1. Crisp orange gradient Offer Carousel with food cutout bleeding off right edge
+        item(key = "food_banners", contentType = "banners") {
             when (bannersState) {
                 is UiState.Loading -> Box(Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)) {
                     ShimmerBox(Modifier.fillMaxWidth().height(152.dp), cornerRadius = QuickiRadius.card)
@@ -252,8 +238,8 @@ fun FoodAppHome(
             }
         }
 
-        // 3. Circular categories row: Biryani, North Indian, South Indian, Chai, More
-        item {
+        // 2. Circular categories row: Biryani, North Indian, South Indian, Chai, More
+        item(key = "food_cats_row", contentType = "cats_row") {
             Spacer(Modifier.height(18.dp))
             val topSubs = remember { QuickiSeedData.foodSubcategories.take(4) }
             LazyRow(
@@ -313,13 +299,13 @@ fun FoodAppHome(
         }
 
         when (storesState) {
-            is UiState.Loading -> item { ListLoadingSkeleton(2) }
-            is UiState.Error -> item { ErrorStateView(storesState.message, onRetry) }
+            is UiState.Loading -> item(key = "food_loading", contentType = "skeleton") { HomeLoadingSkeleton() }
+            is UiState.Error -> item(key = "food_error", contentType = "error") { ErrorStateView(storesState.message, onRetry) }
             is UiState.Success -> {
                 if (foodStores.isEmpty()) {
-                    item { SeedPromptCard(isSeeding = isSeeding, onSeedDemo = onSeedDemo) }
+                    item(key = "food_seed", contentType = "seed") { SeedPromptCard(isSeeding = isSeeding, onSeedDemo = onSeedDemo) }
                 } else {
-                    item {
+                    item(key = "food_top_carousel", contentType = "store_carousel") {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -355,7 +341,7 @@ fun FoodAppHome(
 
         // 5. "Popular Dishes" horizontal photo cards with price and AddButton
         if (popularDishes.isNotEmpty()) {
-            item {
+            item(key = "food_popular_dishes", contentType = "dish_carousel") {
                 Spacer(Modifier.height(18.dp))
                 Row(
                     modifier = Modifier
@@ -379,9 +365,9 @@ fun FoodAppHome(
                     contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(popularDishes, key = { "pop_${it.storeId}_${it.id}" }) { item ->
+                    items(popularDishes, key = { "pop_${it.storeId}_${it.id}" }, contentType = { "dish_card" }) { item ->
                         val store = storeMap[item.storeId]
-                        val qty = cart.items.filter { it.itemId == item.id }.sumOf { it.quantity }
+                        val qty = cartQtyByItemId[item.id] ?: 0
                         PopularDishPhotoCard(
                             item = item,
                             storeName = store?.name.orEmpty(),
@@ -458,7 +444,7 @@ fun FoodAppHome(
                 ) {
                     items(budgetDishes, key = { "budget_${it.storeId}_${it.id}" }, contentType = { "dish_card" }) { item ->
                         val store = storeMap[item.storeId]
-                        val qty = cart.items.filter { it.itemId == item.id }.sumOf { it.quantity }
+                        val qty = cartQtyByItemId[item.id] ?: 0
                         PopularDishPhotoCard(
                             item = item,
                             storeName = store?.name.orEmpty(),
@@ -513,7 +499,7 @@ fun FoodAppHome(
                 ) {
                     items(vegFavorites, key = { "veg_${it.storeId}_${it.id}" }, contentType = { "dish_card" }) { item ->
                         val store = storeMap[item.storeId]
-                        val qty = cart.items.filter { it.itemId == item.id }.sumOf { it.quantity }
+                        val qty = cartQtyByItemId[item.id] ?: 0
                         PopularDishPhotoCard(
                             item = item,
                             storeName = store?.name.orEmpty(),

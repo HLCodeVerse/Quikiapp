@@ -57,8 +57,7 @@ import com.example.data.seed.QuickiSeedData
 import com.example.data.seed.ServicePackage
 import com.example.ui.components.CategoryThumbnailImage
 import com.example.ui.components.ErrorStateView
-import com.example.ui.components.ListLoadingSkeleton
-import com.example.ui.components.QuickiSearchBar
+import com.example.ui.components.HomeLoadingSkeleton
 import com.example.ui.components.QuickiShowcaseImage
 import com.example.ui.components.StoreVisualTile
 import com.example.ui.theme.LocalQuickiAccent
@@ -98,23 +97,10 @@ fun ServicesAppHome(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.White),
-        contentPadding = PaddingValues(bottom = 110.dp)
+        contentPadding = PaddingValues(top = 10.dp, bottom = 110.dp)
     ) {
-        // 1. Clean grey borderless search bar
-        item {
-            QuickiSearchBar(
-                query = "",
-                onQueryChange = {},
-                placeholder = "Search AC repair, electrician, cleaning...",
-                onClickInsteadOfEdit = onOpenSearch,
-                testTag = "home_search_bar",
-                modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 8.dp)
-            )
-        }
-
-        // 2. Indigo gradient Hero Banner with service kit bleeding off right edge
-        item {
-            Spacer(Modifier.height(6.dp))
+        // 1. Indigo gradient Hero Banner with service kit bleeding off right edge
+        item(key = "services_hero", contentType = "banner") {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -189,8 +175,8 @@ fun ServicesAppHome(
             }
         }
 
-        // 3. Compact trust strip
-        item {
+        // 2. Compact trust strip
+        item(key = "services_trust", contentType = "trust_strip") {
             Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier
@@ -216,8 +202,8 @@ fun ServicesAppHome(
             }
         }
 
-        // 4. Book a Service 3×2 Category Grid
-        item {
+        // 3. Book a Service 3×2 Category Grid
+        item(key = "services_grid", contentType = "services_grid") {
             Spacer(Modifier.height(18.dp))
             Row(
                 modifier = Modifier
@@ -305,8 +291,8 @@ fun ServicesAppHome(
             }
         }
 
-        // 5. Standard Rate Card Packages (horizontal carousel)
-        item {
+        // 4. Standard Rate Card Packages (horizontal carousel)
+        item(key = "services_packages", contentType = "packages_carousel") {
             Spacer(Modifier.height(18.dp))
             Row(
                 modifier = Modifier
@@ -341,8 +327,8 @@ fun ServicesAppHome(
             }
         }
 
-        // 6. Verified Local Pros (clean divider-separated rows with indigo Book pill)
-        item {
+        // 5. Verified Local Pros (clean divider-separated rows with indigo Book pill)
+        item(key = "services_pros_hdr", contentType = "section_header") {
             Spacer(Modifier.height(22.dp))
             Row(
                 modifier = Modifier
@@ -368,11 +354,11 @@ fun ServicesAppHome(
         }
 
         when (providersState) {
-            is UiState.Loading -> item { ListLoadingSkeleton(3) }
-            is UiState.Error -> item { ErrorStateView(providersState.message, onRetry) }
+            is UiState.Loading -> item(key = "services_loading", contentType = "skeleton") { HomeLoadingSkeleton() }
+            is UiState.Error -> item(key = "services_error", contentType = "error") { ErrorStateView(providersState.message, onRetry) }
             is UiState.Success -> {
                 if (providers.isEmpty()) {
-                    item { SeedPromptCard(isSeeding = isSeeding, onSeedDemo = onSeedDemo) }
+                    item(key = "services_seed", contentType = "seed") { SeedPromptCard(isSeeding = isSeeding, onSeedDemo = onSeedDemo) }
                 } else {
                     items(providers, key = { it.id }, contentType = { "service_provider_row" }) { provider ->
                         ServiceProviderListRow(

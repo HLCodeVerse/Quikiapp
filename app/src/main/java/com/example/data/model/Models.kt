@@ -47,7 +47,7 @@ enum class BookingStatus(val label: String, val stepIndex: Int) {
 }
 
 enum class PaymentMethod(val label: String, val subtitle: String) {
-    WALLET("Quicki Wallet", "Instant 1-tap payment from balance"),
+    WALLET("Quiki Wallet", "Instant 1-tap payment from balance"),
     CASH_ON_DELIVERY("Cash on Delivery", "Pay with cash at your doorstep"),
     UPI_ON_DELIVERY("UPI on Delivery", "Scan rider QR code on arrival"),
     RAZORPAY("Pay Online (Razorpay)", "UPI, Cards, Wallets & NetBanking")
@@ -79,7 +79,7 @@ data class AppConfig(
     val minVersionCode: Long = 1L,
     val latestVersionName: String = "1.0",
     val updateTitle: String = "Update Available",
-    val updateMessage: String = "You're on the latest version of Quicki.",
+    val updateMessage: String = "You're on the latest version of Quiki.",
     val updateUrl: String = "",
     val forceUpdate: Boolean = false,
     @ServerTimestamp val updatedAt: Timestamp? = null

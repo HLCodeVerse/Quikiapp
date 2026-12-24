@@ -492,47 +492,89 @@ fun CategoryCircle(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     size: Dp = 62.dp,
+    badgeCount: Int = 0,
     iconOverride: ImageVector? = null
 ) {
     val accent = LocalQuickiAccent.current
-    val photoRes = if (iconOverride == null) photoDrawableForKey(imageKey) else null
+    val photoRes = remember(imageKey, iconOverride) {
+        if (iconOverride == null) photoDrawableForKey(imageKey) else null
+    }
+    val scale by animateFloatAsState(
+        targetValue = if (selected) 1.05f else 1f,
+        animationSpec = tween(180),
+        label = "cat_circle_scale"
+    )
     Column(
         modifier = modifier
-            .width(size + 10.dp)
+            .width(size + 12.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Surface(
-            shape = CircleShape,
-            color = if (selected) accent.tint else accent.surfaceSoft,
-            border = if (selected) BorderStroke(2.dp, accent.primary) else BorderStroke(1.dp, accent.divider),
-            modifier = Modifier.size(size)
+        Box(
+            modifier = Modifier
+                .size(size)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
         ) {
-            if (photoRes != null) {
-                QuickiShowcaseImage(
-                    drawableRes = photoRes,
-                    contentDescription = label,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = iconOverride ?: catalogIconForKey(imageKey),
+            Surface(
+                shape = CircleShape,
+                color = if (selected) accent.tint else accent.surfaceSoft,
+                border = if (selected) BorderStroke(2.5.dp, accent.primary) else BorderStroke(1.dp, accent.divider),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (photoRes != null) {
+                    QuickiShowcaseImage(
+                        drawableRes = photoRes,
                         contentDescription = label,
-                        tint = if (selected) accent.primary else accent.textPrimary,
-                        modifier = Modifier.size(24.dp)
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (selected) Modifier.padding(2.5.dp).clip(CircleShape) else Modifier)
                     )
+                } else {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = iconOverride ?: catalogIconForKey(imageKey),
+                            contentDescription = label,
+                            tint = if (selected) accent.primary else accent.textPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+            }
+            if (badgeCount > 0) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (selected) accent.primary else Color(0xFF1F242B),
+                    border = BorderStroke(1.5.dp, Color.White),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(20.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = if (badgeCount > 99) "99" else badgeCount.toString(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
         Text(
             text = label,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                fontSize = 11.5.sp
             ),
             color = if (selected) accent.primary else accent.textPrimary,
             maxLines = 1,
@@ -561,19 +603,21 @@ fun RestaurantCard(
     testTag: String? = null
 ) {
     val accent = LocalQuickiAccent.current
-    val photoRes = photoDrawableForKey(imageKey)
+    val photoRes = remember(imageKey) { photoDrawableForKey(imageKey) }
+    val scrimBrush = remember {
+        Brush.verticalGradient(
+            0.0f to Color.Black.copy(alpha = 0.14f),
+            0.48f to Color.Black.copy(alpha = 0.26f),
+            1.0f to Color.Black.copy(alpha = 0.84f)
+        )
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(176.dp)
-            .shadow(
-                elevation = 8.dp,
-                shape = RoundedCornerShape(QuickiRadius.card),
-                ambientColor = accent.shadowColor,
-                spotColor = accent.shadowColor
-            )
             .clip(RoundedCornerShape(QuickiRadius.card))
             .background(Color(0xFF1F1D1B))
+            .border(1.dp, Color.Black.copy(alpha = 0.06f), RoundedCornerShape(QuickiRadius.card))
             .clickable(onClick = onClick)
             .let { if (testTag != null) it.testTag(testTag) else it }
     ) {
@@ -589,13 +633,7 @@ fun RestaurantCard(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.16f),
-                        0.45f to Color.Black.copy(alpha = 0.30f),
-                        1.0f to Color.Black.copy(alpha = 0.84f)
-                    )
-                )
+                .background(scrimBrush)
         )
         // Top row: optional offer badge + favorite heart (48dp touch target)
         Row(
@@ -854,7 +892,7 @@ fun BillSummary(
             BillLine("Coupon Discount", "-${formatRupees(couponDiscount)}", valueColor = accent.success)
         }
         if (coinDiscount > 0) {
-            BillLine("Quicki Coins Used", "-${formatRupees(coinDiscount)}", valueColor = accent.success)
+            BillLine("Quiki Coins Used", "-${formatRupees(coinDiscount)}", valueColor = accent.success)
         }
         HorizontalDivider(color = accent.divider, thickness = 1.dp)
         Row(

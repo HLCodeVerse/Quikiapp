@@ -215,7 +215,7 @@ class QuickiRepository(
     ): Result<Unit> = localStore?.ensureUserProfileExists(name, phone) ?: runFirestoreWrite(OperationType.CREATE, "users/${auth?.currentUser?.uid}") {
         val uid = requireUid()
         val cleanPhone = phone.filter { it.isDigit() }.take(10)
-        val cleanName = name.ifBlank { "Quicki User" }.take(80)
+        val cleanName = name.ifBlank { "Quiki User" }.take(80)
         val docRef = db.collection("users").document(uid)
         val snap = docRef.get().await()
         val myCode = snap.getString("referralCode")?.takeIf { it.isNotBlank() } ?: buildReferralCode(uid)
@@ -260,7 +260,7 @@ class QuickiRepository(
                 txRef,
                 mapOf(
                     "userId" to uid,
-                    "title" to "Welcome to Quicki Coins",
+                    "title" to "Welcome to Quiki Coins",
                     "amount" to 50L,
                     "type" to "WELCOME",
                     "createdAt" to FieldValue.serverTimestamp()
@@ -346,7 +346,7 @@ class QuickiRepository(
                 mapOf(
                     "userId" to uid,
                     "title" to "+$bonus Referral Coins Earned!",
-                    "body" to "$delta friend${if (delta > 1) "s" else ""} joined Quicki with your code $code.",
+                    "body" to "$delta friend${if (delta > 1) "s" else ""} joined Quiki with your code $code.",
                     "type" to "OFFER",
                     "referenceId" to code,
                     "read" to false,
@@ -462,7 +462,7 @@ class QuickiRepository(
                     notifRef,
                     mapOf(
                         "userId" to uid,
-                        "title" to "+100 Quicki Coins Credited!",
+                        "title" to "+100 Quiki Coins Credited!",
                         "body" to "Referral code $code applied. Use coins at checkout for instant savings.",
                         "type" to "OFFER",
                         "referenceId" to code,
@@ -558,7 +558,7 @@ class QuickiRepository(
             welcomeRef,
             mapOf(
                 "userId" to uid,
-                "title" to "Welcome to Quicki, $cleanName!".take(100),
+                "title" to "Welcome to Quiki, $cleanName!".take(100),
                 "body" to "Food in 25m, groceries in 12m, and verified home pros. Use FIRST100 on your first order.".take(300),
                 "type" to "OFFER",
                 "referenceId" to "FIRST100",
@@ -658,7 +658,7 @@ class QuickiRepository(
             if (!userSnap.exists()) {
                 val profileData = hashMapOf<String, Any>(
                     "uid" to uid,
-                    "name" to (auth?.currentUser?.displayName ?: "Quicki User").ifBlank { "Quicki User" }.take(80),
+                    "name" to (auth?.currentUser?.displayName ?: "Quiki User").ifBlank { "Quiki User" }.take(80),
                     "email" to (auth?.currentUser?.email ?: "").take(160),
                     "phone" to "",
                     "profileComplete" to false,
@@ -781,7 +781,7 @@ class QuickiRepository(
             if (!userSnap.exists()) {
                 val payload = hashMapOf<String, Any>(
                     "uid" to uid,
-                    "name" to (auth?.currentUser?.displayName ?: "Quicki User").ifBlank { "Quicki User" }.take(80),
+                    "name" to (auth?.currentUser?.displayName ?: "Quiki User").ifBlank { "Quiki User" }.take(80),
                     "email" to (auth?.currentUser?.email ?: "").take(160),
                     "phone" to "",
                     "profileComplete" to false,
@@ -814,7 +814,7 @@ class QuickiRepository(
             if (!userSnap.exists()) {
                 val payload = hashMapOf<String, Any>(
                     "uid" to uid,
-                    "name" to (auth?.currentUser?.displayName ?: "Quicki User").ifBlank { "Quicki User" }.take(80),
+                    "name" to (auth?.currentUser?.displayName ?: "Quiki User").ifBlank { "Quiki User" }.take(80),
                     "email" to (auth?.currentUser?.email ?: "").take(160),
                     "phone" to "",
                     "profileComplete" to false,
@@ -957,7 +957,7 @@ class QuickiRepository(
 
             val currentWallet = userSnap.getLong("walletBalance") ?: 0L
             if (paymentMethod == PaymentMethod.WALLET && currentWallet < grandTotal) {
-                throw IllegalStateException("Insufficient Quicki Wallet balance (₹$currentWallet available, need ₹$grandTotal).")
+                throw IllegalStateException("Insufficient Quiki Wallet balance (₹$currentWallet available, need ₹$grandTotal).")
             }
             val nextWallet = if (paymentMethod == PaymentMethod.WALLET) currentWallet - grandTotal else currentWallet
             val finalPaymentStatus = when {
@@ -1229,7 +1229,7 @@ class QuickiRepository(
 
             val currentWallet = userSnap.getLong("walletBalance") ?: 0L
             if (paymentMethod == PaymentMethod.WALLET && currentWallet < total) {
-                throw IllegalStateException("Insufficient Quicki Wallet balance (₹$currentWallet available, need ₹$total).")
+                throw IllegalStateException("Insufficient Quiki Wallet balance (₹$currentWallet available, need ₹$total).")
             }
             val nextWallet = if (paymentMethod == PaymentMethod.WALLET) currentWallet - total else currentWallet
             val finalPaymentStatus = when {
@@ -1401,7 +1401,7 @@ class QuickiRepository(
         val batch = db.batch()
         val reviewData = hashMapOf<String, Any>(
             "userId" to uid,
-            "userName" to userName.ifBlank { "Quicki Customer" }.take(80),
+            "userName" to userName.ifBlank { "Quiki Customer" }.take(80),
             "targetId" to targetId,
             "targetName" to targetName.take(120),
             "targetType" to targetType,
@@ -1445,7 +1445,7 @@ class QuickiRepository(
             cfgData["minVersionCode"] = 1L
             cfgData["latestVersionName"] = "1.0"
             cfgData["updateTitle"] = "Update Available"
-            cfgData["updateMessage"] = "You're on the latest version of Quicki."
+            cfgData["updateMessage"] = "You're on the latest version of Quiki."
             cfgData["updateUrl"] = ""
             cfgData["forceUpdate"] = false
         }
@@ -1651,8 +1651,8 @@ class QuickiRepository(
 
         val localProf = snapData.profile
         val localPhone = localProf?.phone?.filter { it.isDigit() }?.take(10).orEmpty()
-        val localName = localProf?.name?.trim()?.takeIf { it.length >= 2 && it != "Quicki Customer" }
-            ?: googleName.ifBlank { "Quicki User" }
+        val localName = localProf?.name?.trim()?.takeIf { it.length >= 2 && it != "Quicki Customer" && it != "Quiki Customer" }
+            ?: googleName.ifBlank { "Quiki User" }
         val localFavStores = localProf?.favoriteStoreIds.orEmpty()
         val localFavItems = localProf?.favoriteItemKeys.orEmpty()
 
@@ -1857,7 +1857,7 @@ class QuickiRepository(
                 val validType = if (n.type in listOf("ORDER", "BOOKING", "OFFER", "SYSTEM")) n.type else "SYSTEM"
                 val nPayload = hashMapOf<String, Any>(
                     "userId" to uid,
-                    "title" to n.title.ifBlank { "Quicki Update" }.take(100),
+                    "title" to n.title.ifBlank { "Quiki Update" }.take(100),
                     "body" to n.body.ifBlank { "Synced from local session." }.take(300),
                     "type" to validType,
                     "read" to n.read,
@@ -1928,7 +1928,7 @@ class QuickiRepository(
                     notifRef,
                     mapOf(
                         "userId" to uid,
-                        "title" to "₹$amount added to Quicki Wallet",
+                        "title" to "₹$amount added to Quiki Wallet",
                         "body" to "New balance: ₹$updated",
                         "type" to "SYSTEM",
                         "referenceId" to txRef.id,

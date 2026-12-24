@@ -15,7 +15,7 @@ class QuickiMessagingService : FirebaseMessagingService() {
         super.onMessageReceived(message)
         val title = message.notification?.title
             ?: message.data["title"]
-            ?: "Quicki Live Update"
+            ?: "Quiki Live Update"
         val body = message.notification?.body
             ?: message.data["body"]
             ?: "Tap to view your live order or booking update."

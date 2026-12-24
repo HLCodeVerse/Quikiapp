@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.CircularProgressIndicator
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -302,29 +303,80 @@ fun StickyCartBar(
     }
 }
 
+/**
+ * Single shared shimmer Brush driver so every skeleton card on screen animates
+ * off one infinite transition instead of spawning dozens of concurrent animations.
+ */
 @Composable
-fun ShimmerBox(modifier: Modifier = Modifier, cornerRadius: Dp = 12.dp) {
-    val transition = rememberInfiniteTransition(label = "shimmer")
+fun rememberShimmerBrush(): Brush {
+    val transition = rememberInfiniteTransition(label = "quicki_shimmer")
     val x by transition.animateFloat(
-        initialValue = -300f,
-        targetValue = 900f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
-        label = "shimmer_x"
+        initialValue = -350f,
+        targetValue = 1100f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "quicki_shimmer_x"
     )
-    val brush = Brush.linearGradient(
-        colors = listOf(Color(0xFFECECF2), Color(0xFFF6F6FA), Color(0xFFECECF2)),
-        start = Offset(x, 0f),
-        end = Offset(x + 280f, 120f)
-    )
+    return remember(x) {
+        Brush.linearGradient(
+            colors = listOf(Color(0xFFECEEF3), Color(0xFFF8F9FC), Color(0xFFECEEF3)),
+            start = Offset(x, 0f),
+            end = Offset(x + 320f, 140f)
+        )
+    }
+}
+
+@Composable
+fun ShimmerBox(
+    modifier: Modifier = Modifier,
+    cornerRadius: Dp = 12.dp,
+    brush: Brush? = null
+) {
+    val effectiveBrush = brush ?: rememberShimmerBrush()
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
-            .background(brush)
+            .background(effectiveBrush)
     )
 }
 
 @Composable
+fun QuickiLoaderPill(
+    label: String = "Refreshing...",
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalQuickiAccent.current
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Color.White,
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, accent.divider),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CircularProgressIndicator(
+                color = accent.primary,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = accent.textPrimary
+            )
+        }
+    }
+}
+
+@Composable
 fun ListLoadingSkeleton(count: Int = 4, modifier: Modifier = Modifier) {
+    val brush = rememberShimmerBrush()
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -334,17 +386,171 @@ fun ListLoadingSkeleton(count: Int = 4, modifier: Modifier = Modifier) {
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = Color.White),
                 elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                border = BorderStroke(1.dp, Color(0xFFEEEFF4))
             ) {
                 Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    ShimmerBox(modifier = Modifier.size(72.dp), cornerRadius = 12.dp)
+                    ShimmerBox(modifier = Modifier.size(72.dp), cornerRadius = 12.dp, brush = brush)
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ShimmerBox(modifier = Modifier.fillMaxWidth(0.65f).height(16.dp), cornerRadius = 6.dp)
-                        ShimmerBox(modifier = Modifier.fillMaxWidth(0.9f).height(12.dp), cornerRadius = 6.dp)
-                        ShimmerBox(modifier = Modifier.fillMaxWidth(0.4f).height(12.dp), cornerRadius = 6.dp)
+                        ShimmerBox(modifier = Modifier.fillMaxWidth(0.65f).height(16.dp), cornerRadius = 6.dp, brush = brush)
+                        ShimmerBox(modifier = Modifier.fillMaxWidth(0.9f).height(12.dp), cornerRadius = 6.dp, brush = brush)
+                        ShimmerBox(modifier = Modifier.fillMaxWidth(0.42f).height(12.dp), cornerRadius = 6.dp, brush = brush)
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+fun HomeLoadingSkeleton(modifier: Modifier = Modifier) {
+    val brush = rememberShimmerBrush()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
+    ) {
+        // Banner skeleton
+        ShimmerBox(
+            modifier = Modifier.fillMaxWidth().height(152.dp),
+            cornerRadius = 18.dp,
+            brush = brush
+        )
+        // Circular categories skeleton row
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            repeat(5) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(60.dp)
+                            .clip(CircleShape)
+                            .background(brush)
+                    )
+                    ShimmerBox(modifier = Modifier.width(48.dp).height(10.dp), cornerRadius = 5.dp, brush = brush)
+                }
+            }
+        }
+        // Horizontal restaurant cards skeleton
+        ShimmerBox(modifier = Modifier.width(140.dp).height(18.dp), cornerRadius = 6.dp, brush = brush)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(2) {
+                ShimmerBox(modifier = Modifier.width(248.dp).height(156.dp), cornerRadius = 16.dp, brush = brush)
+            }
+        }
+        // List rows skeleton
+        repeat(2) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ShimmerBox(modifier = Modifier.size(80.dp), cornerRadius = 14.dp, brush = brush)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShimmerBox(modifier = Modifier.fillMaxWidth(0.7f).height(15.dp), cornerRadius = 6.dp, brush = brush)
+                    ShimmerBox(modifier = Modifier.fillMaxWidth(0.5f).height(12.dp), cornerRadius = 6.dp, brush = brush)
+                    ShimmerBox(modifier = Modifier.fillMaxWidth(0.35f).height(11.dp), cornerRadius = 6.dp, brush = brush)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun CategoriesLoadingSkeleton(modifier: Modifier = Modifier) {
+    val brush = rememberShimmerBrush()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        ShimmerBox(modifier = Modifier.width(168.dp).height(18.dp), cornerRadius = 6.dp, brush = brush)
+        repeat(2) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                repeat(3) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ShimmerBox(modifier = Modifier.fillMaxWidth().height(92.dp), cornerRadius = 16.dp, brush = brush)
+                        ShimmerBox(modifier = Modifier.fillMaxWidth(0.72f).height(12.dp), cornerRadius = 5.dp, brush = brush)
+                    }
+                }
+            }
+        }
+        ShimmerBox(modifier = Modifier.width(140.dp).height(18.dp), cornerRadius = 6.dp, brush = brush)
+        repeat(3) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ShimmerBox(modifier = Modifier.size(72.dp), cornerRadius = 12.dp, brush = brush)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShimmerBox(modifier = Modifier.fillMaxWidth(0.68f).height(14.dp), cornerRadius = 6.dp, brush = brush)
+                    ShimmerBox(modifier = Modifier.fillMaxWidth(0.45f).height(12.dp), cornerRadius = 6.dp, brush = brush)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SearchLoadingSkeleton(modifier: Modifier = Modifier) {
+    val brush = rememberShimmerBrush()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        ShimmerBox(modifier = Modifier.width(130.dp).height(16.dp), cornerRadius = 6.dp, brush = brush)
+        repeat(4) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ShimmerBox(modifier = Modifier.size(68.dp), cornerRadius = 14.dp, brush = brush)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    ShimmerBox(modifier = Modifier.fillMaxWidth(0.62f).height(15.dp), cornerRadius = 6.dp, brush = brush)
+                    ShimmerBox(modifier = Modifier.fillMaxWidth(0.4f).height(12.dp), cornerRadius = 6.dp, brush = brush)
+                }
+                ShimmerBox(modifier = Modifier.size(34.dp), cornerRadius = 17.dp, brush = brush)
+            }
+        }
+    }
+}
+
+@Composable
+fun MenuLoadingSkeleton(modifier: Modifier = Modifier) {
+    val brush = rememberShimmerBrush()
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Circular category thumbnails skeleton
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            repeat(5) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(modifier = Modifier.size(58.dp).clip(CircleShape).background(brush))
+                    ShimmerBox(modifier = Modifier.width(44.dp).height(10.dp), cornerRadius = 5.dp, brush = brush)
+                }
+            }
+        }
+        ShimmerBox(modifier = Modifier.width(120.dp).height(16.dp), cornerRadius = 6.dp, brush = brush)
+        repeat(4) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                ShimmerBox(modifier = Modifier.size(72.dp), cornerRadius = 14.dp, brush = brush)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ShimmerBox(modifier = Modifier.fillMaxWidth(0.68f).height(14.dp), cornerRadius = 6.dp, brush = brush)
+                    ShimmerBox(modifier = Modifier.fillMaxWidth(0.85f).height(11.dp), cornerRadius = 5.dp, brush = brush)
+                    ShimmerBox(modifier = Modifier.width(56.dp).height(14.dp), cornerRadius = 5.dp, brush = brush)
+                }
+                ShimmerBox(modifier = Modifier.size(32.dp), cornerRadius = 16.dp, brush = brush)
             }
         }
     }
@@ -552,6 +758,8 @@ fun QuickiShowcaseImage(
         val request = remember(drawableRes) {
             ImageRequest.Builder(context)
                 .data(drawableRes)
+                .crossfade(false)
+                .allowHardware(true)
                 .precision(Precision.INEXACT)
                 .memoryCachePolicy(CachePolicy.ENABLED)
                 .diskCachePolicy(CachePolicy.ENABLED)
@@ -576,32 +784,30 @@ fun StoreVisualTile(
     usePhotoBackdrop: Boolean = true
 ) {
     val fallback = LocalQuickiAccent.current.primary
-    val base = parseHexColor(accentHex, fallback)
-    val photoRes = if (usePhotoBackdrop) photoDrawableForKey(imageKey) else null
+    val base = remember(accentHex, fallback) { parseHexColor(accentHex, fallback) }
+    val photoRes = remember(imageKey, usePhotoBackdrop) { if (usePhotoBackdrop) photoDrawableForKey(imageKey) else null }
+    val baseBrush = remember(base) {
+        Brush.linearGradient(colors = listOf(base.copy(alpha = 0.9f), base.copy(alpha = 0.62f)))
+    }
+    val overlayBrush = remember(base) {
+        Brush.verticalGradient(colors = listOf(base.copy(alpha = 0.18f), Color.Black.copy(alpha = 0.42f)))
+    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
-            .background(
-                Brush.linearGradient(
-                    colors = listOf(base.copy(alpha = 0.9f), base.copy(alpha = 0.62f))
-                )
-            ),
+            .background(baseBrush),
         contentAlignment = Alignment.Center
     ) {
         if (photoRes != null) {
             QuickiShowcaseImage(
                 drawableRes = photoRes,
-                contentDescription = imageKey ?: "Quicki showcase",
+                contentDescription = imageKey ?: "Quiki showcase",
                 modifier = Modifier.fillMaxSize()
             )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(base.copy(alpha = 0.22f), Color.Black.copy(alpha = 0.45f))
-                        )
-                    )
+                    .background(overlayBrush)
             )
             Surface(
                 shape = CircleShape,

@@ -55,7 +55,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -84,7 +83,6 @@ import com.example.data.model.UiState
 import com.example.data.model.Vertical
 import com.example.data.repository.LocalQuickiStore
 import com.example.data.repository.QuickiRepository
-import com.example.data.repository.launchInteractiveGoogleSignIn
 import com.example.data.repository.performSafeSignOut
 import com.example.ui.components.QuickiBottomNav
 import com.example.ui.components.QuickiNavTabItem
@@ -98,10 +96,10 @@ import com.example.ui.screens.CatalogModeScreen
 import com.example.ui.screens.CheckoutScreen
 import com.example.ui.screens.DealsAndOffersScreen
 import com.example.ui.screens.FavouritesScreen
-import com.example.ui.screens.GoogleSignInScreen
 import com.example.ui.screens.GroceryStoreScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InfoPageScreen
+import com.example.ui.screens.MobileOtpSignInScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.WalletScreen
 import com.example.ui.screens.OnboardingScreen
@@ -122,11 +120,6 @@ import com.example.ui.screens.SubcategoryExplorerScreen
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.QuickiTheme
 import com.example.ui.viewmodel.QuickiViewModel
-import com.google.firebase.Firebase
-import com.google.firebase.FirebaseApp
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -202,49 +195,28 @@ fun QuickiAppRoot(
     val savedMobilePhone by prefs.verifiedPhone.collectAsStateWithLifecycle(initialValue = "")
     val savedMobileName by prefs.pendingSignUpName.collectAsStateWithLifecycle(initialValue = "")
 
-    val firebaseReady = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
     var showSplash by remember { mutableStateOf(true) }
-    var currentUser by remember {
-        mutableStateOf(if (firebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null)
-    }
-
-    DisposableEffect(firebaseReady) {
-        if (!firebaseReady) {
-            onDispose { }
-        } else {
-            val authInstance = runCatching { Firebase.auth }.getOrNull()
-            val listener = FirebaseAuth.AuthStateListener { auth ->
-                currentUser = auth.currentUser
-            }
-            authInstance?.addAuthStateListener(listener)
-            onDispose { authInstance?.removeAuthStateListener(listener) }
-        }
-    }
-
-    val isMobileMode = currentUser == null && mobileSessionActive && savedMobilePhone.length == 10
+    val isMobileMode = mobileSessionActive && savedMobilePhone.length == 10
 
     when {
         showSplash -> QuickiTheme(Vertical.FOOD) {
             SplashScreen(onFinished = { showSplash = false })
         }
-        currentUser == null && !isMobileMode && !onboardingDone -> QuickiTheme(Vertical.FOOD) {
+        !isMobileMode && !onboardingDone -> QuickiTheme(Vertical.FOOD) {
             OnboardingScreen(
                 onFinishOnboarding = {
                     scope.launch { prefs.setOnboardingDone(true) }
                 }
             )
         }
-        currentUser == null && !isMobileMode -> QuickiTheme(Vertical.FOOD) {
-            GoogleSignInScreen(
-                onAuthSuccess = {
-                    currentUser = if (firebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null
-                },
+        !isMobileMode -> QuickiTheme(Vertical.FOOD) {
+            MobileOtpSignInScreen(
                 onMobileVerified = { phone, name ->
                     prefs.startMobileSession(phone, name)
                 }
             )
         }
-        isMobileMode -> {
+        else -> {
             val mobileUid = "mobile_$savedMobilePhone"
             key(mobileUid) {
                 val vm: QuickiViewModel = viewModel(
@@ -262,8 +234,8 @@ fun QuickiAppRoot(
                                 repository = QuickiRepository(localStore = localStore),
                                 prefs = QuickiPrefsDataStore(app),
                                 currentUserId = mobileUid,
-                                userEmail = "Mobile Demo (+91 $savedMobilePhone)",
-                                userDisplayName = savedMobileName.ifBlank { "Quicki Customer" },
+                                userEmail = "+91 $savedMobilePhone",
+                                userDisplayName = savedMobileName.ifBlank { "Quiki Customer" },
                                 userPhotoUrl = null,
                                 isCloudAccount = false,
                                 onSystemNotify = { title, body, notifId, route ->
@@ -279,56 +251,7 @@ fun QuickiAppRoot(
                     onDeepLinkConsumed = onDeepLinkConsumed,
                     onSignedOut = {
                         scope.launch { prefs.clearVerifiedMobile() }
-                        currentUser = null
-                    },
-                    onLinkedGoogleAccount = {
-                        currentUser = if (firebaseReady) runCatching { Firebase.auth.currentUser }.getOrNull() else null
                     }
-                )
-            }
-        }
-        else -> {
-            val user = currentUser!!
-            key(user.uid) {
-                val vm: QuickiViewModel = viewModel(
-                    key = user.uid,
-                    factory = viewModelFactory {
-                        initializer {
-                            val app = checkNotNull(this[APPLICATION_KEY])
-                            val dbId = app.getString(R.string.firestore_database_id)
-                            val db = FirebaseFirestore.getInstance(dbId)
-                            val appPrefs = QuickiPrefsDataStore(app)
-                            val pendingLocal = if (savedMobilePhone.length == 10) {
-                                LocalQuickiStore(
-                                    uid = "mobile_$savedMobilePhone",
-                                    initialPhone = savedMobilePhone,
-                                    initialName = savedMobileName,
-                                    storageDir = app.filesDir
-                                )
-                            } else null
-                            QuickiViewModel(
-                                repository = QuickiRepository(firestoreDb = db),
-                                prefs = appPrefs,
-                                currentUserId = user.uid,
-                                userEmail = user.email.orEmpty(),
-                                userDisplayName = user.displayName.orEmpty(),
-                                userPhotoUrl = user.photoUrl?.toString(),
-                                isCloudAccount = true,
-                                pendingLocalStore = pendingLocal,
-                                onLocalMigrated = { appPrefs.clearVerifiedMobile() },
-                                onSystemNotify = { title, body, notifId, route ->
-                                    QuickiNotificationHelper.showOrderOrBookingNotification(app, title, body, notifId, route)
-                                }
-                            )
-                        }
-                    }
-                )
-                AuthenticatedQuickiApp(
-                    vm = vm,
-                    pendingDeepLinkRoute = pendingDeepLinkRoute,
-                    onDeepLinkConsumed = onDeepLinkConsumed,
-                    onSignedOut = { currentUser = null },
-                    onLinkedGoogleAccount = {}
                 )
             }
         }
@@ -340,12 +263,10 @@ private fun AuthenticatedQuickiApp(
     vm: QuickiViewModel,
     pendingDeepLinkRoute: String?,
     onDeepLinkConsumed: () -> Unit,
-    onSignedOut: () -> Unit,
-    onLinkedGoogleAccount: () -> Unit
+    onSignedOut: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
 
     val activeVertical by vm.activeVertical.collectAsStateWithLifecycle()
     val cart by vm.cart.collectAsStateWithLifecycle()
@@ -371,6 +292,7 @@ private fun AuthenticatedQuickiApp(
     val isPlacingOrder by vm.isPlacingOrder.collectAsStateWithLifecycle()
     val isCreatingBooking by vm.isCreatingBooking.collectAsStateWithLifecycle()
     val isSeeding by vm.isSeeding.collectAsStateWithLifecycle()
+    val isRefreshing by vm.isRefreshing.collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success)?.data
     val verifiedPhone by vm.verifiedPhone.collectAsStateWithLifecycle()
@@ -665,6 +587,8 @@ private fun AuthenticatedQuickiApp(
                                 ordersState = ordersState,
                                 cart = cart,
                                 isSeeding = isSeeding,
+                                isRefreshing = isRefreshing,
+                                onRefresh = { vm.refreshCatalog() },
                                 demoMode = config.demoMode,
                                 onSelectVertical = { vm.setVertical(it) },
                                 onOpenAddresses = { navController.navigate(Routes.ADDRESSES) },
@@ -752,7 +676,9 @@ private fun AuthenticatedQuickiApp(
                                 onDecrementItem = { vm.decrementItemById(it) },
                                 onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                                 onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
-                                onRetry = {},
+                                isRefreshing = isRefreshing,
+                                onRefresh = { vm.refreshCatalog() },
+                                onRetry = { vm.refreshCatalog(force = true) },
                                 onBack = { navController.popBackStack() }
                             )
                             StickyCartBar(
@@ -784,35 +710,12 @@ private fun AuthenticatedQuickiApp(
                     }
 
                     composable(Routes.PROFILE) {
-                        var isLinkingGoogle by remember { mutableStateOf(false) }
                         ProfileScreen(
                             profile = profile,
                             config = config,
                             unreadNotifications = unreadNotifs,
                             isSeeding = isSeeding,
                             isCloudAccount = vm.isCloudAccount,
-                            isLinkingGoogle = isLinkingGoogle,
-                            onConnectGoogleSync = {
-                                if (!isLinkingGoogle) {
-                                    isLinkingGoogle = true
-                                    launchInteractiveGoogleSignIn(
-                                        context = context,
-                                        credentialManager = credentialManager,
-                                        scope = scope,
-                                        onAuthSuccess = {
-                                            isLinkingGoogle = false
-                                            onLinkedGoogleAccount()
-                                        },
-                                        onAuthError = { msg ->
-                                            isLinkingGoogle = false
-                                            vm.emitMessage(msg)
-                                        },
-                                        onAuthCancelled = {
-                                            isLinkingGoogle = false
-                                        }
-                                    )
-                                }
-                            },
                             onUpdateProfile = { name, phone ->
                                 vm.updateProfileBasic(name, phone) {}
                             },
@@ -848,12 +751,12 @@ private fun AuthenticatedQuickiApp(
                             onDeleteAccount = {
                                 vm.deleteAccount {
                                     scope.launch { QuickiPrefsDataStore(context).clearVerifiedMobile() }
-                                    performSafeSignOut(credentialManager, scope, onSignedOut)
+                                    performSafeSignOut(scope, onSignedOut)
                                 }
                             },
                             onLogout = {
                                 scope.launch { QuickiPrefsDataStore(context).clearVerifiedMobile() }
-                                performSafeSignOut(credentialManager, scope, onSignedOut)
+                                performSafeSignOut(scope, onSignedOut)
                             }
                         )
                     }
@@ -875,6 +778,8 @@ private fun AuthenticatedQuickiApp(
                             cart = cart,
                             config = config,
                             userProfile = profile,
+                            isRefreshing = isRefreshing,
+                            onRefresh = { vm.refreshCatalog() },
                             onBack = { navController.popBackStack() },
                             onOpenStore = { store ->
                                 vm.setVertical(safeEnum(store.vertical, vert))
@@ -885,7 +790,7 @@ private fun AuthenticatedQuickiApp(
                             onDecrementItem = { vm.decrementItemById(it) },
                             onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                             onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
-                            onRetry = {}
+                            onRetry = { vm.refreshCatalog(force = true) }
                         )
                     }
 
@@ -1062,7 +967,7 @@ private fun AuthenticatedQuickiApp(
                                             customerName = profile?.name.orEmpty(),
                                             customerEmail = profile?.email.orEmpty(),
                                             customerPhone = profile?.phone.orEmpty().ifBlank { verifiedPhone },
-                                            description = "Quicki Order • ${cart.storeName}"
+                                            description = "Quiki Order • ${cart.storeName}"
                                         )
                                     }
                                 } else {
@@ -1343,8 +1248,8 @@ private fun AuthenticatedQuickiApp(
                                         RazorpayCoordinator.startCheckout(
                                             activity = activity,
                                             amountRupees = amount.toInt(),
-                                            description = "Quicki Wallet Top-Up (₹$amount)",
-                                            customerName = profile?.name ?: "Quicki Customer",
+                                            description = "Quiki Wallet Top-Up (₹$amount)",
+                                            customerName = profile?.name ?: "Quiki Customer",
                                             customerEmail = profile?.email.orEmpty(),
                                             customerPhone = profile?.phone.orEmpty()
                                         )
@@ -1367,8 +1272,8 @@ private fun AuthenticatedQuickiApp(
                             sections = listOf(
                                 "How do I cancel an order?" to "Food and grocery orders can be cancelled only while status is Placed. Cancelling restores item stock immediately.",
                                 "What is the delivery OTP?" to "Every order and service booking generates a unique 4-digit OTP. Share it with your rider or service pro at arrival.",
-                                "How do Quicki Coins & Referrals work?" to "Earn 5% Coins on orders, +25 Coins on bookings, +20 daily check-in, and +50 per friend who applies your referral code. Redeem up to ₹50 per order!",
-                                "Payment methods" to "Quicki supports Cash on Delivery, UPI on Delivery, and online UPI/Card payments powered by Razorpay."
+                                "How do Quiki Coins & Referrals work?" to "Earn 5% Coins on orders, +25 Coins on bookings, +20 daily check-in, and +50 per friend who applies your referral code. Redeem up to ₹50 per order!",
+                                "Payment methods" to "Quiki supports Cash on Delivery, UPI on Delivery, and online UPI/Card payments powered by Razorpay."
                             ),
                             onBack = { navController.popBackStack() }
                         )
@@ -1378,8 +1283,8 @@ private fun AuthenticatedQuickiApp(
                         InfoPageScreen(
                             title = "Privacy Policy",
                             sections = listOf(
-                                "Data We Store" to "Quicki stores only your customer profile, saved addresses, favourites, orders, bookings, reviews, and notifications securely under your Google account ID.",
-                                "Zero Cross-User Access" to "Security rules isolate every order, booking, address, and notification to your signed-in account. Other customers cannot read your data.",
+                                "Data We Store" to "Quiki stores only your customer profile, saved addresses, favourites, orders, bookings, reviews, and notifications securely under your verified mobile number on this device.",
+                                "Zero Cross-User Access" to "Security rules isolate every order, booking, address, and notification to your signed-in mobile account. Other customers cannot read your data.",
                                 "Slot Locking Privacy" to "Service slot locks verify availability without exposing other customers' personal information.",
                                 "Deleting Your Data" to "Use Delete Account in Profile at any time to permanently erase your profile, addresses, orders, bookings, reviews, and notifications."
                             ),

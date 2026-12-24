@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -77,6 +78,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -91,10 +93,12 @@ import com.example.data.model.Store
 import com.example.data.model.StoreItem
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import com.example.ui.components.CategoryCircle
 import com.example.ui.components.DishRow
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ListLoadingSkeleton
+import com.example.ui.components.MenuLoadingSkeleton
 import com.example.ui.components.OfferPill
 import com.example.ui.components.PrimaryButton
 import com.example.ui.components.QtyStepper
@@ -160,13 +164,24 @@ fun RestaurantMenuScreen(
     val coverPhoto = photoDrawableForKey(store.imageKey)
 
     val allItems = (itemsState as? UiState.Success)?.data.orEmpty()
+    val cartQtyByItemId = remember(cart.items) {
+        cart.items.groupBy { it.itemId }.mapValues { (_, list) -> list.sumOf { it.quantity } }
+    }
     val menuCategories = remember(allItems) {
         listOf("All") + allItems.map { it.category }.filter { it.isNotBlank() }.distinct()
+    }
+    val categoryThumbs = remember(allItems) {
+        allItems.groupBy { it.category }.mapValues { (_, list) ->
+            list.firstOrNull { !it.imageKey.isNullOrBlank() }?.imageKey ?: store.imageKey
+        }
     }
     val categoryCounts = remember(allItems, vegOnlyFilter) {
         allItems.filter { !vegOnlyFilter || it.veg }
             .groupBy { it.category }
             .mapValues { it.value.size }
+    }
+    val totalFilteredCount = remember(allItems, vegOnlyFilter) {
+        allItems.count { !vegOnlyFilter || it.veg }
     }
 
     Box(
@@ -437,68 +452,84 @@ fun RestaurantMenuScreen(
             // 3. Tab body content
             when (activeTab) {
                 RestaurantTab.MENU -> {
-                    item(key = "menu_category_pills") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
+                    item(key = "menu_category_circles", contentType = "category_strip") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp, bottom = 4.dp)
                         ) {
-                            item(key = "veg_toggle_pill") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = QuickiSpacing.screenHorizontal),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (menuCategories.size > 1) "Menu Categories" else "Explore Menu",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = accent.textPrimary
+                                )
                                 Surface(
                                     onClick = { vegOnlyFilter = !vegOnlyFilter },
                                     shape = RoundedCornerShape(QuickiRadius.pill),
                                     color = if (vegOnlyFilter) accent.success.copy(alpha = 0.14f) else accent.surfaceSoft,
-                                    border = if (vegOnlyFilter) BorderStroke(1.dp, accent.success) else null,
+                                    border = if (vegOnlyFilter) BorderStroke(1.dp, accent.success) else BorderStroke(1.dp, accent.border),
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .testTag("menu_veg_filter")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         VegIndicator(veg = true, size = 12.dp)
                                         Text(
-                                            text = "Veg",
-                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                            text = "Veg Only",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                             color = if (vegOnlyFilter) accent.success else accent.textPrimary
                                         )
                                     }
                                 }
                             }
-                            items(menuCategories, key = { "pill_$it" }) { cat ->
-                                val isSel = selectedMenuCat == cat
-                                Surface(
-                                    onClick = { selectedMenuCat = cat },
-                                    shape = RoundedCornerShape(QuickiRadius.pill),
-                                    color = if (isSel) accent.primary else accent.surfaceSoft,
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .testTag("menu_cat_pill_${cat.lowercase().replace(" ", "_")}")
+                            if (menuCategories.size > 1) {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.Top,
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = cat,
-                                        style = MaterialTheme.typography.bodySmall.copy(
-                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                                        ),
-                                        color = if (isSel) Color.White else accent.textPrimary,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
-                                    )
+                                    items(menuCategories, key = { "pill_$it" }, contentType = { "category_circle" }) { cat ->
+                                        val isAll = cat == "All"
+                                        val isSel = selectedMenuCat == cat
+                                        val count = if (isAll) totalFilteredCount else (categoryCounts[cat] ?: 0)
+                                        CategoryCircle(
+                                            label = cat,
+                                            imageKey = if (isAll) null else categoryThumbs[cat],
+                                            iconOverride = if (isAll) Icons.Filled.RestaurantMenu else null,
+                                            selected = isSel,
+                                            size = 58.dp,
+                                            badgeCount = count,
+                                            onClick = { selectedMenuCat = cat },
+                                            modifier = Modifier.testTag("menu_cat_pill_${cat.lowercase().replace(" ", "_")}")
+                                        )
+                                    }
                                 }
+                                HorizontalDivider(
+                                    color = accent.divider.copy(alpha = 0.7f),
+                                    thickness = 1.dp,
+                                    modifier = Modifier.padding(top = 4.dp)
+                                )
                             }
                         }
                     }
 
                     when (itemsState) {
-                        is UiState.Loading -> item(key = "menu_loading") {
-                            Box(modifier = Modifier.padding(top = 4.dp)) {
-                                ListLoadingSkeleton(4)
-                            }
+                        is UiState.Loading -> item(key = "menu_loading", contentType = "skeleton") {
+                            MenuLoadingSkeleton()
                         }
-                        is UiState.Error -> item(key = "menu_error") {
+                        is UiState.Error -> item(key = "menu_error", contentType = "error") {
                             ErrorStateView(itemsState.message, onRetry)
                         }
                         is UiState.Success -> {
@@ -506,7 +537,7 @@ fun RestaurantMenuScreen(
                                 .filter { !vegOnlyFilter || it.veg }
                                 .filter { selectedMenuCat == "All" || it.category == selectedMenuCat }
                             if (filtered.isEmpty()) {
-                                item(key = "menu_empty") {
+                                item(key = "menu_empty", contentType = "empty") {
                                     EmptyStateView(
                                         icon = Icons.Filled.RestaurantMenu,
                                         title = "No dishes match",
@@ -517,7 +548,7 @@ fun RestaurantMenuScreen(
                                 val grouped = filtered.groupBy { it.category }
                                 grouped.forEach { (category, list) ->
                                     if (grouped.size > 1 || selectedMenuCat == "All") {
-                                        item(key = "cat_hdr_$category") {
+                                        item(key = "cat_hdr_$category", contentType = "header") {
                                             Text(
                                                 text = "$category (${list.size})",
                                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -527,14 +558,14 @@ fun RestaurantMenuScreen(
                                                     .padding(
                                                         start = QuickiSpacing.screenHorizontal,
                                                         end = QuickiSpacing.screenHorizontal,
-                                                        top = 10.dp,
+                                                        top = 12.dp,
                                                         bottom = 4.dp
                                                     )
                                             )
                                         }
                                     }
-                                    items(list, key = { it.id }) { dish ->
-                                        val qtyInCart = cart.items.filter { it.itemId == dish.id }.sumOf { it.quantity }
+                                    items(list, key = { it.id }, contentType = { "dish_row" }) { dish ->
+                                        val qtyInCart = cartQtyByItemId[dish.id] ?: 0
                                         DishRow(
                                             name = dish.name,
                                             price = dish.price,
@@ -549,7 +580,9 @@ fun RestaurantMenuScreen(
                                             },
                                             onDecrement = { onDecrementItem(dish.id) },
                                             onClick = { selectedItemForSheet = dish },
-                                            modifier = Modifier.testTag("dish_card_${dish.id}")
+                                            modifier = Modifier
+                                                .animateItem()
+                                                .testTag("dish_card_${dish.id}")
                                         )
                                     }
                                 }
@@ -654,7 +687,7 @@ fun RestaurantMenuScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = rev.userName.ifBlank { "Quicki Customer" },
+                                                text = rev.userName.ifBlank { "Quiki Customer" },
                                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                                                 color = accent.textPrimary
                                             )
@@ -980,12 +1013,23 @@ fun GroceryStoreScreen(
             }
 
             when (itemsState) {
-                is UiState.Loading -> ListLoadingSkeleton(5)
+                is UiState.Loading -> MenuLoadingSkeleton()
                 is UiState.Error -> ErrorStateView(itemsState.message, onRetry)
                 is UiState.Success -> {
                     val allItems = itemsState.data
+                    val cartQtyByItemId = remember(cart.items) {
+                        cart.items.groupBy { it.itemId }.mapValues { (_, list) -> list.sumOf { it.quantity } }
+                    }
                     val categories = remember(allItems) {
-                        listOf("All") + allItems.map { it.category }.distinct()
+                        listOf("All") + allItems.map { it.category }.filter { it.isNotBlank() }.distinct()
+                    }
+                    val categoryThumbs = remember(allItems) {
+                        allItems.groupBy { it.category }.mapValues { (_, list) ->
+                            list.firstOrNull { !it.imageKey.isNullOrBlank() }?.imageKey ?: store.imageKey
+                        }
+                    }
+                    val categoryCounts = remember(allItems) {
+                        allItems.groupBy { it.category }.mapValues { it.value.size }
                     }
                     val visibleItems = remember(allItems, selectedCategory) {
                         if (selectedCategory == "All") allItems
@@ -993,41 +1037,108 @@ fun GroceryStoreScreen(
                     }
 
                     Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        // Left Category Rail
+                        // Left Circular Photo Category Rail
                         LazyColumn(
                             modifier = Modifier
-                                .width(92.dp)
+                                .width(88.dp)
                                 .fillMaxHeight()
-                                .background(Color.White),
-                            contentPadding = PaddingValues(vertical = 8.dp)
+                                .background(Color(0xFFF8FBF9)),
+                            contentPadding = PaddingValues(vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            items(categories) { cat ->
+                            items(categories, key = { "groc_rail_key_$it" }, contentType = { "rail_cat" }) { cat ->
+                                val isAll = cat == "All"
                                 val isSel = selectedCategory == cat
+                                val thumbKey = if (isAll) null else categoryThumbs[cat]
+                                val thumbRes = remember(thumbKey) { photoDrawableForKey(thumbKey) }
+                                val count = if (isAll) allItems.size else (categoryCounts[cat] ?: 0)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .background(if (isSel) GroceryPrimary.copy(alpha = 0.08f) else Color.Transparent)
                                         .clickable { selectedCategory = cat }
-                                        .padding(vertical = 14.dp, horizontal = 8.dp)
+                                        .padding(vertical = 8.dp, horizontal = 4.dp)
                                         .testTag("grocery_rail_$cat"),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .width(3.dp)
-                                            .height(22.dp)
+                                            .height(42.dp)
                                             .background(if (isSel) GroceryPrimary else Color.Transparent, RoundedCornerShape(4.dp))
                                     )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = cat,
-                                        style = MaterialTheme.typography.labelMedium.copy(
-                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                                        ),
-                                        color = if (isSel) GroceryPrimary else accent.textMuted,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Box(modifier = Modifier.size(48.dp)) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = if (isSel) GroceryTint else Color.White,
+                                                border = if (isSel) BorderStroke(2.dp, GroceryPrimary) else BorderStroke(1.dp, accent.divider),
+                                                modifier = Modifier.fillMaxSize()
+                                            ) {
+                                                if (isAll) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Apps,
+                                                            contentDescription = "All categories",
+                                                            tint = if (isSel) GroceryPrimary else accent.textPrimary,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                } else if (thumbRes != null) {
+                                                    QuickiShowcaseImage(
+                                                        drawableRes = thumbRes,
+                                                        contentDescription = cat,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                } else {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = catalogIconForKey(thumbKey),
+                                                            contentDescription = cat,
+                                                            tint = if (isSel) GroceryPrimary else accent.textMuted,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            if (count > 0) {
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = if (isSel) GroceryPrimary else Color(0xFF1F242B),
+                                                    border = BorderStroke(1.dp, Color.White),
+                                                    modifier = Modifier.align(Alignment.TopEnd).size(18.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(
+                                                            text = if (count > 99) "99" else count.toString(),
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontSize = 8.5.sp,
+                                                                fontWeight = FontWeight.ExtraBold
+                                                            ),
+                                                            color = Color.White,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = cat,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                                fontSize = 10.5.sp
+                                            ),
+                                            color = if (isSel) GroceryPrimary else accent.textPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1047,8 +1158,8 @@ fun GroceryStoreScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                items(visibleItems, key = { it.id }) { prod ->
-                                    val qty = cart.items.filter { it.itemId == prod.id }.sumOf { it.quantity }
+                                items(visibleItems, key = { it.id }, contentType = { "groc_card" }) { prod ->
+                                    val qty = cartQtyByItemId[prod.id] ?: 0
                                     val pctOff = if (prod.mrp > prod.price) (((prod.mrp - prod.price) * 100) / prod.mrp).toInt() else 0
                                     Card(
                                         shape = RoundedCornerShape(16.dp),
@@ -1057,6 +1168,7 @@ fun GroceryStoreScreen(
                                         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .animateItem()
                                             .clip(RoundedCornerShape(16.dp))
                                             .clickable { detailItem = prod }
                                     ) {

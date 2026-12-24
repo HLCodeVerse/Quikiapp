@@ -48,7 +48,7 @@ object RazorpayCoordinator {
                 setKeyID(keyId)
             }
             val options = JSONObject().apply {
-                put("name", "Quicki")
+                put("name", "Quiki")
                 put("description", description.take(120))
                 put("currency", "INR")
                 put("amount", paise)

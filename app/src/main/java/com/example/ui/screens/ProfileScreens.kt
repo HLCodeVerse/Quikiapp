@@ -32,7 +32,6 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudDone
-import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
@@ -46,6 +45,7 @@ import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.ui.platform.LocalContext
 import com.example.core.QuickiNotificationHelper
 import androidx.compose.material3.AlertDialog
@@ -113,9 +113,7 @@ fun ProfileScreen(
     config: AppConfig,
     unreadNotifications: Int,
     isSeeding: Boolean,
-    isCloudAccount: Boolean = true,
-    isLinkingGoogle: Boolean = false,
-    onConnectGoogleSync: () -> Unit = {},
+    isCloudAccount: Boolean = false,
     onUpdateProfile: (name: String, phone: String) -> Unit,
     onOpenOrders: () -> Unit,
     onOpenWallet: () -> Unit = {},
@@ -189,7 +187,7 @@ fun ProfileScreen(
                     }
                     Spacer(Modifier.height(14.dp))
                     Text(
-                        text = profile?.name?.ifBlank { "Quicki Customer" } ?: "Quicki Customer",
+                        text = profile?.name?.ifBlank { "Quiki Customer" } ?: "Quiki Customer",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = accent.textPrimary,
                         maxLines = 1,
@@ -199,7 +197,7 @@ fun ProfileScreen(
                     val contactLine = listOfNotNull(
                         profile?.email?.takeIf { it.isNotBlank() },
                         profile?.phone?.takeIf { it.isNotBlank() }?.let { "+91 $it" }
-                    ).firstOrNull() ?: "Quicki Member"
+                    ).firstOrNull() ?: "Quiki Member"
                     Text(
                         text = contactLine,
                         style = MaterialTheme.typography.bodySmall,
@@ -228,7 +226,7 @@ fun ProfileScreen(
             )
             ProfileFlatRow(
                 icon = Icons.Filled.AccountBalanceWallet,
-                title = "Quicki Wallet",
+                title = "Quiki Wallet",
                 badgeText = formatRupees(profile?.walletBalance ?: 0L),
                 badgeBg = FoodTint,
                 badgeColor = FoodPrimary,
@@ -272,7 +270,7 @@ fun ProfileScreen(
             )
             ProfileFlatRow(
                 icon = Icons.Filled.PrivacyTip,
-                title = "About Quicki & Privacy",
+                title = "About Quiki & Privacy",
                 onClick = onOpenPrivacy
             )
             ProfileFlatRow(
@@ -302,58 +300,37 @@ fun ProfileScreen(
                     .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (isCloudAccount) {
-                    Surface(
-                        shape = RoundedCornerShape(QuickiRadius.image),
-                        color = GroceryTint,
-                        modifier = Modifier.fillMaxWidth().testTag("profile_cloud_synced_card")
+                Surface(
+                    shape = RoundedCornerShape(QuickiRadius.image),
+                    color = GroceryTint,
+                    modifier = Modifier.fillMaxWidth().testTag("profile_mobile_verified_card")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(Icons.Filled.CloudDone, contentDescription = "Cloud synced", tint = GroceryPrimary, modifier = Modifier.size(18.dp))
+                        Icon(
+                            imageVector = if (isCloudAccount) Icons.Filled.CloudDone else Icons.Filled.VerifiedUser,
+                            contentDescription = "Account status",
+                            tint = GroceryPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Cloud Firestore Synced",
+                                text = if (isCloudAccount) "Cloud Synced" else "Mobile Account Verified",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = GroceryPrimary
                             )
-                        }
-                    }
-                } else {
-                    Surface(
-                        shape = RoundedCornerShape(QuickiRadius.image),
-                        color = accent.surfaceSoft,
-                        modifier = Modifier.fillMaxWidth().testTag("profile_local_sync_card")
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Filled.CloudUpload, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
-                                Text("Local Mode Only", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = accent.textPrimary)
-                            }
-                            Button(
-                                onClick = onConnectGoogleSync,
-                                enabled = !isLinkingGoogle,
-                                shape = RoundedCornerShape(QuickiRadius.pill),
-                                colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
-                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                modifier = Modifier.testTag("profile_connect_google_button")
-                            ) {
-                                if (isLinkingGoogle) {
-                                    CircularProgressIndicator(modifier = Modifier.size(14.dp), color = Color.White, strokeWidth = 2.dp)
+                            Text(
+                                text = if (profile?.phone?.isNotBlank() == true) {
+                                    "+91 ${profile.phone} · Saved on this device"
                                 } else {
-                                    Text("Sync Cloud", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold))
-                                }
-                            }
+                                    "Your orders & addresses are saved on this device"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent.textMuted
+                            )
                         }
                     }
                 }
@@ -471,7 +448,7 @@ fun ProfileScreen(
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
             title = { Text("Delete Account?") },
-            text = { Text("This permanently deletes your profile, saved addresses, orders, bookings, reviews, and notifications from Quicki.") },
+            text = { Text("This permanently deletes your profile, saved addresses, orders, bookings, reviews, and notifications from Quiki.") },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -879,7 +856,7 @@ fun NotificationsScreen(
                             } else {
                                 QuickiNotificationHelper.showOrderOrBookingNotification(
                                     context = context,
-                                    title = "Quicki Test Alert",
+                                    title = "Quiki Test Alert",
                                     body = "Push & live order notifications are working properly!",
                                     notificationId = 1002
                                 )

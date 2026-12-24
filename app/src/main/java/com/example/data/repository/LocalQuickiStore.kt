@@ -96,7 +96,7 @@ class LocalQuickiStore(
             minVersionCode = 1L,
             latestVersionName = "1.0",
             updateTitle = "Update Available",
-            updateMessage = "You're on the latest version of Quicki.",
+            updateMessage = "You're on the latest version of Quiki.",
             updateUrl = "",
             forceUpdate = false,
             updatedAt = nowTs()
@@ -107,7 +107,7 @@ class LocalQuickiStore(
         UserProfile(
             id = uid,
             uid = uid,
-            name = initialName.trim().ifBlank { "Quicki Customer" },
+            name = initialName.trim().ifBlank { "Quiki Customer" },
             email = "Mobile (+91 $cleanPhone)",
             phone = cleanPhone,
             profileComplete = false,
@@ -134,7 +134,7 @@ class LocalQuickiStore(
             CoinTransaction(
                 id = "tx_welcome_${uid.takeLast(6)}",
                 userId = uid,
-                title = "Welcome Bonus • Quicki Coins",
+                title = "Welcome Bonus • Quiki Coins",
                 amount = 50L,
                 type = "WELCOME",
                 createdAt = nowTs()
@@ -197,7 +197,7 @@ class LocalQuickiStore(
             (current ?: UserProfile(
                 id = uid,
                 uid = uid,
-                name = name.ifBlank { "Quicki Customer" }.take(80),
+                name = name.ifBlank { "Quiki Customer" }.take(80),
                 email = "Mobile (+91 ${phone.ifBlank { cleanPhone }})",
                 phone = phone.ifBlank { cleanPhone }.filter { it.isDigit() }.take(10),
                 profileComplete = false,
@@ -259,7 +259,7 @@ class LocalQuickiStore(
             referenceId = clean
         )
         addNotification(
-            title = "+100 Quicki Coins Credited!",
+            title = "+100 Quiki Coins Credited!",
             body = "Referral code $clean applied. Use coins at checkout for instant savings.",
             type = "OFFER"
         )
@@ -312,7 +312,7 @@ class LocalQuickiStore(
             )
         }
         addNotification(
-            title = "Welcome to Quicki!",
+            title = "Welcome to Quiki!",
             body = "Signed in with +91 $cleanPh. Enjoy food in 25m & groceries in 12m.",
             type = "SYSTEM"
         )
@@ -494,7 +494,7 @@ class LocalQuickiStore(
 
         val currentWallet = _profile.value?.walletBalance ?: 0L
         if (paymentMethod == PaymentMethod.WALLET && currentWallet < total) {
-            error("Insufficient Quicki Wallet balance (₹$currentWallet available, need ₹$total).")
+            error("Insufficient Quiki Wallet balance (₹$currentWallet available, need ₹$total).")
         }
         val nextWallet = if (paymentMethod == PaymentMethod.WALLET) currentWallet - total else currentWallet
 
@@ -710,7 +710,7 @@ class LocalQuickiStore(
         )
         val currentWallet = _profile.value?.walletBalance ?: 0L
         if (paymentMethod == PaymentMethod.WALLET && currentWallet < total) {
-            error("Insufficient Quicki Wallet balance (₹$currentWallet available, need ₹$total).")
+            error("Insufficient Quiki Wallet balance (₹$currentWallet available, need ₹$total).")
         }
         val nextWallet = if (paymentMethod == PaymentMethod.WALLET) currentWallet - total else currentWallet
         _bookings.update { listOf(booking) + it }
@@ -805,7 +805,7 @@ class LocalQuickiStore(
         val review = Review(
             id = "rev_${UUID.randomUUID().toString().take(8)}",
             userId = uid,
-            userName = userName.ifBlank { "Quicki Customer" }.take(80),
+            userName = userName.ifBlank { "Quiki Customer" }.take(80),
             targetId = targetId,
             targetName = targetName.take(120),
             targetType = targetType,
@@ -881,7 +881,7 @@ class LocalQuickiStore(
             referenceId = txId
         )
         addNotification(
-            title = "₹$amount added to Quicki Wallet",
+            title = "₹$amount added to Quiki Wallet",
             body = "New balance: ₹${_profile.value?.walletBalance ?: amount}",
             type = "SYSTEM",
             referenceId = txId
@@ -1181,7 +1181,7 @@ class LocalQuickiStore(
                     _profile.value = UserProfile(
                         id = p.optString("id", uid),
                         uid = resolvedUid,
-                        name = p.optString("name", "Quicki Customer"),
+                        name = p.optString("name", "Quiki Customer"),
                         email = p.optString("email", "Mobile (+91 $cleanPhone)"),
                         phone = p.optString("phone", cleanPhone),
                         profileComplete = p.optBoolean("profileComplete", false),
@@ -1359,7 +1359,7 @@ class LocalQuickiStore(
                         CoinTransaction(
                             id = t.getString("id"),
                             userId = t.optString("userId", uid),
-                            title = t.optString("title", "Quicki Coins"),
+                            title = t.optString("title", "Quiki Coins"),
                             amount = t.optLong("amount", 0L),
                             type = t.optString("type", "EARN"),
                             referenceId = t.optString("referenceId").takeIf { it.isNotBlank() },
@@ -1373,7 +1373,7 @@ class LocalQuickiStore(
                         WalletTransaction(
                             id = t.getString("id"),
                             userId = t.optString("userId", uid),
-                            title = t.optString("title", "Quicki Wallet"),
+                            title = t.optString("title", "Quiki Wallet"),
                             amount = t.optLong("amount", 0L),
                             type = t.optString("type", "CREDIT"),
                             paymentMethod = t.optString("paymentMethod", "TEST_PAY"),

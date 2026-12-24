@@ -97,17 +97,36 @@ object GitHubReleaseUpdateChecker {
 
         val cleanedMessage = rawBody
             .replace(Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL), "")
+            .replace(Regex("""https?://\S+"""), "")
             .lines()
-            .map { it.trim() }
-            .filter { it.isNotBlank() && !it.startsWith("- **Commit:**") }
+            .map { line ->
+                line.trim()
+                    .removePrefix("#").removePrefix("#").removePrefix("#").trim()
+                    .removePrefix("-").removePrefix("*").trim()
+                    .replace("**", "")
+                    .replace("`", "")
+            }
+            .filter { line ->
+                if (line.isBlank()) return@filter false
+                val low = line.lowercase()
+                !low.contains("github") &&
+                    !low.contains("commit") &&
+                    !low.contains("workflow") &&
+                    !low.contains("sha") &&
+                    !low.contains("run number") &&
+                    !low.startsWith("automated ") &&
+                    !low.startsWith("full ") &&
+                    !low.startsWith("build ")
+            }
+            .take(4)
             .joinToString("\n")
-            .take(MAX_BODY_CHARS)
-            .ifBlank { "A new version of Quicki is available on GitHub." }
+            .take(220)
+            .ifBlank { "New features, faster performance, and bug fixes." }
 
         return RemoteAppRelease(
             versionCode = versionCode,
             versionName = versionName,
-            title = if (releaseName.isNotBlank()) "Update Available" else "Update Available",
+            title = "Update Available",
             message = cleanedMessage,
             downloadUrl = downloadUrl,
             forceUpdate = forceUpdate

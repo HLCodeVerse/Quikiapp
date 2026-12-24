@@ -275,7 +275,7 @@ fun RewardsAndReferralScreen(
                                     OutlinedButton(
                                         onClick = {
                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            cm?.setPrimaryClip(ClipData.newPlainText("Quicki Referral Code", myCode))
+                                            cm?.setPrimaryClip(ClipData.newPlainText("Quiki Referral Code", myCode))
                                             onShowMessage("Referral code $myCode copied!")
                                         },
                                         shape = RoundedCornerShape(10.dp),
@@ -288,12 +288,12 @@ fun RewardsAndReferralScreen(
                                     }
                                     Button(
                                         onClick = {
-                                            val shareText = "Use my Quicki invite code $myCode to get +100 Quicki Coins on food, groceries & home services!"
+                                            val shareText = "Use my Quiki invite code $myCode to get +100 Quiki Coins on food, groceries & home services!"
                                             val intent = Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
                                                 putExtra(Intent.EXTRA_TEXT, shareText)
                                             }
-                                            context.startActivity(Intent.createChooser(intent, "Share Quicki Invite"))
+                                            context.startActivity(Intent.createChooser(intent, "Share Quiki Invite"))
                                         },
                                         shape = RoundedCornerShape(10.dp),
                                         colors = ButtonDefaults.buttonColors(containerColor = GroceryPrimary),
@@ -378,7 +378,7 @@ fun RewardsAndReferralScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("How Quicki Coins Work", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = FoodPrimary)
+                        Text("How Quiki Coins Work", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = FoodPrimary)
                         Text("• Earn 5% Coins cashback (min 10 Coins) on every Food & Grocery order.", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
                         Text("• Earn +25 Coins flat on every Home Service booking.", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
                         Text("• Redeem up to 20% of cart value (max ₹50 per order) right in Cart or Checkout.", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
@@ -400,7 +400,7 @@ fun RewardsAndReferralScreen(
                             EmptyStateView(
                                 icon = Icons.Filled.Stars,
                                 title = "No coin activity yet",
-                                subtitle = "Claim daily check-in, apply a referral code, or place an order to earn Quicki Coins."
+                                subtitle = "Claim daily check-in, apply a referral code, or place an order to earn Quiki Coins."
                             )
                         }
                     } else {

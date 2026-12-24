@@ -436,7 +436,7 @@ fun CartScreen(
                                     )
                                     Column {
                                         Text(
-                                            text = "Quicki Coins ($availableCoins available)",
+                                            text = "Quiki Coins ($availableCoins available)",
                                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                                             color = accent.textPrimary
                                         )
@@ -1086,7 +1086,7 @@ fun CheckoutScreen(
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Use $maxCoins Quicki Coins",
+                                            text = "Use $maxCoins Quiki Coins",
                                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                                             color = accent.textPrimary
                                         )
@@ -1177,7 +1177,7 @@ fun CheckoutScreen(
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
-                                            text = "You'll earn +$coinsToEarn Quicki Coins after delivery",
+                                            text = "You'll earn +$coinsToEarn Quiki Coins after delivery",
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                             color = accent.success
                                         )

@@ -94,7 +94,6 @@ fun UpdatePromptDialog(
     val canDismissDialog = !isForced && !isDownloading
 
     val targetVersion = config.latestVersionName.ifBlank { config.latestVersionCode.toString() }
-    val versionTransition = "v${BuildConfig.VERSION_NAME} → v$targetVersion"
 
     val iconTint = when (updateState) {
         is InAppUpdateState.ReadyToInstall -> Color(0xFF16A34A)
@@ -167,7 +166,7 @@ fun UpdatePromptDialog(
                         color = accent.tint
                     ) {
                         Text(
-                            text = versionTransition,
+                            text = "v$targetVersion",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = accent.primary,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
@@ -198,23 +197,26 @@ fun UpdatePromptDialog(
             ) { state ->
                 when (state) {
                     InAppUpdateState.Idle -> {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                text = config.updateMessage.ifBlank { stringResource(R.string.update_default_message) },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = accent.textMuted
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = accent.tint.copy(alpha = 0.65f),
-                                modifier = Modifier.fillMaxWidth()
+                        val cleanedNotes = rememberCleanUpdateNotes(config.updateMessage)
+                            .ifBlank { stringResource(R.string.update_default_message) }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = accent.surfaceSoft,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = stringResource(R.string.update_in_app_hint),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = accent.primary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                    text = "What's new",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.textPrimary
+                                )
+                                Text(
+                                    text = cleanedNotes,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accent.textMuted
                                 )
                             }
                         }
@@ -339,7 +341,7 @@ fun UpdatePromptDialog(
                                 color = Color(0xFF16A34A).copy(alpha = 0.12f)
                             ) {
                                 Text(
-                                    text = "APK verified • ${InAppApkUpdater.formatFileSize(state.sizeBytes)}",
+                                    text = "Ready • ${InAppApkUpdater.formatFileSize(state.sizeBytes)}",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = Color(0xFF15803D),
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
@@ -483,3 +485,34 @@ fun UpdatePromptDialog(
         }
     )
 }
+
+private fun rememberCleanUpdateNotes(raw: String): String {
+    val lines = raw
+        .replace(Regex("""<!--.*?-->""", RegexOption.DOT_MATCHES_ALL), "")
+        .replace(Regex("""https?://\S+"""), "")
+        .lines()
+        .map { line ->
+            line.trim()
+                .removePrefix("#").removePrefix("#").removePrefix("#").trim()
+                .removePrefix("-").removePrefix("*").trim()
+                .replace("**", "")
+                .replace("`", "")
+        }
+        .filter { line ->
+            if (line.isBlank()) return@filter false
+            val low = line.lowercase()
+            !low.contains("github") &&
+                !low.contains("commit") &&
+                !low.contains("workflow") &&
+                !low.contains("sha") &&
+                !low.contains("ci ") &&
+                !low.contains("changelog") &&
+                !low.startsWith("full ") &&
+                !low.startsWith("automated ") &&
+                !low.startsWith("build ") &&
+                !low.contains("run number")
+        }
+        .take(4)
+    return lines.joinToString("\n") { "• $it" }.take(220)
+}
+

@@ -1,5 +1,5 @@
 {
-  "name": "Quicki",
+  "name": "Quiki",
   "description": "Customer app for food delivery, grocery delivery, and local service booking across India.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

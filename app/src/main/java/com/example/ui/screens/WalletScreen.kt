@@ -110,7 +110,7 @@ fun WalletScreen(
         containerColor = Color.White,
         topBar = {
             TopBar(
-                title = "Quicki Wallet",
+                title = "Quiki Wallet",
                 onBack = onBack
             )
         }
@@ -359,7 +359,7 @@ fun WalletScreen(
                             EmptyStateView(
                                 icon = Icons.Filled.AccountBalanceWallet,
                                 title = "No wallet transactions yet",
-                                subtitle = "Add money to your Quicki Wallet for instant 1-tap checkout on Food, Grocery & Services.",
+                                subtitle = "Add money to your Quiki Wallet for instant 1-tap checkout on Food, Grocery & Services.",
                                 actionLabel = "Add ₹500 Now",
                                 onAction = {
                                     presetAmount = "500"
@@ -529,7 +529,7 @@ private fun AddMoneyBottomSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Add Money to Quicki Wallet",
+                text = "Add Money to Quiki Wallet",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                 color = accent.textPrimary
             )
