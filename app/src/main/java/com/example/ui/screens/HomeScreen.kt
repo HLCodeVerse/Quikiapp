@@ -2,9 +2,12 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -94,7 +97,7 @@ import com.example.data.model.StoreItem
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
-import com.example.data.seed.ServicePackage
+import com.example.data.model.ServicePackage
 import com.example.ui.components.AddButton
 import com.example.ui.components.LocationPickerSheet
 import com.example.ui.components.OfferPill
@@ -139,6 +142,7 @@ fun HomeScreen(
     onSelectVertical: (Vertical) -> Unit,
     onOpenAddresses: () -> Unit,
     onSavePickedLocation: ((label: String, streetLine: String, landmark: String, city: String, state: String, pincode: String, lat: Double, lng: Double) -> Unit)? = null,
+    onOpenLocationPicker: (() -> Unit)? = null,
     onOpenRewards: () -> Unit = {},
     onOpenSearch: () -> Unit,
     onOpenNotifications: () -> Unit,
@@ -184,8 +188,8 @@ fun HomeScreen(
 
     val fastestGroceryEta = remember(storesState) {
         (storesState as? UiState.Success)?.data
-            ?.filter { it.vertical.equals(Vertical.GROCERY.name, ignoreCase = true) }
-            ?.minOfOrNull { it.etaMinutes } ?: 12L
+            ?.filter { it.vertical.equals(Vertical.GROCERY.name, ignoreCase = true) && it.etaMinutes > 0L }
+            ?.minOfOrNull { it.etaMinutes }
     }
 
     // Zero-recomposition collapsible header state driven by NestedScrollConnection
@@ -279,7 +283,11 @@ fun HomeScreen(
                                     .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
-                                        if (onSavePickedLocation != null) showLocationPicker = true else onOpenAddresses()
+                                        when {
+                                            onOpenLocationPicker != null -> onOpenLocationPicker()
+                                            onSavePickedLocation != null -> showLocationPicker = true
+                                            else -> onOpenAddresses()
+                                        }
                                     }
                                     .padding(vertical = 4.dp)
                                     .testTag("home_address_bar"),
@@ -358,7 +366,7 @@ fun HomeScreen(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = (userProfile?.coinsBalance ?: 50L).toString(),
+                                        text = (userProfile?.coinsBalance ?: 0L).toString(),
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                                         color = OfferGoldText
                                     )
@@ -427,9 +435,9 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     val searchHint = when (activeVertical) {
-                        Vertical.FOOD -> "Search biryani, kitchens, dishes..."
-                        Vertical.GROCERY -> "Search milk, fruits, breads, dal..."
-                        Vertical.SERVICES -> "Search AC repair, electrician, cleaning..."
+                        Vertical.FOOD -> "Search restaurants & menu..."
+                        Vertical.GROCERY -> "Search groceries..."
+                        Vertical.SERVICES -> "Search services..."
                     }
                     QuickiSearchBar(
                         query = "",
@@ -444,7 +452,7 @@ fun HomeScreen(
                             .weight(1f)
                             .border(1.dp, accent.divider, RoundedCornerShape(QuickiRadius.input))
                     )
-                    if (activeVertical == Vertical.GROCERY) {
+                    if (activeVertical == Vertical.GROCERY && fastestGroceryEta != null) {
                         Surface(
                             shape = RoundedCornerShape(QuickiRadius.input),
                             color = GroceryTint,
@@ -493,7 +501,18 @@ fun HomeScreen(
         ) {
             AnimatedContent(
                 targetState = activeVertical,
-                transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(130)) },
+                transitionSpec = {
+                    val forward = targetState.ordinal >= initialState.ordinal
+                    val enterSlide = slideInHorizontally(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                        initialOffsetX = { width -> if (forward) width / 5 else -width / 5 }
+                    ) + fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing))
+                    val exitSlide = slideOutHorizontally(
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        targetOffsetX = { width -> if (forward) -width / 6 else width / 6 }
+                    ) + fadeOut(animationSpec = tween(160, easing = FastOutSlowInEasing))
+                    enterSlide togetherWith exitSlide
+                },
                 label = "mini_app_host"
             ) { vertical ->
                 when (vertical) {
@@ -544,7 +563,9 @@ fun HomeScreen(
                         onToggleFavoriteStore = onToggleFavoriteStore,
                         onSeedDemo = onSeedDemo,
                         onRetry = onRetry,
-                        categories = categories
+                        categories = categories,
+                        bannersState = bannersState,
+                        onOpenBanner = onOpenBanner
                     )
 
                     Vertical.SERVICES -> ServicesAppHome(
@@ -557,7 +578,9 @@ fun HomeScreen(
                         onOpenServiceType = onOpenServiceType,
                         onOpenProvider = onOpenProvider,
                         onSeedDemo = onSeedDemo,
-                        onRetry = onRetry
+                        onRetry = onRetry,
+                        bannersState = bannersState,
+                        onOpenBanner = onOpenBanner
                     )
                 }
             }
@@ -595,6 +618,7 @@ fun HomeScreen(
     if (showLocationPicker && onSavePickedLocation != null) {
         LocationPickerSheet(
             initialAddressText = userProfile?.defaultAddressText,
+            autoDetectGpsOnOpen = userProfile?.defaultAddressText.isNullOrBlank(),
             onDismiss = { showLocationPicker = false },
             onOpenSavedAddresses = onOpenAddresses,
             onConfirmLocation = { picked ->
@@ -617,7 +641,7 @@ fun HomeScreen(
 @Composable
 private fun NativeVerticalModeTabs(
     selected: Vertical,
-    fastestGroceryEta: Long,
+    fastestGroceryEta: Long?,
     onSelect: (Vertical) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -644,7 +668,7 @@ private fun NativeVerticalModeTabs(
                 animationSpec = tween(180),
                 label = "mode_fg_${vertical.name}"
             )
-            val displayLabel = if (vertical == Vertical.GROCERY) "$label · ${fastestGroceryEta}m" else label
+            val displayLabel = if (vertical == Vertical.GROCERY && fastestGroceryEta != null) "$label · ${fastestGroceryEta}m" else label
 
             Surface(
                 onClick = { onSelect(vertical) },
@@ -718,9 +742,9 @@ fun HomeItemPriceCard(
                     .height(104.dp)
             ) {
                 StoreVisualTile(
-                    imageKey = item.imageKey ?: store?.imageKey ?: "food_curry",
+                    imageKey = item.imageKey ?: store?.imageKey,
                     imageUrl = item.imageUrl ?: store?.imageUrl,
-                    accentHex = store?.accentHex ?: "#FF7A0F",
+                    accentHex = store?.accentHex,
                     iconSize = 26.dp,
                     cornerRadius = QuickiRadius.image,
                     modifier = Modifier.fillMaxSize()

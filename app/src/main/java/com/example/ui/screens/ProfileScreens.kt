@@ -17,9 +17,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import android.Manifest
 import android.os.Build
@@ -844,17 +846,19 @@ private fun ProfileModernRow(
 fun AddressesScreen(
     addressesState: UiState<List<Address>>,
     onBack: () -> Unit,
-    onSaveAddress: (String?, String, String, String, String, String, String, Boolean, Double?, Double?) -> Unit,
+    onSaveAddress: (String?, String, String, String, String, String, String, Boolean, Double?, Double?, String, String, ((String) -> Unit)?, () -> Unit) -> Unit,
     onSetDefault: (Address) -> Unit,
     onDeleteAddress: (String) -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    isSaving: Boolean = false
 ) {
     val accent = LocalQuickiAccent.current
     var showAddDialog by remember { mutableStateOf(false) }
     var showMapPicker by remember { mutableStateOf(false) }
-    var editingAddressId by remember { mutableStateOf<String?>(null) }
+    var editingAddress by remember { mutableStateOf<Address?>(null) }
     var mapPickerInitialText by remember { mutableStateOf<String?>(null) }
     var mapPickerShowRoute by remember { mutableStateOf(false) }
+    var mapPickerError by remember { mutableStateOf<String?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
         TopBar(
@@ -864,9 +868,10 @@ fun AddressesScreen(
             trailing = {
                 IconButton(
                     onClick = {
-                        editingAddressId = null
+                        editingAddress = null
                         mapPickerInitialText = null
                         mapPickerShowRoute = false
+                        mapPickerError = null
                         showMapPicker = true
                     },
                     modifier = Modifier.testTag("add_address_button")
@@ -890,12 +895,13 @@ fun AddressesScreen(
                         EmptyStateView(
                             icon = Icons.Filled.LocationOn,
                             title = "No saved addresses",
-                            subtitle = "Pin your home or work location on the live map with driving route & ETA.",
+                            subtitle = "Pin your home or work location on the live map with receiver name & exact coordinates.",
                             actionLabel = "Choose on Map",
                             onAction = {
-                                editingAddressId = null
+                                editingAddress = null
                                 mapPickerInitialText = null
                                 mapPickerShowRoute = false
+                                mapPickerError = null
                                 showMapPicker = true
                             }
                         )
@@ -925,9 +931,10 @@ fun AddressesScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = {
-                                        editingAddressId = null
+                                        editingAddress = null
                                         mapPickerInitialText = null
                                         mapPickerShowRoute = false
+                                        mapPickerError = null
                                         showMapPicker = true
                                     },
                                     shape = RoundedCornerShape(14.dp),
@@ -973,8 +980,42 @@ fun AddressesScreen(
                                                 }
                                             }
                                         }
+                                        if (addr.recipientName.isNotBlank()) {
+                                            Spacer(Modifier.height(3.dp))
+                                            Text(
+                                                text = buildString {
+                                                    append("Receiver: ")
+                                                    append(addr.recipientName)
+                                                    if (addr.recipientPhone.isNotBlank()) {
+                                                        append(" · ")
+                                                        append(addr.recipientPhone)
+                                                    }
+                                                },
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = accent.textPrimary
+                                            )
+                                        }
                                         Spacer(Modifier.height(4.dp))
                                         Text(addr.formattedLine, style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                                        Spacer(Modifier.height(4.dp))
+                                        if (addr.isCheckoutComplete) {
+                                            Text(
+                                                text = String.format(
+                                                    java.util.Locale.US,
+                                                    "Map pin: %.5f, %.5f",
+                                                    addr.lat ?: 0.0,
+                                                    addr.lng ?: 0.0
+                                                ),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                                color = GroceryPrimary
+                                            )
+                                        } else {
+                                            Text(
+                                                text = "Missing: ${addr.missingCheckoutFields.joinToString(", ")}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = Color(0xFFB45309)
+                                            )
+                                        }
                                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                             if (!addr.defaultAddress) {
                                                 TextButton(onClick = { onSetDefault(addr) }, contentPadding = PaddingValues(0.dp)) {
@@ -983,16 +1024,21 @@ fun AddressesScreen(
                                             }
                                             TextButton(
                                                 onClick = {
-                                                    editingAddressId = addr.id
+                                                    editingAddress = addr
                                                     mapPickerInitialText = addr.formattedLine
                                                     mapPickerShowRoute = false
+                                                    mapPickerError = null
                                                     showMapPicker = true
                                                 },
                                                 contentPadding = PaddingValues(0.dp)
                                             ) {
                                                 Icon(Icons.Filled.LocationOn, contentDescription = null, tint = accent.primary, modifier = Modifier.size(14.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("Pin on Map", color = accent.primary, fontWeight = FontWeight.Bold)
+                                                Text(
+                                                    if (addr.isCheckoutComplete) "Edit / Map Pin" else "Complete Details",
+                                                    color = accent.primary,
+                                                    fontWeight = FontWeight.Bold
+                                                )
                                             }
                                         }
                                     }
@@ -1010,6 +1056,8 @@ fun AddressesScreen(
 
     if (showAddDialog) {
         var label by remember { mutableStateOf("Home") }
+        var recipientName by remember { mutableStateOf("") }
+        var recipientPhone by remember { mutableStateOf("") }
         var fullAddr by remember { mutableStateOf("") }
         var landmark by remember { mutableStateOf("") }
         var city by remember { mutableStateOf("") }
@@ -1018,16 +1066,20 @@ fun AddressesScreen(
         var errorMsg by remember { mutableStateOf<String?>(null) }
 
         AlertDialog(
-            onDismissRequest = { showAddDialog = false },
+            onDismissRequest = { if (!isSaving) showAddDialog = false },
             title = { Text("Add Delivery Address") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                ) {
                     OutlinedButton(
                         onClick = {
                             showAddDialog = false
-                            editingAddressId = null
+                            editingAddress = null
                             mapPickerInitialText = null
                             mapPickerShowRoute = false
+                            mapPickerError = null
                             showMapPicker = true
                         },
                         shape = RoundedCornerShape(12.dp),
@@ -1044,12 +1096,30 @@ fun AddressesScreen(
                         }
                     }
                     OutlinedTextField(
+                        value = recipientName,
+                        onValueChange = {
+                            recipientName = it
+                            errorMsg = null
+                        },
+                        label = { Text("Receiver Name *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("addr_recipient_name_input")
+                    )
+                    OutlinedTextField(
+                        value = recipientPhone,
+                        onValueChange = { recipientPhone = it.filter { ch -> ch.isDigit() || ch == '+' }.take(13) },
+                        label = { Text("Receiver Phone (optional)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        modifier = Modifier.fillMaxWidth().testTag("addr_recipient_phone_input")
+                    )
+                    OutlinedTextField(
                         value = fullAddr,
                         onValueChange = {
                             fullAddr = it
                             errorMsg = null
                         },
-                        label = { Text("Street / Flat") },
+                        label = { Text("Street / Flat *") },
                         modifier = Modifier.fillMaxWidth().testTag("addr_street_input")
                     )
                     OutlinedTextField(
@@ -1071,7 +1141,7 @@ fun AddressesScreen(
                             }
                             errorMsg = null
                         },
-                        label = { Text("Pincode (6 digits)") },
+                        label = { Text("Pincode (6 digits) *") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth().testTag("addr_pin_input")
                     )
@@ -1082,7 +1152,7 @@ fun AddressesScreen(
                                 city = it
                                 errorMsg = null
                             },
-                            label = { Text("City / Town") },
+                            label = { Text("City / Town *") },
                             modifier = Modifier.weight(1f).testTag("addr_city_input")
                         )
                         OutlinedTextField(
@@ -1102,12 +1172,14 @@ fun AddressesScreen(
             },
             confirmButton = {
                 TextButton(
+                    enabled = !isSaving,
                     onClick = {
                         val pinErr = com.example.core.validateCityForPin(city, pin)
                         val resolvedState = state.trim().ifBlank {
                             com.example.core.inferStateFromCityOrPin(city, pin)
                         }
                         when {
+                            recipientName.trim().length < 2 -> errorMsg = "Enter receiver name (at least 2 characters)."
                             fullAddr.trim().length < 4 -> errorMsg = "Enter at least 4 characters for street / flat."
                             pinErr != null -> errorMsg = pinErr
                             resolvedState.length < 2 -> errorMsg = "Enter a valid state."
@@ -1122,34 +1194,54 @@ fun AddressesScreen(
                                     pin,
                                     true,
                                     null,
-                                    null
+                                    null,
+                                    recipientName.trim(),
+                                    recipientPhone.trim(),
+                                    { err -> errorMsg = err },
+                                    { showAddDialog = false }
                                 )
-                                showAddDialog = false
                             }
                         }
                     },
                     modifier = Modifier.testTag("add_address_dialog_save")
-                ) { Text("Save", color = accent.primary, fontWeight = FontWeight.Bold) }
+                ) { Text(if (isSaving) "Saving..." else "Save", color = accent.primary, fontWeight = FontWeight.Bold) }
             },
-            dismissButton = { TextButton(onClick = { showAddDialog = false }) { Text("Cancel") } }
+            dismissButton = {
+                TextButton(enabled = !isSaving, onClick = { showAddDialog = false }) { Text("Cancel") }
+            }
         )
     }
 
     if (showMapPicker) {
+        val targetAddr = editingAddress
         val currentDefault = mapPickerInitialText
+            ?: targetAddr?.formattedLine
             ?: (addressesState as? UiState.Success)?.data
                 ?.firstOrNull { it.defaultAddress }?.formattedLine
         com.example.ui.components.LocationPickerSheet(
             initialAddressText = currentDefault,
             initialShowRoute = mapPickerShowRoute,
+            title = if (targetAddr != null) "Edit Delivery Address & Pin" else "Add Delivery Address & Pin",
+            initialAddress = targetAddr,
+            initialRecipientName = targetAddr?.recipientName.orEmpty(),
+            initialRecipientPhone = targetAddr?.recipientPhone.orEmpty(),
+            requireReceiverDetails = true,
+            autoDetectGpsOnOpen = targetAddr == null || !targetAddr.hasValidCoordinates,
+            isSaving = isSaving,
+            externalError = mapPickerError,
+            confirmButtonLabel = if (targetAddr != null) "Update Address" else "Save Address",
             onDismiss = {
-                showMapPicker = false
-                editingAddressId = null
-                mapPickerShowRoute = false
+                if (!isSaving) {
+                    showMapPicker = false
+                    editingAddress = null
+                    mapPickerShowRoute = false
+                    mapPickerError = null
+                }
             },
             onConfirmLocation = { picked ->
+                mapPickerError = null
                 onSaveAddress(
-                    editingAddressId,
+                    targetAddr?.id,
                     picked.label,
                     picked.streetLine,
                     picked.landmark,
@@ -1158,11 +1250,17 @@ fun AddressesScreen(
                     picked.pincode,
                     true,
                     picked.latitude,
-                    picked.longitude
+                    picked.longitude,
+                    picked.recipientName,
+                    picked.recipientPhone,
+                    { err -> mapPickerError = err },
+                    {
+                        showMapPicker = false
+                        editingAddress = null
+                        mapPickerShowRoute = false
+                        mapPickerError = null
+                    }
                 )
-                showMapPicker = false
-                editingAddressId = null
-                mapPickerShowRoute = false
             }
         )
     }

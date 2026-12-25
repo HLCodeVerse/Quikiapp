@@ -110,24 +110,12 @@ private enum class SearchSort(val label: String) {
     PRICE("Price")
 }
 
-private data class TrendingVisualTerm(val term: String, val imageKey: String)
-
-private val trendingVisualTerms = listOf(
-    TrendingVisualTerm("Biryani", "food_biryani"),
-    TrendingVisualTerm("Dosa", "food_dosa"),
-    TrendingVisualTerm("Paneer", "food_paneer"),
-    TrendingVisualTerm("Chai", "food_chai"),
-    TrendingVisualTerm("Milk", "groc_dairy"),
-    TrendingVisualTerm("Fruits", "groc_veg"),
-    TrendingVisualTerm("Electrician", "electrician"),
-    TrendingVisualTerm("AC Repair", "ac_repair")
-)
+private data class TrendingVisualTerm(val term: String, val imageKey: String?, val imageUrl: String? = null)
 
 private val animatedPlaceholders = listOf(
-    "Search Hyderabadi biryani...",
-    "Search fresh milk & veggies...",
-    "Search paneer, dosa, chai...",
-    "Search electrician & AC repair..."
+    "Search restaurants & dishes...",
+    "Search groceries & daily essentials...",
+    "Search home services & pros..."
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -467,6 +455,31 @@ fun SearchScreen(
                             }
                         }
 
+                        val dynamicTrending = remember(allItemsList, allProvidersList) {
+                            val fromItems = allItemsList
+                                .filter { it.category.isNotBlank() }
+                                .groupBy { it.category.trim().lowercase() }
+                                .values
+                                .map { items ->
+                                    val first = items.first()
+                                    TrendingVisualTerm(
+                                        term = first.category.trim(),
+                                        imageKey = first.imageKey,
+                                        imageUrl = first.imageUrl
+                                    )
+                                }
+                            val fromPros = allProvidersList
+                                .distinctBy { it.serviceType }
+                                .map { p ->
+                                    TrendingVisualTerm(
+                                        term = p.serviceTypeLabel,
+                                        imageKey = p.imageKey,
+                                        imageUrl = null
+                                    )
+                                }
+                            (fromItems + fromPros).distinctBy { it.term.lowercase() }.take(8)
+                        }
+
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(top = 10.dp, bottom = 108.dp)
@@ -518,61 +531,73 @@ fun SearchScreen(
                                     }
                                 }
 
-                                item(key = "trending_visual", contentType = "trending") {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Icon(Icons.Filled.TrendingUp, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
-                                        Text("Popular Searches", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = accent.textPrimary)
-                                    }
-                                    Spacer(Modifier.height(6.dp))
-                                    LazyRow(
-                                        contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                    ) {
-                                        items(trendingVisualTerms, key = { it.term }) { entry ->
-                                            val photoRes = remember(entry.imageKey) { photoDrawableForKey(entry.imageKey) }
-                                            Column(
-                                                horizontalAlignment = Alignment.CenterHorizontally,
-                                                modifier = Modifier
-                                                    .width(72.dp)
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .clickable {
-                                                        query = entry.term
-                                                        onSaveRecent(entry.term)
-                                                    }
-                                                    .padding(vertical = 4.dp)
-                                            ) {
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = accent.tint,
-                                                    border = BorderStroke(1.dp, accent.divider),
-                                                    modifier = Modifier.size(62.dp)
+                                if (dynamicTrending.isNotEmpty()) {
+                                    item(key = "trending_visual", contentType = "trending") {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Filled.TrendingUp, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                                            Text("Popular Searches", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = accent.textPrimary)
+                                        }
+                                        Spacer(Modifier.height(6.dp))
+                                        LazyRow(
+                                            contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            items(dynamicTrending, key = { it.term }) { entry ->
+                                                val photoRes = remember(entry.imageKey) { photoDrawableForKey(entry.imageKey) }
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    modifier = Modifier
+                                                        .width(72.dp)
+                                                        .clip(RoundedCornerShape(14.dp))
+                                                        .clickable {
+                                                            query = entry.term
+                                                            onSaveRecent(entry.term)
+                                                        }
+                                                        .padding(vertical = 4.dp)
                                                 ) {
-                                                    if (photoRes != null) {
-                                                        QuickiShowcaseImage(
-                                                            drawableRes = photoRes,
-                                                            contentDescription = entry.term,
-                                                            contentScale = ContentScale.Crop,
-                                                            modifier = Modifier.fillMaxSize()
-                                                        )
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = accent.tint,
+                                                        border = BorderStroke(1.dp, accent.divider),
+                                                        modifier = Modifier.size(62.dp)
+                                                    ) {
+                                                        if (!entry.imageUrl.isNullOrBlank() || photoRes != null) {
+                                                            QuickiShowcaseImage(
+                                                                drawableRes = photoRes ?: 0,
+                                                                imageUrl = entry.imageUrl,
+                                                                contentDescription = entry.term,
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            )
+                                                        } else {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    imageVector = Icons.Filled.TrendingUp,
+                                                                    contentDescription = entry.term,
+                                                                    tint = accent.primary,
+                                                                    modifier = Modifier.size(22.dp)
+                                                                )
+                                                            }
+                                                        }
                                                     }
+                                                    Spacer(Modifier.height(6.dp))
+                                                    Text(
+                                                        text = entry.term,
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = accent.textPrimary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        textAlign = TextAlign.Center
+                                                    )
                                                 }
-                                                Spacer(Modifier.height(6.dp))
-                                                Text(
-                                                    text = entry.term,
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = accent.textPrimary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    textAlign = TextAlign.Center
-                                                )
                                             }
                                         }
+                                        Spacer(Modifier.height(16.dp))
                                     }
-                                    Spacer(Modifier.height(16.dp))
                                 }
                             }
 
@@ -581,7 +606,7 @@ fun SearchScreen(
                                     EmptyStateView(
                                         icon = Icons.Filled.Search,
                                         title = "No matching results",
-                                        subtitle = "Try clearing a filter or searching for biryani, milk, or electrician.",
+                                        subtitle = "Try clearing a filter or searching for another item or service.",
                                         actionLabel = "Reset Filters",
                                         onAction = {
                                             query = ""

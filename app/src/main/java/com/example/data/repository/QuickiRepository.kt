@@ -40,8 +40,7 @@ import com.example.data.model.WalletTransaction
 import com.example.data.model.WarrantyClaimDto
 import com.example.data.remote.QuickiApiException
 import com.example.data.remote.QuoteResult
-import com.example.data.seed.QuickiSeedData
-import com.example.data.seed.ServicePackage
+import com.example.data.model.ServicePackage
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -53,6 +52,7 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
@@ -231,6 +231,8 @@ class QuickiRepository(
             }
             .logFirestoreErrors(OperationType.LIST, "coinTransactions", uid)
 
+    fun observeApiErrors(): Flow<String> = apiStore?.errors ?: emptyFlow()
+
     suspend fun bootstrapApi(): Result<Unit> = apiStore?.bootstrap() ?: Result.success(Unit)
 
     suspend fun refreshApiDiscovery(): Result<Unit> = apiStore?.refreshDiscovery() ?: Result.success(Unit)
@@ -341,7 +343,7 @@ class QuickiRepository(
                 "profileComplete" to false,
                 "favoriteStoreIds" to emptyList<String>(),
                 "favoriteItemKeys" to emptyList<String>(),
-                "coinsBalance" to 50L,
+                "coinsBalance" to 0L,
                 "walletBalance" to 0L,
                 "referralCode" to myCode,
                 "referralCount" to 0L,
@@ -366,17 +368,6 @@ class QuickiRepository(
                 )
             }
 
-            val txRef = db.collection("coinTransactions").document()
-            batch.set(
-                txRef,
-                mapOf(
-                    "userId" to uid,
-                    "title" to "Welcome to Quiki Coins",
-                    "amount" to 50L,
-                    "type" to "WELCOME",
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            )
             batch.commit().await()
         } else {
             val updates = hashMapOf<String, Any>()
@@ -387,7 +378,7 @@ class QuickiRepository(
                 updates["referralCode"] = myCode
             }
             if (snap.getLong("coinsBalance") == null) {
-                updates["coinsBalance"] = 50L
+                updates["coinsBalance"] = 0L
             }
             if (snap.getLong("walletBalance") == null) {
                 updates["walletBalance"] = 0L
@@ -432,7 +423,7 @@ class QuickiRepository(
             if (delta <= 0L) return@runFirestoreWrite 0L
 
             val bonus = delta * 50L
-            val currentCoins = userSnap.getLong("coinsBalance") ?: 50L
+            val currentCoins = userSnap.getLong("coinsBalance") ?: 0L
             val batch = db.batch()
             batch.update(
                 userRef,
@@ -487,7 +478,7 @@ class QuickiRepository(
                 if (snap.getString("lastCheckInDate") == today) {
                     throw IllegalStateException("You already claimed today's check-in reward!")
                 }
-                val currentCoins = snap.getLong("coinsBalance") ?: 50L
+                val currentCoins = snap.getLong("coinsBalance") ?: 0L
                 txn.update(
                     userRef,
                     mapOf(
@@ -541,7 +532,7 @@ class QuickiRepository(
                     throw IllegalStateException("You cannot use your own referral code.")
                 }
 
-                val currentCoins = userSnap.getLong("coinsBalance") ?: 50L
+                val currentCoins = userSnap.getLong("coinsBalance") ?: 0L
                 val currentUses = refSnap.getLong("uses") ?: 0L
 
                 txn.update(
@@ -644,7 +635,7 @@ class QuickiRepository(
                 "defaultAddressText" to formatted,
                 "favoriteStoreIds" to emptyList<String>(),
                 "favoriteItemKeys" to emptyList<String>(),
-                "coinsBalance" to 50L,
+                "coinsBalance" to 0L,
                 "referralCode" to buildReferralCode(uid),
                 "referralCount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),
@@ -672,9 +663,9 @@ class QuickiRepository(
             mapOf(
                 "userId" to uid,
                 "title" to "Welcome to Quiki, $cleanName!".take(100),
-                "body" to "Food in 25m, groceries in 12m, and verified home pros. Use FIRST100 on your first order.".take(300),
-                "type" to "OFFER",
-                "referenceId" to "FIRST100",
+                "body" to "Your account is ready. Browse available stores and services in your area.".take(300),
+                "type" to "GENERAL",
+                "referenceId" to "",
                 "read" to false,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -701,7 +692,7 @@ class QuickiRepository(
                     "profileComplete" to true,
                     "favoriteStoreIds" to emptyList<String>(),
                     "favoriteItemKeys" to emptyList<String>(),
-                    "coinsBalance" to 50L,
+                    "coinsBalance" to 0L,
                     "referralCode" to buildReferralCode(uid),
                     "referralCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -730,9 +721,15 @@ class QuickiRepository(
         makeDefault: Boolean,
         lat: Double? = null,
         lng: Double? = null,
-        state: String = ""
-    ): Result<Unit> = apiStore?.saveAddress(addressId, label, fullAddress, landmark, city, pincode, makeDefault, lat, lng, state)
-        ?: localStore?.saveAddress(addressId, label, fullAddress, landmark, city, pincode, makeDefault)
+        state: String = "",
+        recipientName: String = "",
+        recipientPhone: String = ""
+    ): Result<Unit> = apiStore?.saveAddress(
+        addressId, label, fullAddress, landmark, city, pincode, makeDefault, lat, lng, state, recipientName, recipientPhone
+    )
+        ?: localStore?.saveAddress(
+            addressId, label, fullAddress, landmark, city, pincode, makeDefault, lat, lng, state, recipientName, recipientPhone
+        )
         ?: runFirestoreWrite(OperationType.WRITE, "users/${auth?.currentUser?.uid}/addresses") {
         val uid = requireUid()
         val cleanAddr = fullAddress.trim().take(300)
@@ -783,7 +780,7 @@ class QuickiRepository(
                     "defaultAddressText" to formatted,
                     "favoriteStoreIds" to emptyList<String>(),
                     "favoriteItemKeys" to emptyList<String>(),
-                    "coinsBalance" to 50L,
+                    "coinsBalance" to 0L,
                     "walletBalance" to 0L,
                     "referralCode" to buildReferralCode(uid),
                     "referralCount" to 0L,
@@ -815,6 +812,13 @@ class QuickiRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (landmark.trim().isNotBlank()) payload["landmark"] = landmark.trim().take(120)
+            if (recipientName.trim().isNotBlank()) payload["recipientName"] = recipientName.trim().take(80)
+            if (recipientPhone.filter(Char::isDigit).isNotBlank()) payload["recipientPhone"] = recipientPhone.filter(Char::isDigit).takeLast(10)
+            if (lat != null && lng != null) {
+                payload["lat"] = lat
+                payload["lng"] = lng
+            }
+            if (state.trim().isNotBlank()) payload["state"] = state.trim().take(80)
             batch.set(addrRef, payload)
         } else {
             val updates = hashMapOf<String, Any>(
@@ -830,6 +834,13 @@ class QuickiRepository(
             } else {
                 updates["landmark"] = FieldValue.delete()
             }
+            if (recipientName.trim().isNotBlank()) updates["recipientName"] = recipientName.trim().take(80)
+            if (recipientPhone.filter(Char::isDigit).isNotBlank()) updates["recipientPhone"] = recipientPhone.filter(Char::isDigit).takeLast(10)
+            if (lat != null && lng != null) {
+                updates["lat"] = lat
+                updates["lng"] = lng
+            }
+            if (state.trim().isNotBlank()) updates["state"] = state.trim().take(80)
             batch.update(addrRef, updates)
         }
         batch.commit().await()
@@ -886,7 +897,12 @@ class QuickiRepository(
             landmark = address.landmark.orEmpty(),
             city = address.city,
             pincode = address.pincode,
-            makeDefault = true
+            makeDefault = true,
+            lat = address.lat,
+            lng = address.lng,
+            state = address.state,
+            recipientName = address.recipientName,
+            recipientPhone = address.recipientPhone
         )
 
     suspend fun toggleFavoriteStore(storeId: String, currentList: List<String>): Result<Unit> =
@@ -904,7 +920,7 @@ class QuickiRepository(
                     "profileComplete" to false,
                     "favoriteStoreIds" to updated,
                     "favoriteItemKeys" to emptyList<String>(),
-                    "coinsBalance" to 50L,
+                    "coinsBalance" to 0L,
                     "referralCode" to buildReferralCode(uid),
                     "referralCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -937,7 +953,7 @@ class QuickiRepository(
                     "profileComplete" to false,
                     "favoriteStoreIds" to emptyList<String>(),
                     "favoriteItemKeys" to updated,
-                    "coinsBalance" to 50L,
+                    "coinsBalance" to 0L,
                     "referralCode" to buildReferralCode(uid),
                     "referralCount" to 0L,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -1164,7 +1180,7 @@ class QuickiRepository(
             val platformFee = config.platformFee
             val preCoinTotal = (computedSubtotal + deliveryFee + platformFee - discount).coerceAtLeast(0L)
 
-            val availableCoins = if (userSnap.exists()) (userSnap.getLong("coinsBalance") ?: 50L) else 50L
+            val availableCoins = if (userSnap.exists()) (userSnap.getLong("coinsBalance") ?: 0L) else 0L
             val afterCouponSubtotal = (computedSubtotal - discount).coerceAtLeast(0L)
             val coinCap = minOf(50L, (afterCouponSubtotal * 20L) / 100L, preCoinTotal, availableCoins).coerceAtLeast(0L)
             val coinDiscount = if (cart.redeemCoins) coinCap else 0L
@@ -1499,7 +1515,7 @@ class QuickiRepository(
             txn.set(bookingRef, bookingPayload)
 
             if (userSnap.exists()) {
-                val currentCoins = userSnap.getLong("coinsBalance") ?: 50L
+                val currentCoins = userSnap.getLong("coinsBalance") ?: 0L
                 txn.update(
                     userRef,
                     mapOf(
@@ -1765,7 +1781,7 @@ class QuickiRepository(
                 "profileComplete" to (localProf?.profileComplete == true && localPhone.length == 10),
                 "favoriteStoreIds" to localFavStores.distinct().take(50),
                 "favoriteItemKeys" to localFavItems.distinct().take(100),
-                "coinsBalance" to (localProf?.coinsBalance ?: 50L),
+                "coinsBalance" to (localProf?.coinsBalance ?: 0L),
                 "referralCode" to myCode,
                 "referralCount" to 0L,
                 "createdAt" to FieldValue.serverTimestamp(),

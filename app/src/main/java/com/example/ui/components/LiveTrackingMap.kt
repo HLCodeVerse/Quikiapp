@@ -11,6 +11,9 @@ import android.graphics.drawable.BitmapDrawable
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -766,27 +769,45 @@ internal fun requestCurrentOrLastKnownGeoPoint(
         return
     }
     val cached = readLastKnownGeoPoint(context)
-    if (cached != null) {
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    if (lm == null) {
         onResult(cached)
         return
     }
-    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-    if (lm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         val provider = when {
-            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
             lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
             else -> null
         }
         if (provider != null) {
-            runCatching {
-                lm.getCurrentLocation(provider, null, context.mainExecutor) { loc ->
-                    onResult(loc?.let { GeoPoint(it.latitude, it.longitude) })
+            var delivered = false
+            val handler = Handler(Looper.getMainLooper())
+            val signal = CancellationSignal()
+            val timeoutTask = Runnable {
+                if (!delivered) {
+                    delivered = true
+                    runCatching { signal.cancel() }
+                    onResult(cached)
                 }
-                return
             }
+            handler.postDelayed(timeoutTask, 3500L)
+            val started = runCatching {
+                lm.getCurrentLocation(provider, signal, context.mainExecutor) { loc ->
+                    if (!delivered) {
+                        delivered = true
+                        handler.removeCallbacks(timeoutTask)
+                        onResult(loc?.let { GeoPoint(it.latitude, it.longitude) } ?: cached)
+                    }
+                }
+                true
+            }.getOrDefault(false)
+            if (started) return
+            handler.removeCallbacks(timeoutTask)
         }
     }
-    onResult(null)
+    onResult(cached)
 }
 
 private fun createCircleBadgeDrawable(context: Context, colorArgb: Int, letter: String): BitmapDrawable {

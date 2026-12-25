@@ -121,7 +121,7 @@ data class UserProfile(
     val defaultAddressText: String? = null,
     val favoriteStoreIds: List<String> = emptyList(),
     val favoriteItemKeys: List<String> = emptyList(),
-    val coinsBalance: Long = 50L,
+    val coinsBalance: Long = 0L,
     val walletBalance: Long = 0L,
     val walletFrozen: Boolean = false,
     val walletFrozenReason: String? = null,
@@ -139,6 +139,8 @@ data class UserProfile(
 data class Address(
     @DocumentId val id: String = "",
     val label: String = "Home",
+    val recipientName: String = "",
+    val recipientPhone: String = "",
     val fullAddress: String = "",
     val landmark: String? = null,
     val city: String = "",
@@ -156,6 +158,27 @@ data class Address(
             landmark?.takeIf { it.isNotBlank() },
             "$city - $pincode".takeIf { city.isNotBlank() || pincode.isNotBlank() }
         ).joinToString(", ")
+
+    val hasValidCoordinates: Boolean
+        get() = lat != null && lng != null &&
+            !lat.isNaN() && !lng.isNaN() &&
+            lat in -90.0..90.0 && lng in -180.0..180.0 &&
+            !(lat == 0.0 && lng == 0.0)
+
+    val hasValidPincode: Boolean
+        get() = Regex("^[1-9][0-9]{5}$").matches(pincode.filter(Char::isDigit).take(6))
+
+    val missingCheckoutFields: List<String>
+        get() = buildList {
+            if (recipientName.trim().length < 2) add("Receiver name")
+            if (fullAddress.trim().length < 3) add("Delivery address")
+            if (city.trim().length < 2) add("City")
+            if (!hasValidPincode) add("6-digit PIN code")
+            if (!hasValidCoordinates) add("Exact map pin")
+        }
+
+    val isCheckoutComplete: Boolean
+        get() = missingCheckoutFields.isEmpty()
 }
 
 @Keep
@@ -166,14 +189,14 @@ data class Store(
     val vertical: String = Vertical.FOOD.name,
     val tagline: String? = null,
     val cuisineOrCategory: String = "",
-    val rating: Double = 4.2,
+    val rating: Double = 0.0,
     val reviewCount: Long = 0L,
-    val etaMinutes: Long = 25L,
-    val distanceKm: Double = 1.5,
-    val costForTwo: Long = 300L,
+    val etaMinutes: Long = 0L,
+    val distanceKm: Double = 0.0,
+    val costForTwo: Long = 0L,
     val vegOnly: Boolean = false,
     val offerBadge: String? = null,
-    val imageKey: String = "food_biryani",
+    val imageKey: String = "",
     val imageUrl: String? = null,
     val accentHex: String? = null,
     val address: String? = null,
@@ -223,7 +246,7 @@ data class StoreItem(
     val stock: Long = 0L,
     val maxQtyPerOrder: Int = 20,
     val taxPct: Double = 0.0,
-    val rating: Double = 4.3,
+    val rating: Double = 0.0,
     val imageKey: String? = null,
     val imageUrl: String? = null,
     val defaultVariantId: String? = null,
@@ -464,6 +487,21 @@ data class CategoryItem(
     val imageKey: String? = null,
     val sortOrder: Long = 0L,
     val active: Boolean = true
+)
+
+data class ServicePackage(
+    val id: String,
+    val serviceType: ServiceType,
+    val categoryTag: String,
+    val name: String,
+    val description: String,
+    val price: Int,
+    val mrp: Int,
+    val durationMins: Int,
+    val visitingFee: Int = 99,
+    val categoryId: String? = null,
+    val imageUrl: String? = null,
+    val providerIds: List<String> = emptyList()
 )
 
 @Keep

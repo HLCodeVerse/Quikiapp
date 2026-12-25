@@ -24,6 +24,10 @@ class QuickiApiException(
         "REFUND_EXCEEDS_CAPTURED" -> "Refund amount exceeds the remaining refundable payment balance."
         "MAKER_CHECKER_VIOLATION" -> "This action requires approval from another team member."
         "COOLING_OFF_ACTIVE" -> "Bank account is within the 24-hour security cooling-off window."
+        "TIMEOUT" -> "Server timed out while waking up. Please try again in a moment."
+        "SERVER_WAKING", "HTTP_502", "HTTP_503", "HTTP_504" -> "Server is starting up or temporarily busy. Please try again."
+        "NO_INTERNET" -> "No internet connection. Check Wi-Fi or mobile data and retry."
+        "NETWORK_ERROR" -> message.ifBlank { "Unable to reach Quiki server. Check your internet connection and retry." }
         else -> message.ifBlank { "Something went wrong (HTTP $httpStatus). Please try again." }
     }
 }

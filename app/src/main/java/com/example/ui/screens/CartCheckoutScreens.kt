@@ -43,11 +43,13 @@ import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Percent
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -123,23 +125,7 @@ import com.example.ui.theme.QuickiSpacing
 import kotlin.math.PI
 import kotlin.math.sin
 
-private fun cartThumbnailDrawable(line: CartItem, vertical: Vertical): Int {
-    val n = line.name.lowercase()
-    val key = when {
-        n.contains("biryani") || n.contains("pulao") || n.contains("rice") -> "food_biryani"
-        n.contains("burger") -> return R.drawable.img_splash_burger
-        n.contains("dosa") || n.contains("idli") || n.contains("vada") -> "food_dosa"
-        n.contains("chai") || n.contains("tea") || n.contains("coffee") || n.contains("roll") -> "food_chai"
-        n.contains("cake") || n.contains("gulab") || n.contains("ice") || n.contains("sweet") -> "food_dessert"
-        n.contains("milk") || n.contains("curd") || n.contains("bread") || n.contains("butter") || n.contains("egg") -> "groc_dairy"
-        n.contains("tomato") || n.contains("onion") || n.contains("potato") || n.contains("apple") || n.contains("banana") -> "groc_veg"
-        n.contains("atta") || n.contains("oil") || n.contains("dal") || n.contains("chips") -> "groc_pantry"
-        n.contains("juice") || n.contains("cola") || n.contains("soda") -> "groc_bev"
-        vertical == Vertical.GROCERY -> "groc_veg"
-        else -> "food_curry"
-    }
-    return photoDrawableForKey(key) ?: R.drawable.img_food_showcase
-}
+private fun cartThumbnailDrawable(line: CartItem, vertical: Vertical): Int = 0
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -147,7 +133,7 @@ fun CartScreen(
     cart: CartState,
     config: AppConfig,
     couponsState: UiState<List<Coupon>>,
-    availableCoins: Long = 50L,
+    availableCoins: Long = 0L,
     onBack: () -> Unit,
     onIncrement: (String) -> Unit,
     onDecrement: (String) -> Unit,
@@ -716,7 +702,7 @@ fun CheckoutScreen(
     config: AppConfig,
     addressesState: UiState<List<Address>>,
     defaultAddressText: String?,
-    availableCoins: Long = 50L,
+    availableCoins: Long = 0L,
     walletBalance: Long = 0L,
     isPlacingOrder: Boolean,
     onBack: () -> Unit,
@@ -726,7 +712,8 @@ fun CheckoutScreen(
     serverQuote: QuoteResult? = null,
     quoteLoading: Boolean = false,
     onRefreshQuote: ((addressText: String, tipRupees: Int) -> Unit)? = null,
-    onPlaceOrderWithTip: ((addressText: String, paymentMethod: PaymentMethod, tipRupees: Int) -> Unit)? = null
+    onPlaceOrderWithTip: ((addressText: String, paymentMethod: PaymentMethod, tipRupees: Int) -> Unit)? = null,
+    onEditAddressWithMap: ((Address?) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     val addresses = (addressesState as? UiState.Success)?.data.orEmpty()
@@ -737,9 +724,17 @@ fun CheckoutScreen(
                 ?: defaultAddressText.orEmpty()
         )
     }
-    val selectedAddrLabel = remember(addresses, selectedAddr) {
-        addresses.firstOrNull { it.formattedLine == selectedAddr }?.label ?: "Delivery"
+    val selectedAddressObj = remember(addresses, selectedAddr) {
+        addresses.firstOrNull { it.formattedLine == selectedAddr }
+            ?: addresses.firstOrNull { it.defaultAddress }
+            ?: addresses.firstOrNull()
     }
+    val selectedAddrLabel = selectedAddressObj?.label ?: "Delivery"
+    val missingDeliveryFields = remember(selectedAddressObj) {
+        selectedAddressObj?.missingCheckoutFields
+            ?: listOf("Receiver name", "Delivery address", "City", "6-digit PIN code", "Exact map pin")
+    }
+    val isDeliveryComplete = selectedAddressObj != null && selectedAddressObj.id.isNotBlank() && missingDeliveryFields.isEmpty()
 
     val speedOptions = remember {
         listOf(
@@ -849,12 +844,15 @@ fun CheckoutScreen(
                     }
                 }
 
-                // 2. Delivery Card (Address + inline Speed selector)
+                // 2. Delivery Card (Receiver + Address + Exact Map Pin + inline Speed selector)
                 item(key = "checkout_delivery_card") {
                     Surface(
                         color = Color.White,
                         shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, cardBorder),
+                        border = BorderStroke(
+                            width = if (!isDeliveryComplete) 1.25.dp else 1.dp,
+                            color = if (!isDeliveryComplete) Color(0xFFF59E0B) else cardBorder
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -863,49 +861,86 @@ fun CheckoutScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        if (addresses.isEmpty() && selectedAddr.isBlank()) {
-                                            onAddAddress()
-                                        } else {
-                                            showAddressSheet = true
+                                        when {
+                                            !isDeliveryComplete && onEditAddressWithMap != null -> onEditAddressWithMap(selectedAddressObj)
+                                            addresses.isEmpty() && selectedAddr.isBlank() -> onAddAddress()
+                                            else -> showAddressSheet = true
                                         }
                                     }
                                     .padding(horizontal = 14.dp, vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalAlignment = Alignment.Top,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
                                 Surface(
-                                    color = accent.tint,
+                                    color = if (isDeliveryComplete) accent.tint else Color(0xFFFFF4E5),
                                     shape = CircleShape,
                                     modifier = Modifier.size(38.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.Filled.LocationOn,
+                                            imageVector = if (isDeliveryComplete) Icons.Filled.LocationOn else Icons.Filled.WarningAmber,
                                             contentDescription = "Delivery address",
-                                            tint = accent.primary,
+                                            tint = if (isDeliveryComplete) accent.primary else Color(0xFFD97706),
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }
-                                Column(modifier = Modifier.weight(1f)) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(
                                         text = if (selectedAddr.isBlank()) "Add delivery address" else "Deliver to $selectedAddrLabel",
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = accent.textPrimary
                                     )
-                                    Spacer(Modifier.height(2.dp))
+                                    if (!selectedAddressObj?.recipientName.isNullOrBlank()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Person,
+                                                contentDescription = null,
+                                                tint = accent.primary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = buildString {
+                                                    append(selectedAddressObj.recipientName)
+                                                    if (selectedAddressObj.recipientPhone.isNotBlank()) {
+                                                        append(" • +91 ${selectedAddressObj.recipientPhone}")
+                                                    }
+                                                },
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = accent.textPrimary
+                                            )
+                                        }
+                                    }
                                     Text(
-                                        text = selectedAddr.ifBlank { "Tap to choose your location on the map" },
+                                        text = selectedAddr.ifBlank { "Tap to enter receiver name, address & pin on map" },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = accent.textMuted,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis
                                     )
+                                    if (selectedAddressObj?.hasValidCoordinates == true) {
+                                        Text(
+                                            text = String.format(
+                                                java.util.Locale.US,
+                                                "Map pin: %.5f, %.5f",
+                                                selectedAddressObj.lat,
+                                                selectedAddressObj.lng
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                                            color = accent.success
+                                        )
+                                    }
                                 }
                                 TextButton(
                                     onClick = {
-                                        if (addresses.isEmpty() && selectedAddr.isBlank()) onAddAddress()
-                                        else showAddressSheet = true
+                                        if (addresses.isEmpty() && selectedAddr.isBlank()) {
+                                            if (onEditAddressWithMap != null) onEditAddressWithMap(null) else onAddAddress()
+                                        } else {
+                                            showAddressSheet = true
+                                        }
                                     },
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
@@ -916,6 +951,79 @@ fun CheckoutScreen(
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                         color = accent.primary
                                     )
+                                }
+                            }
+
+                            if (!isDeliveryComplete) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFFFFF4E5),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Complete delivery details before placing order",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = Color(0xFF92400E)
+                                            )
+                                            Text(
+                                                text = "Missing: ${missingDeliveryFields.joinToString(", ")}",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFFB45309)
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = {
+                                                if (onEditAddressWithMap != null) onEditAddressWithMap(selectedAddressObj) else onAddAddress()
+                                            },
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("checkout_complete_details_btn")
+                                        ) {
+                                            Text(
+                                                text = "Fill Now",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = accent.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (onEditAddressWithMap != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 8.dp),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(
+                                        onClick = { onEditAddressWithMap(selectedAddressObj) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("checkout_edit_map_pin")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.LocationOn,
+                                            contentDescription = null,
+                                            tint = accent.primary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "Edit Receiver / Map Pin",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = accent.primary
+                                        )
+                                    }
                                 }
                             }
 
@@ -1402,13 +1510,17 @@ fun CheckoutScreen(
                         PrimaryButton(
                             text = when {
                                 walletBlocked -> "Low Wallet Balance"
+                                !isDeliveryComplete -> "Complete Delivery Details"
                                 paymentMethod == PaymentMethod.RAZORPAY -> "Pay ${formatRupees(grandTotal)}"
                                 else -> "Place Order"
                             },
-                            enabled = selectedAddr.isNotBlank() && !cart.empty && !walletBlocked,
+                            enabled = !cart.empty && !walletBlocked,
                             loading = isPlacingOrder,
                             onClick = {
-                                if (onPlaceOrderWithTip != null) {
+                                if (!isDeliveryComplete) {
+                                    if (onEditAddressWithMap != null) onEditAddressWithMap(selectedAddressObj)
+                                    else onAddAddress()
+                                } else if (onPlaceOrderWithTip != null) {
                                     onPlaceOrderWithTip(selectedAddr, paymentMethod, tipRupees)
                                 } else {
                                     onPlaceOrder(selectedAddr, paymentMethod)

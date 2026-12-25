@@ -6,20 +6,29 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
@@ -27,6 +36,7 @@ import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -39,6 +49,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import com.example.ui.theme.DangerRed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -78,6 +89,7 @@ import com.example.core.QuickiNotificationHelper
 import com.example.core.QuickiPrefsDataStore
 import com.example.core.RazorpayCoordinator
 import com.example.core.safeEnum
+import com.example.data.model.Address
 import com.example.data.model.PaymentMethod
 import com.example.data.model.ServiceProvider
 import com.example.data.model.ServiceType
@@ -89,6 +101,7 @@ import com.example.data.repository.ApiQuickiStore
 import com.example.data.repository.PendingOnlinePayment
 import com.example.data.repository.QuickiRepository
 import com.example.data.repository.performSafeSignOut
+import com.example.ui.components.LocationPickerSheet
 import com.example.ui.components.QuickiBottomNav
 import com.example.ui.components.QuickiNavTabItem
 import com.example.ui.components.StickyCartBar
@@ -181,11 +194,27 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+private data class ActiveLocationSheetConfig(
+    val title: String,
+    val targetAddress: Address?,
+    val requireReceiverDetails: Boolean,
+    val autoDetectGpsOnOpen: Boolean,
+    val confirmLabel: String,
+    val navigateToCheckoutOnSuccess: Boolean = false
+)
+
 private val bottomTabs = listOf(
     QuickiNavTabItem(Routes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
     QuickiNavTabItem(Routes.SEARCH, "Search", Icons.Filled.Search, Icons.Outlined.Search),
     QuickiNavTabItem(Routes.ORDERS, "Orders", Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
     QuickiNavTabItem(Routes.PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person)
+)
+
+private val tabOrder = mapOf(
+    Routes.HOME to 0,
+    Routes.SEARCH to 1,
+    Routes.ORDERS to 2,
+    Routes.PROFILE to 3
 )
 
 @Composable
@@ -203,6 +232,10 @@ fun QuickiAppRoot(
             prefs = prefs,
             onSessionExpired = { scope.launch { prefs.clearAuthSession() } }
         )
+    }
+
+    LaunchedEffect(apiClient) {
+        apiClient.warmUpServer()
     }
 
     var showSplash by remember { mutableStateOf(true) }
@@ -329,16 +362,25 @@ private fun AuthenticatedQuickiApp(
     val loadingSlots by vm.loadingSlots.collectAsStateWithLifecycle()
     val isPlacingOrder by vm.isPlacingOrder.collectAsStateWithLifecycle()
     val isCreatingBooking by vm.isCreatingBooking.collectAsStateWithLifecycle()
+    val isSavingAddress by vm.isSavingAddress.collectAsStateWithLifecycle()
+    val locationConfirmed by vm.locationConfirmed.collectAsStateWithLifecycle()
     val isSeeding by vm.isSeeding.collectAsStateWithLifecycle()
     val isRefreshing by vm.isRefreshing.collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success)?.data
+    val addressesList = (addressesState as? UiState.Success)?.data.orEmpty()
+    val defaultAddress = remember(addressesList) {
+        addressesList.firstOrNull { it.defaultAddress } ?: addressesList.firstOrNull()
+    }
     val verifiedPhone by vm.verifiedPhone.collectAsStateWithLifecycle()
     val unreadNotifs = remember(notificationsState) {
         (notificationsState as? UiState.Success)?.data?.count { !it.read } ?: 0
     }
     val snackbarHostState = remember { SnackbarHostState() }
     var pendingRazorpay by remember { mutableStateOf<PendingRazorpayAction?>(null) }
+    var locationSheetConfig by remember { mutableStateOf<ActiveLocationSheetConfig?>(null) }
+    var locationSheetError by remember { mutableStateOf<String?>(null) }
+    var startupLocationPromptShown by remember { mutableStateOf(false) }
 
     val currentVersionCode = BuildConfig.VERSION_CODE.toLong()
     val hasUpdate = config.latestVersionCode > currentVersionCode
@@ -483,12 +525,17 @@ private fun AuthenticatedQuickiApp(
         }
     }
 
+    var currentToastIsError by remember { mutableStateOf(false) }
     LaunchedEffect(vm) {
-        vm.snackbar.collect { msg ->
+        vm.toastEvents.collect { event ->
+            currentToastIsError = event.isError
+            if (event.isError) {
+                Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
+            }
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(
-                message = msg,
-                duration = SnackbarDuration.Short
+                message = event.message,
+                duration = if (event.isError) SnackbarDuration.Long else SnackbarDuration.Short
             )
         }
     }
@@ -556,6 +603,21 @@ private fun AuthenticatedQuickiApp(
     val currentRoute = navBackStackEntry?.destination?.route
     val storesList = (storesState as? UiState.Success)?.data.orEmpty()
 
+    LaunchedEffect(addressesState, locationConfirmed, currentRoute) {
+        val settled = addressesState is UiState.Success || addressesState is UiState.Error
+        if (settled && !locationConfirmed && !startupLocationPromptShown && currentRoute == Routes.HOME) {
+            startupLocationPromptShown = true
+            locationSheetError = null
+            locationSheetConfig = ActiveLocationSheetConfig(
+                title = "Set Delivery Location",
+                targetAddress = defaultAddress,
+                requireReceiverDetails = false,
+                autoDetectGpsOnOpen = true,
+                confirmLabel = "Save & Continue"
+            )
+        }
+    }
+
     val themeVertical = when {
         currentRoute == Routes.HOME -> activeVertical
         currentRoute == Routes.STORE -> {
@@ -605,16 +667,31 @@ private fun AuthenticatedQuickiApp(
                         )
                 ) { data ->
                     Surface(
-                        shape = RoundedCornerShape(50),
-                        color = Color(0xFF1C1F24),
-                        shadowElevation = 6.dp
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (currentToastIsError) DangerRed else Color(0xFF1C1F24),
+                        shadowElevation = 8.dp
                     ) {
-                        Text(
-                            text = data.visuals.message,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                        ) {
+                            if (currentToastIsError) {
+                                Icon(
+                                    imageVector = Icons.Filled.ErrorOutline,
+                                    contentDescription = "Error",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = data.visuals.message,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (currentToastIsError) FontWeight.SemiBold else FontWeight.Medium
+                                ),
+                                color = Color.White
+                            )
+                        }
                     }
                 }
             },
@@ -649,10 +726,54 @@ private fun AuthenticatedQuickiApp(
                 NavHost(
                     navController = navController,
                     startDestination = Routes.HOME,
-                    enterTransition = { fadeIn(tween(170)) },
-                    exitTransition = { fadeOut(tween(120)) },
-                    popEnterTransition = { fadeIn(tween(170)) },
-                    popExitTransition = { fadeOut(tween(120)) }
+                    enterTransition = {
+                        val fromTab = tabOrder[initialState.destination.route]
+                        val toTab = tabOrder[targetState.destination.route]
+                        if (fromTab != null && toTab != null && fromTab != toTab) {
+                            val dir = if (toTab > fromTab) 1 else -1
+                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 5 * dir } +
+                                fadeIn(tween(240, easing = FastOutSlowInEasing))
+                        } else {
+                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 6 } +
+                                fadeIn(tween(220))
+                        }
+                    },
+                    exitTransition = {
+                        val fromTab = tabOrder[initialState.destination.route]
+                        val toTab = tabOrder[targetState.destination.route]
+                        if (fromTab != null && toTab != null && fromTab != toTab) {
+                            val dir = if (toTab > fromTab) -1 else 1
+                            slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 6 * dir } +
+                                fadeOut(tween(180))
+                        } else {
+                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 8 } +
+                                fadeOut(tween(160))
+                        }
+                    },
+                    popEnterTransition = {
+                        val fromTab = tabOrder[initialState.destination.route]
+                        val toTab = tabOrder[targetState.destination.route]
+                        if (fromTab != null && toTab != null && fromTab != toTab) {
+                            val dir = if (toTab > fromTab) 1 else -1
+                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 5 * dir } +
+                                fadeIn(tween(240, easing = FastOutSlowInEasing))
+                        } else {
+                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 6 } +
+                                fadeIn(tween(220))
+                        }
+                    },
+                    popExitTransition = {
+                        val fromTab = tabOrder[initialState.destination.route]
+                        val toTab = tabOrder[targetState.destination.route]
+                        if (fromTab != null && toTab != null && fromTab != toTab) {
+                            val dir = if (toTab > fromTab) -1 else 1
+                            slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 6 * dir } +
+                                fadeOut(tween(180))
+                        } else {
+                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 6 } +
+                                fadeOut(tween(160))
+                        }
+                    }
                 ) {
                     composable(Routes.HOME) {
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -674,9 +795,19 @@ private fun AuthenticatedQuickiApp(
                                 demoMode = config.demoMode,
                                 onSelectVertical = { vm.setVertical(it) },
                                 onOpenAddresses = { navController.navigate(Routes.ADDRESSES) },
+                                onOpenLocationPicker = {
+                                    locationSheetError = null
+                                    locationSheetConfig = ActiveLocationSheetConfig(
+                                        title = "Select Delivery Location",
+                                        targetAddress = defaultAddress,
+                                        requireReceiverDetails = false,
+                                        autoDetectGpsOnOpen = defaultAddress?.hasValidCoordinates != true,
+                                        confirmLabel = "Save Location"
+                                    )
+                                },
                                 onSavePickedLocation = { label, streetLine, landmark, city, state, pincode, lat, lng ->
                                     vm.saveAddress(
-                                        addressId = null,
+                                        addressId = defaultAddress?.id,
                                         label = label,
                                         fullAddress = streetLine,
                                         landmark = landmark,
@@ -686,6 +817,8 @@ private fun AuthenticatedQuickiApp(
                                         lat = lat,
                                         lng = lng,
                                         state = state,
+                                        recipientName = defaultAddress?.recipientName.orEmpty(),
+                                        recipientPhone = defaultAddress?.recipientPhone.orEmpty(),
                                         onSuccess = {}
                                     )
                                 },
@@ -907,7 +1040,8 @@ private fun AuthenticatedQuickiApp(
                             onDecrementItem = { vm.decrementItemById(it) },
                             onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                             onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
-                            onRetry = { vm.refreshCatalog(force = true) }
+                            onRetry = { vm.refreshCatalog(force = true) },
+                            categories = categoriesState
                         )
                     }
 
@@ -1044,7 +1178,7 @@ private fun AuthenticatedQuickiApp(
                             cart = cart,
                             config = config,
                             couponsState = couponsState,
-                            availableCoins = profile?.coinsBalance ?: 50L,
+                            availableCoins = profile?.coinsBalance ?: 0L,
                             onBack = { navController.popBackStack() },
                             onIncrement = { vm.incrementCartItem(it) },
                             onDecrement = { vm.decrementCartItem(it) },
@@ -1053,7 +1187,21 @@ private fun AuthenticatedQuickiApp(
                             onRemoveCoupon = { vm.removeCoupon() },
                             onToggleRedeemCoins = { vm.toggleRedeemCoins() },
                             onClearCart = { vm.clearCart() },
-                            onProceedCheckout = { navController.navigate(Routes.CHECKOUT) },
+                            onProceedCheckout = {
+                                if (defaultAddress == null || !defaultAddress.isCheckoutComplete) {
+                                    locationSheetError = null
+                                    locationSheetConfig = ActiveLocationSheetConfig(
+                                        title = "Delivery Details & Map Pin",
+                                        targetAddress = defaultAddress,
+                                        requireReceiverDetails = true,
+                                        autoDetectGpsOnOpen = defaultAddress?.hasValidCoordinates != true,
+                                        confirmLabel = "Save & Go to Checkout",
+                                        navigateToCheckoutOnSuccess = true
+                                    )
+                                } else {
+                                    navController.navigate(Routes.CHECKOUT)
+                                }
+                            },
                             onBrowseHome = {
                                 navController.navigate(Routes.HOME) { popUpTo(Routes.HOME) { inclusive = false } }
                             }
@@ -1061,8 +1209,24 @@ private fun AuthenticatedQuickiApp(
                     }
 
                     composable(Routes.CHECKOUT) {
+                        val openCheckoutLocationSheet: (Address?) -> Unit = { target ->
+                            locationSheetError = null
+                            locationSheetConfig = ActiveLocationSheetConfig(
+                                title = "Delivery Details & Map Pin",
+                                targetAddress = target ?: defaultAddress,
+                                requireReceiverDetails = true,
+                                autoDetectGpsOnOpen = (target ?: defaultAddress)?.hasValidCoordinates != true,
+                                confirmLabel = "Save & Continue"
+                            )
+                        }
                         val handlePlaceOrder: (String, PaymentMethod, Int) -> Unit = { addr, payment, tipRupees ->
-                            if (payment == PaymentMethod.RAZORPAY) {
+                            val matched = addressesList.firstOrNull { it.formattedLine == addr } ?: defaultAddress
+                            if (matched == null || !matched.isCheckoutComplete) {
+                                val missing = matched?.missingCheckoutFields?.joinToString(", ")
+                                    ?: "receiver name, delivery address & map pin"
+                                vm.emitError("Please complete $missing before placing order.")
+                                openCheckoutLocationSheet(matched)
+                            } else if (payment == PaymentMethod.RAZORPAY) {
                                 val activity = context.findActivity()
                                 if (activity == null) {
                                     vm.emitMessage("Unable to open Razorpay checkout from this screen.")
@@ -1073,9 +1237,9 @@ private fun AuthenticatedQuickiApp(
                                         RazorpayCoordinator.startCheckout(
                                             activity = activity,
                                             amountRupees = amountRupees,
-                                            customerName = profile?.name.orEmpty(),
+                                            customerName = matched.recipientName.ifBlank { profile?.name.orEmpty() },
                                             customerEmail = profile?.email.orEmpty(),
-                                            customerPhone = profile?.phone.orEmpty().ifBlank { verifiedPhone },
+                                            customerPhone = matched.recipientPhone.ifBlank { profile?.phone.orEmpty().ifBlank { verifiedPhone } },
                                             description = "Quiki Order • ${cart.storeName}",
                                             keyIdOverride = pending.paymentCreate.razorpayKeyId,
                                             razorpayOrderId = pending.paymentCreate.razorpayOrderId,
@@ -1096,7 +1260,7 @@ private fun AuthenticatedQuickiApp(
                             config = config,
                             addressesState = addressesState,
                             defaultAddressText = profile?.defaultAddressText,
-                            availableCoins = profile?.coinsBalance ?: 50L,
+                            availableCoins = profile?.coinsBalance ?: 0L,
                             walletBalance = profile?.walletBalance ?: 0L,
                             isPlacingOrder = isPlacingOrder,
                             onBack = { navController.popBackStack() },
@@ -1106,7 +1270,8 @@ private fun AuthenticatedQuickiApp(
                             serverQuote = activeQuoteState,
                             quoteLoading = quoteLoading,
                             onRefreshQuote = { addr, tip -> vm.fetchOrderQuote(addr, tip) },
-                            onPlaceOrderWithTip = handlePlaceOrder
+                            onPlaceOrderWithTip = handlePlaceOrder,
+                            onEditAddressWithMap = openCheckoutLocationSheet
                         )
                     }
 
@@ -1366,12 +1531,28 @@ private fun AuthenticatedQuickiApp(
                         AddressesScreen(
                             addressesState = addressesState,
                             onBack = { navController.popBackStack() },
-                            onSaveAddress = { id, label, full, landmark, city, state, pin, def, lat, lng ->
-                                vm.saveAddress(id, label, full, landmark, city, pin, def, lat, lng, state) {}
+                            onSaveAddress = { id, label, full, landmark, city, state, pin, def, lat, lng, recipientName, recipientPhone, onError, onSuccess ->
+                                vm.saveAddress(
+                                    addressId = id,
+                                    label = label,
+                                    fullAddress = full,
+                                    landmark = landmark,
+                                    city = city,
+                                    pincode = pin,
+                                    makeDefault = def,
+                                    lat = lat,
+                                    lng = lng,
+                                    state = state,
+                                    recipientName = recipientName,
+                                    recipientPhone = recipientPhone,
+                                    onError = onError,
+                                    onSuccess = onSuccess
+                                )
                             },
                             onSetDefault = { vm.setDefaultAddress(it) },
                             onDeleteAddress = { vm.deleteAddress(it) },
-                            onRetry = { vm.refreshCatalog(force = true) }
+                            onRetry = { vm.refreshCatalog(force = true) },
+                            isSaving = isSavingAddress
                         )
                     }
 
@@ -1475,6 +1656,38 @@ private fun AuthenticatedQuickiApp(
                         )
                     }
                 }
+                AnimatedVisibility(
+                    visible = isRefreshing,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(180)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .then(if (isFullBleedTop) Modifier.statusBarsPadding() else Modifier)
+                        .padding(top = 12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xFF1C1F24).copy(alpha = 0.92f),
+                        shadowElevation = 6.dp
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Syncing...",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -1556,6 +1769,62 @@ private fun AuthenticatedQuickiApp(
                     }.onFailure {
                         vm.emitMessage("Could not open uninstall prompt.")
                     }
+                }
+            )
+        }
+        locationSheetConfig?.let { cfg ->
+            val target = cfg.targetAddress
+            LocationPickerSheet(
+                initialAddressText = target?.formattedLine ?: profile?.defaultAddressText,
+                title = cfg.title,
+                initialAddress = target,
+                initialRecipientName = target?.recipientName?.ifBlank { profile?.name.orEmpty() }
+                    ?: profile?.name.orEmpty(),
+                initialRecipientPhone = target?.recipientPhone?.ifBlank { profile?.phone.orEmpty().ifBlank { verifiedPhone } }
+                    ?: profile?.phone.orEmpty().ifBlank { verifiedPhone },
+                requireReceiverDetails = cfg.requireReceiverDetails,
+                autoDetectGpsOnOpen = cfg.autoDetectGpsOnOpen,
+                isSaving = isSavingAddress,
+                externalError = locationSheetError,
+                confirmButtonLabel = cfg.confirmLabel,
+                onDismiss = {
+                    if (!isSavingAddress) {
+                        locationSheetConfig = null
+                        locationSheetError = null
+                    }
+                },
+                onOpenSavedAddresses = {
+                    if (!isSavingAddress) {
+                        locationSheetConfig = null
+                        locationSheetError = null
+                        navController.navigate(Routes.ADDRESSES)
+                    }
+                },
+                onConfirmLocation = { picked ->
+                    locationSheetError = null
+                    vm.saveAddress(
+                        addressId = target?.id,
+                        label = picked.label,
+                        fullAddress = picked.streetLine,
+                        landmark = picked.landmark,
+                        city = picked.city,
+                        pincode = picked.pincode,
+                        makeDefault = true,
+                        lat = picked.latitude,
+                        lng = picked.longitude,
+                        state = picked.state,
+                        recipientName = picked.recipientName,
+                        recipientPhone = picked.recipientPhone,
+                        onError = { err -> locationSheetError = err },
+                        onSuccess = {
+                            val goCheckout = cfg.navigateToCheckoutOnSuccess
+                            locationSheetConfig = null
+                            locationSheetError = null
+                            if (goCheckout) {
+                                navController.navigate(Routes.CHECKOUT)
+                            }
+                        }
+                    )
                 }
             )
         }

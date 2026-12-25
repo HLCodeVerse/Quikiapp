@@ -53,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -493,9 +494,11 @@ fun CategoryCircle(
     selected: Boolean = false,
     size: Dp = 62.dp,
     badgeCount: Int = 0,
-    iconOverride: ImageVector? = null
+    iconOverride: ImageVector? = null,
+    imageUrl: String? = null
 ) {
     val accent = LocalQuickiAccent.current
+    val hasRemote = iconOverride == null && !imageUrl.isNullOrBlank()
     val photoRes = remember(imageKey, iconOverride) {
         if (iconOverride == null) photoDrawableForKey(imageKey) else null
     }
@@ -527,9 +530,10 @@ fun CategoryCircle(
                 border = if (selected) BorderStroke(2.5.dp, accent.primary) else BorderStroke(1.dp, accent.divider),
                 modifier = Modifier.fillMaxSize()
             ) {
-                if (photoRes != null) {
+                if (hasRemote || photoRes != null) {
                     QuickiShowcaseImage(
-                        drawableRes = photoRes,
+                        drawableRes = photoRes ?: 0,
+                        imageUrl = imageUrl,
                         contentDescription = label,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
@@ -624,7 +628,7 @@ fun RestaurantCard(
     ) {
         if (!imageUrl.isNullOrBlank() || photoRes != null) {
             QuickiShowcaseImage(
-                drawableRes = photoRes ?: com.example.R.drawable.img_food_showcase,
+                drawableRes = photoRes ?: 0,
                 imageUrl = imageUrl,
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
@@ -700,44 +704,50 @@ fun RestaurantCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.Star,
-                        contentDescription = null,
-                        tint = accent.offer,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = String.format("%.1f", rating),
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                    if (ratingCountLabel.isNotBlank()) {
+                if (rating > 0.0) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = accent.offer,
+                            modifier = Modifier.size(15.dp)
+                        )
                         Text(
-                            text = "($ratingCountLabel)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.78f)
+                            text = String.format("%.1f", rating),
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                        if (ratingCountLabel.isNotBlank()) {
+                            Text(
+                                text = "($ratingCountLabel)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.78f)
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.width(1.dp))
+                }
+                if (etaLabel.isNotBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Schedule,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.86f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = etaLabel,
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color.White
                         )
                     }
-                }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Icon(
-                        Icons.Filled.Schedule,
-                        contentDescription = null,
-                        tint = Color.White.copy(alpha = 0.86f),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = etaLabel,
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = Color.White
-                    )
                 }
             }
         }
@@ -785,7 +795,7 @@ fun DishRow(
             ) {
                 if (!imageUrl.isNullOrBlank() || photoRes != null) {
                     QuickiShowcaseImage(
-                        drawableRes = photoRes ?: com.example.R.drawable.img_food_showcase,
+                        drawableRes = photoRes ?: 0,
                         imageUrl = imageUrl,
                         contentDescription = name,
                         contentScale = ContentScale.Crop,
@@ -1072,24 +1082,51 @@ fun QuickiBottomNav(
             ) {
                 items.forEach { item ->
                     val selected = item.route == selectedRoute
-                    val contentColor = if (selected) accent.primary else accent.textMuted
+                    val contentColor by androidx.compose.animation.animateColorAsState(
+                        targetValue = if (selected) accent.primary else accent.textMuted,
+                        animationSpec = androidx.compose.animation.core.tween(220),
+                        label = "nav_tint_${item.label}"
+                    )
+                    val pillColor by androidx.compose.animation.animateColorAsState(
+                        targetValue = if (selected) accent.tint else Color.Transparent,
+                        animationSpec = androidx.compose.animation.core.tween(220),
+                        label = "nav_pill_${item.label}"
+                    )
+                    val iconScale by androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = if (selected) 1.08f else 1f,
+                        animationSpec = androidx.compose.animation.core.spring(
+                            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
+                            stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
+                        ),
+                        label = "nav_scale_${item.label}"
+                    )
                     Column(
                         modifier = Modifier
                             .weight(1f)
                             .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable { onSelect(item) }
-                            .padding(vertical = 6.dp)
+                            .padding(vertical = 4.dp)
                             .testTag("bottom_tab_${item.label.lowercase()}"),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(
-                            imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                            contentDescription = item.label,
-                            tint = contentColor,
-                            modifier = Modifier.size(24.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(pillColor)
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                contentDescription = item.label,
+                                tint = contentColor,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .scale(iconScale)
+                            )
+                        }
                         Text(
                             text = item.label,
                             style = MaterialTheme.typography.labelSmall.copy(

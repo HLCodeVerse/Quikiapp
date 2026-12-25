@@ -28,8 +28,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -38,8 +41,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -71,6 +77,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -81,6 +88,7 @@ import com.example.core.OsmRoutingService
 import com.example.core.QuickiNotificationHelper
 import com.example.core.inferRegionFromPin
 import com.example.core.inferStateFromCityOrPin
+import com.example.data.model.Address
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.QuickiRadius
 import com.example.ui.theme.QuickiSpacing
@@ -105,7 +113,9 @@ data class PickedLocationResult(
     val state: String,
     val pincode: String,
     val latitude: Double,
-    val longitude: Double
+    val longitude: Double,
+    val recipientName: String = "",
+    val recipientPhone: String = ""
 )
 
 private data class ResolvedAddress(
@@ -121,11 +131,11 @@ private data class ResolvedAddress(
 
 /**
  * Full-screen interactive OpenStreetMap (OSMDroid) location picker dialog:
- * - Full-screen Dialog (never dismisses on downward map pan/drag)
- * - Touch-isolated QuikiMapView so pinch-to-zoom & pan never drop gestures
+ * - Auto-detects GPS on open when requested
  * - Explicit +/- zoom buttons + GPS center + Free OSM layer switcher
  * - Forward search (Android Geocoder + Nominatim fallback) & debounced reverse geocoding
- * - Confirm Location always works smoothly, even offline.
+ * - Optional or required Receiver Name, Delivery Address & Exact Map Pin validation for checkout
+ * - Stays open with loading spinner until backend save completes
  */
 @Composable
 fun LocationPickerSheet(
@@ -133,18 +143,30 @@ fun LocationPickerSheet(
     onDismiss: () -> Unit,
     onConfirmLocation: (PickedLocationResult) -> Unit,
     onOpenSavedAddresses: (() -> Unit)? = null,
-    @Suppress("UNUSED_PARAMETER") initialShowRoute: Boolean = false
+    @Suppress("UNUSED_PARAMETER") initialShowRoute: Boolean = false,
+    title: String = "Select Delivery Location",
+    initialAddress: Address? = null,
+    initialRecipientName: String = "",
+    initialRecipientPhone: String = "",
+    requireReceiverDetails: Boolean = false,
+    autoDetectGpsOnOpen: Boolean = false,
+    isSaving: Boolean = false,
+    externalError: String? = null,
+    confirmButtonLabel: String = "Confirm Location"
 ) {
     val accent = LocalQuickiAccent.current
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
 
-    val initialCenter = remember(initialAddressText) {
-        val gps = if (QuickiNotificationHelper.hasLocationPermission(context)) {
+    val initialCenter = remember(initialAddressText, initialAddress?.id, initialAddress?.lat, initialAddress?.lng) {
+        val fromAddr = initialAddress?.takeIf { it.hasValidCoordinates }?.let {
+            GeoPoint(it.lat!!, it.lng!!)
+        }
+        val gps = if (fromAddr == null && QuickiNotificationHelper.hasLocationPermission(context)) {
             readLastKnownGeoPoint(context)
         } else null
-        gps ?: inferInitialGeoPoint(initialAddressText)
+        fromAddr ?: gps ?: inferInitialGeoPoint(initialAddressText ?: initialAddress?.formattedLine)
     }
 
     var mapViewRef by remember { mutableStateOf<QuikiMapView?>(null) }
@@ -153,6 +175,8 @@ fun LocationPickerSheet(
     var skipGeocodeUntilMs by remember { mutableLongStateOf(0L) }
     var mapLayer by remember { mutableStateOf(QuickiMapLayer.STREET) }
     var statusNotice by remember { mutableStateOf<String?>(null) }
+    var hasUserAdjustedPin by remember { mutableStateOf(initialAddress?.hasValidCoordinates == true) }
+    var isFetchingGps by remember { mutableStateOf(false) }
 
     var searchQuery by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
@@ -160,24 +184,63 @@ fun LocationPickerSheet(
     var showSearchResults by remember { mutableStateOf(false) }
 
     var isResolving by remember { mutableStateOf(false) }
-    var resolved by remember { mutableStateOf<ResolvedAddress?>(null) }
-    var selectedLabel by remember { mutableStateOf("Home") }
-    var flatNote by remember { mutableStateOf("") }
-    var manualCity by remember { mutableStateOf("") }
-    var manualState by remember { mutableStateOf("") }
-    var manualPin by remember { mutableStateOf("") }
+    var resolved by remember {
+        mutableStateOf(
+            initialAddress?.takeIf { it.fullAddress.isNotBlank() }?.let {
+                ResolvedAddress(
+                    title = it.city.ifBlank { it.label },
+                    subtitle = it.formattedLine,
+                    streetLine = it.fullAddress,
+                    city = it.city,
+                    state = it.state,
+                    pincode = it.pincode,
+                    latitude = initialCenter.latitude,
+                    longitude = initialCenter.longitude
+                )
+            }
+        )
+    }
+    var selectedLabel by remember {
+        mutableStateOf(
+            initialAddress?.label?.takeIf { it in listOf("Home", "Work", "Other") } ?: "Home"
+        )
+    }
+    var recipientName by remember {
+        mutableStateOf(initialAddress?.recipientName?.ifBlank { initialRecipientName } ?: initialRecipientName)
+    }
+    var recipientPhone by remember {
+        mutableStateOf(
+            (initialAddress?.recipientPhone?.ifBlank { initialRecipientPhone } ?: initialRecipientPhone)
+                .filter(Char::isDigit).takeLast(10)
+        )
+    }
+    var flatNote by remember { mutableStateOf(initialAddress?.fullAddress.orEmpty()) }
+    var landmarkNote by remember { mutableStateOf(initialAddress?.landmark.orEmpty()) }
+    var manualCity by remember { mutableStateOf(initialAddress?.city.orEmpty()) }
+    var manualState by remember { mutableStateOf(initialAddress?.state.orEmpty()) }
+    var manualPin by remember { mutableStateOf(initialAddress?.pincode?.filter(Char::isDigit)?.take(6).orEmpty()) }
     var validationError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(externalError) {
+        if (!externalError.isNullOrBlank()) {
+            validationError = externalError
+        }
+    }
 
     var hasLocationPermission by remember {
         mutableStateOf(QuickiNotificationHelper.hasLocationPermission(context))
     }
 
     val moveToCurrentGps: () -> Unit = {
+        isFetchingGps = true
+        statusNotice = "Detecting your current location..."
         requestCurrentOrLastKnownGeoPoint(context) { loc ->
+            isFetchingGps = false
             if (loc != null) {
-                statusNotice = null
+                statusNotice = "Current location detected"
+                hasUserAdjustedPin = true
                 centerPoint = loc
-                mapViewRef?.controller?.animateTo(loc, 16.0, 500L)
+                mapViewRef?.controller?.animateTo(loc, 16.5, 500L)
                 settledSeq++
             } else {
                 statusNotice = "GPS fix unavailable — pan map to adjust pin"
@@ -198,10 +261,30 @@ fun LocationPickerSheet(
         }
     }
 
+    // Automatically detect current GPS location on open when requested
+    var autoGpsTriggered by remember { mutableStateOf(false) }
+    LaunchedEffect(autoDetectGpsOnOpen) {
+        if (autoDetectGpsOnOpen && !autoGpsTriggered) {
+            autoGpsTriggered = true
+            delay(250)
+            if (QuickiNotificationHelper.hasLocationPermission(context)) {
+                hasLocationPermission = true
+                moveToCurrentGps()
+            } else {
+                gpsLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            }
+        }
+    }
+
     // Auto-clear transient map notice
     LaunchedEffect(statusNotice) {
-        if (statusNotice != null) {
-            delay(3000)
+        if (statusNotice != null && !isFetchingGps) {
+            delay(3200)
             statusNotice = null
         }
     }
@@ -307,7 +390,7 @@ fun LocationPickerSheet(
                         )
                     }
                     Text(
-                        text = "Select Delivery Location",
+                        text = title,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = accent.textPrimary,
                         modifier = Modifier.weight(1f)
@@ -423,6 +506,7 @@ fun LocationPickerSheet(
                                     }
 
                                     override fun onScroll(event: ScrollEvent?): Boolean {
+                                        if (event != null) hasUserAdjustedPin = true
                                         scheduleReverseGeocode()
                                         return false
                                     }
@@ -554,12 +638,24 @@ fun LocationPickerSheet(
                                 .align(Alignment.BottomStart)
                                 .padding(start = 12.dp, bottom = 14.dp)
                         ) {
-                            Text(
-                                text = statusNotice.orEmpty(),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Color.White,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (isFetchingGps) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(12.dp),
+                                        strokeWidth = 1.6.dp,
+                                        color = Color.White
+                                    )
+                                }
+                                Text(
+                                    text = statusNotice.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White
+                                )
+                            }
                         }
                     }
 
@@ -672,6 +768,7 @@ fun LocationPickerSheet(
                                                 .clickable {
                                                     val pt = GeoPoint(item.latitude, item.longitude)
                                                     skipGeocodeUntilMs = System.currentTimeMillis() + 1400L
+                                                    hasUserAdjustedPin = true
                                                     centerPoint = pt
                                                     resolved = item
                                                     isResolving = false
@@ -714,16 +811,37 @@ fun LocationPickerSheet(
                     }
                 }
 
-                // Bottom Address Confirmation Card
+                // Bottom Address & Receiver Confirmation Card (scrollable so keyboard never hides button)
                 Surface(
                     color = Color.White,
                     modifier = Modifier
                         .fillMaxWidth()
                         .shadow(12.dp, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 ) {
+                    val bottomScroll = rememberScrollState()
+                    val resolvedPinPreview = manualPin.ifBlank { resolved?.pincode.orEmpty() }.filter(Char::isDigit).take(6)
+                    val resolvedCityPreview = manualCity.ifBlank { resolved?.city.orEmpty() }
+                    val resolvedStatePreview = manualState.ifBlank { resolved?.state.orEmpty() }
+                    val hasValidPinPreview = Regex("^[1-9][0-9]{5}$").matches(resolvedPinPreview)
+                    val hasValidCoords = centerPoint.latitude in -90.0..90.0 &&
+                        centerPoint.longitude in -180.0..180.0 &&
+                        !(centerPoint.latitude == 0.0 && centerPoint.longitude == 0.0)
+                    val missingForCheckout = if (requireReceiverDetails) {
+                        buildList {
+                            if (recipientName.trim().length < 2) add("Receiver name")
+                            val streetCandidate = flatNote.trim().ifBlank { resolved?.streetLine.orEmpty().ifBlank { resolved?.title.orEmpty() } }
+                            if (streetCandidate.length < 3) add("Delivery address")
+                            if (resolvedCityPreview.trim().length < 2) add("City")
+                            if (!hasValidPinPreview) add("6-digit PIN")
+                            if (!hasValidCoords) add("Map pin")
+                        }
+                    } else emptyList()
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(max = if (requireReceiverDetails) 400.dp else 320.dp)
+                            .verticalScroll(bottomScroll)
                             .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -746,26 +864,59 @@ fun LocationPickerSheet(
                                     )
                                 }
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = resolved?.title ?: if (isResolving) "Detecting locality..." else "Selected Map Location",
+                                    text = resolved?.title ?: if (isResolving || isFetchingGps) "Detecting locality..." else "Selected Map Location",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                     color = accent.textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = resolved?.subtitle ?: String.format(
-                                        Locale.US,
-                                        "%.4f, %.4f · Drag map to fine-tune pin",
-                                        centerPoint.latitude,
-                                        centerPoint.longitude
-                                    ),
+                                    text = resolved?.subtitle ?: "Drag map or tap Use GPS to pin exact spot",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = accent.textMuted,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                                Text(
+                                    text = String.format(
+                                        Locale.US,
+                                        "Pin: %.5f, %.5f%s",
+                                        centerPoint.latitude,
+                                        centerPoint.longitude,
+                                        if (hasUserAdjustedPin) " · Locked" else " · Adjust map"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = accent.primary
+                                )
+                            }
+                        }
+
+                        if (missingForCheckout.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFFFFF4E5),
+                                border = BorderStroke(1.dp, Color(0xFFFFB74D)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.WarningAmber,
+                                        contentDescription = null,
+                                        tint = Color(0xFFB45309),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Required for checkout: ${missingForCheckout.joinToString(", ")}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = Color(0xFF92400E)
+                                    )
+                                }
                             }
                         }
 
@@ -790,14 +941,67 @@ fun LocationPickerSheet(
                             }
                         }
 
-                        // Optional House/Flat detail
+                        // Receiver Name (required at checkout, helpful on initial save)
+                        if (requireReceiverDetails) {
+                            OutlinedTextField(
+                                value = recipientName,
+                                onValueChange = {
+                                    recipientName = it
+                                    validationError = null
+                                },
+                                label = { Text("Receiver Name *") },
+                                placeholder = { Text("Who will receive this order?") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Person, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                                },
+                                singleLine = true,
+                                isError = requireReceiverDetails && recipientName.trim().length < 2 && validationError != null,
+                                shape = RoundedCornerShape(QuickiRadius.input),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = accent.surfaceSoft,
+                                    unfocusedContainerColor = accent.surfaceSoft,
+                                    focusedBorderColor = accent.primary,
+                                    unfocusedBorderColor = Color.Transparent
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("loc_picker_receiver_input")
+                            )
+                            OutlinedTextField(
+                                value = recipientPhone,
+                                onValueChange = {
+                                    recipientPhone = it.filter(Char::isDigit).take(10)
+                                    validationError = null
+                                },
+                                label = { Text("Receiver Phone (optional)") },
+                                placeholder = { Text("10-digit mobile number") },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Phone, contentDescription = null, tint = accent.textMuted, modifier = Modifier.size(18.dp))
+                                },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                singleLine = true,
+                                shape = RoundedCornerShape(QuickiRadius.input),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = accent.surfaceSoft,
+                                    unfocusedContainerColor = accent.surfaceSoft,
+                                    focusedBorderColor = accent.primary,
+                                    unfocusedBorderColor = Color.Transparent
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("loc_picker_phone_input")
+                            )
+                        }
+
+                        // Flat / House / Delivery Address line
                         OutlinedTextField(
                             value = flatNote,
                             onValueChange = {
                                 flatNote = it
                                 validationError = null
                             },
-                            placeholder = { Text("Flat / House no. / Building (optional)") },
+                            label = if (requireReceiverDetails) ({ Text("Delivery Address / House / Flat *") }) else null,
+                            placeholder = { Text("Flat / House no. / Street / Building") },
                             singleLine = true,
                             shape = RoundedCornerShape(QuickiRadius.input),
                             colors = OutlinedTextFieldDefaults.colors(
@@ -811,13 +1015,30 @@ fun LocationPickerSheet(
                                 .testTag("loc_picker_flat_input")
                         )
 
-                        val resolvedPin = manualPin.ifBlank { resolved?.pincode.orEmpty() }.filter(Char::isDigit).take(6)
-                        val resolvedCity = manualCity.ifBlank { resolved?.city.orEmpty() }
-                        val resolvedState = manualState.ifBlank { resolved?.state.orEmpty() }
-                        val hasValidPin = Regex("^[1-9][0-9]{5}$").matches(resolvedPin)
-                        val needsManualFields = resolvedCity.trim().length < 2 ||
-                            resolvedState.trim().length < 2 ||
-                            !hasValidPin ||
+                        if (requireReceiverDetails) {
+                            OutlinedTextField(
+                                value = landmarkNote,
+                                onValueChange = { landmarkNote = it },
+                                label = { Text("Landmark (optional)") },
+                                placeholder = { Text("Nearby shop, temple, gate...") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(QuickiRadius.input),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedContainerColor = accent.surfaceSoft,
+                                    unfocusedContainerColor = accent.surfaceSoft,
+                                    focusedBorderColor = accent.primary,
+                                    unfocusedBorderColor = Color.Transparent
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("loc_picker_landmark_input")
+                            )
+                        }
+
+                        val needsManualFields = requireReceiverDetails ||
+                            resolvedCityPreview.trim().length < 2 ||
+                            resolvedStatePreview.trim().length < 2 ||
+                            !hasValidPinPreview ||
                             validationError != null
                         if (needsManualFields) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -857,6 +1078,7 @@ fun LocationPickerSheet(
                                         validationError = null
                                     },
                                     placeholder = { Text("6-digit PIN") },
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
                                     shape = RoundedCornerShape(QuickiRadius.input),
                                     modifier = Modifier.width(108.dp).testTag("loc_picker_pin_input")
@@ -867,14 +1089,15 @@ fun LocationPickerSheet(
                         if (!validationError.isNullOrBlank()) {
                             Text(
                                 text = validationError.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                                 color = accent.error
                             )
                         }
 
                         PrimaryButton(
-                            text = "Confirm Location",
-                            enabled = true,
+                            text = confirmButtonLabel,
+                            enabled = !isSaving,
+                            loading = isSaving,
                             onClick = {
                                 scope.launch {
                                     val r = resolved
@@ -883,14 +1106,26 @@ fun LocationPickerSheet(
                                     val stateFinal = manualState.ifBlank { r?.state.orEmpty() }
                                         .trim()
                                         .ifBlank { inferStateFromCityOrPin(cityFinal, pinFinal) }
-                                    val baseLine = listOf(
-                                        flatNote.trim(),
-                                        r?.streetLine.orEmpty().ifBlank { r?.title.orEmpty() }
-                                    )
-                                        .filter { it.isNotBlank() }
-                                        .joinToString(", ")
-                                        .ifBlank { cityFinal }
+                                    val cleanStreet = flatNote.trim()
+                                    val resolvedStreet = r?.streetLine.orEmpty().ifBlank { r?.title.orEmpty() }.trim()
+                                    val baseLine = when {
+                                        cleanStreet.isNotBlank() && resolvedStreet.isNotBlank() &&
+                                            !cleanStreet.contains(resolvedStreet, ignoreCase = true) &&
+                                            !resolvedStreet.contains(cleanStreet, ignoreCase = true) ->
+                                            "$cleanStreet, $resolvedStreet"
+                                        cleanStreet.isNotBlank() -> cleanStreet
+                                        resolvedStreet.isNotBlank() -> resolvedStreet
+                                        else -> cityFinal
+                                    }
+                                    val cleanRecipient = recipientName.trim()
+                                    val cleanPhone = recipientPhone.filter(Char::isDigit).takeLast(10)
                                     when {
+                                        requireReceiverDetails && cleanRecipient.length < 2 -> {
+                                            validationError = "Enter receiver name (at least 2 characters)."
+                                        }
+                                        requireReceiverDetails && cleanPhone.isNotEmpty() && cleanPhone.length != 10 -> {
+                                            validationError = "Enter a valid 10-digit receiver phone number or leave blank."
+                                        }
                                         baseLine.trim().length < 3 -> {
                                             validationError = "Enter your flat, house no., or street name."
                                         }
@@ -900,18 +1135,23 @@ fun LocationPickerSheet(
                                         !Regex("^[1-9][0-9]{5}$").matches(pinFinal) -> {
                                             validationError = "Enter a valid 6-digit Indian PIN code."
                                         }
+                                        !hasValidCoords -> {
+                                            validationError = "Pan the map or tap Use GPS to pick valid coordinates."
+                                        }
                                         else -> {
                                             validationError = null
                                             onConfirmLocation(
                                                 PickedLocationResult(
                                                     label = selectedLabel,
                                                     streetLine = baseLine,
-                                                    landmark = "",
+                                                    landmark = landmarkNote.trim(),
                                                     city = cityFinal,
                                                     state = stateFinal,
                                                     pincode = pinFinal,
                                                     latitude = centerPoint.latitude,
-                                                    longitude = centerPoint.longitude
+                                                    longitude = centerPoint.longitude,
+                                                    recipientName = cleanRecipient,
+                                                    recipientPhone = cleanPhone
                                                 )
                                             )
                                         }

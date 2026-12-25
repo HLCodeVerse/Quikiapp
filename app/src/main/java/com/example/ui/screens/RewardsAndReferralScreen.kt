@@ -90,7 +90,7 @@ fun RewardsAndReferralScreen(
 ) {
     val accent = LocalQuickiAccent.current
     val context = LocalContext.current
-    val coins = profile?.coinsBalance ?: 50L
+    val coins = profile?.coinsBalance ?: 0L
     val myCode = referralsSummary?.referralCode?.takeIf { it.isNotBlank() }
         ?: profile?.referralCode?.takeIf { it.isNotBlank() }
         ?: buildReferralCode(profile?.uid ?: "QUICKI")

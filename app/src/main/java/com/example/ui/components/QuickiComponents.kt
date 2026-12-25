@@ -259,7 +259,7 @@ fun StickyCartBar(
     config: AppConfig,
     onOpenCart: () -> Unit,
     modifier: Modifier = Modifier,
-    availableCoins: Long = 50L
+    availableCoins: Long = 0L
 ) {
     val accent = LocalQuickiAccent.current
     AnimatedVisibility(
@@ -672,38 +672,9 @@ fun catalogIconForKey(imageKey: String?): ImageVector = when (imageKey?.lowercas
 }
 
 @Composable
-fun bannerDrawableRes(imageKey: String): Int = when (imageKey.lowercase()) {
-    "banner_food", "food_showcase" -> R.drawable.img_banner_food
-    "food_platter" -> R.drawable.img_food_showcase
-    "banner_grocery", "grocery_showcase" -> R.drawable.img_banner_grocery
-    "grocery_crate" -> R.drawable.img_grocery_showcase
-    "banner_services", "services_showcase" -> R.drawable.img_banner_services
-    else -> R.drawable.img_banner_food
-}
+fun bannerDrawableRes(imageKey: String): Int = 0
 
-fun photoDrawableForKey(imageKey: String?): Int? = when (imageKey?.lowercase()) {
-    "food_biryani", "food_rice" -> R.drawable.img_cat_biryani
-    "food_platter" -> R.drawable.img_food_showcase
-    "food_curry", "food_dal", "food_paneer", "food_naan", "food_tandoor", "food_tikka" -> R.drawable.img_cat_north_indian
-    "food_dosa", "food_idli" -> R.drawable.img_cat_south_indian
-    "food_chai", "food_roll" -> R.drawable.img_cat_chai_snacks
-    "food_dessert" -> R.drawable.img_cat_desserts
-    "banner_food" -> R.drawable.img_banner_food
-    "groc_veg", "groc_fruit", "groc_fresh" -> R.drawable.img_cat_produce
-    "grocery_crate" -> R.drawable.img_grocery_showcase
-    "groc_dairy", "groc_bakery" -> R.drawable.img_cat_dairy_bakery
-    "groc_pantry", "groc_snack" -> R.drawable.img_cat_staples_snacks
-    "groc_bev", "groc_home" -> R.drawable.img_cat_beverages_home
-    "banner_grocery" -> R.drawable.img_banner_grocery
-    "electrician" -> R.drawable.img_cat_electrician
-    "plumber" -> R.drawable.img_cat_plumber
-    "ac_repair" -> R.drawable.img_cat_ac_repair
-    "salon" -> R.drawable.img_cat_salon
-    "cleaning" -> R.drawable.img_cat_cleaning
-    "pandit" -> R.drawable.img_cat_pandit
-    "banner_services" -> R.drawable.img_banner_services
-    else -> null
-}
+fun photoDrawableForKey(imageKey: String?): Int? = null
 
 @Composable
 fun CategoryThumbnailImage(
@@ -724,7 +695,7 @@ fun CategoryThumbnailImage(
     ) {
         if (hasRemote || photoRes != null) {
             QuickiShowcaseImage(
-                drawableRes = photoRes ?: R.drawable.img_food_showcase,
+                drawableRes = photoRes ?: 0,
                 imageUrl = imageUrl,
                 contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize()
@@ -758,26 +729,45 @@ fun QuickiShowcaseImage(
             Icon(Icons.Filled.Restaurant, contentDescription = contentDescription, tint = LocalQuickiAccent.current.primary)
         }
     } else {
-        val context = LocalContext.current
-        val modelData: Any = imageUrl?.takeIf { it.isNotBlank() } ?: drawableRes
-        val request = remember(modelData, drawableRes) {
-            ImageRequest.Builder(context)
-                .data(modelData)
-                .fallback(drawableRes)
-                .error(drawableRes)
-                .crossfade(false)
-                .allowHardware(true)
-                .precision(Precision.INEXACT)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .build()
+        val cleanUrl = imageUrl?.takeIf { it.isNotBlank() }
+        if (cleanUrl == null && drawableRes == 0) {
+            Box(
+                modifier = modifier.background(LocalQuickiAccent.current.surfaceSoft),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Restaurant,
+                    contentDescription = contentDescription,
+                    tint = LocalQuickiAccent.current.textMuted.copy(alpha = 0.45f),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        } else {
+            val context = LocalContext.current
+            val modelData: Any = cleanUrl ?: drawableRes
+            val request = remember(modelData, drawableRes) {
+                ImageRequest.Builder(context)
+                    .data(modelData)
+                    .apply {
+                        if (drawableRes != 0) {
+                            fallback(drawableRes)
+                            error(drawableRes)
+                        }
+                    }
+                    .crossfade(false)
+                    .allowHardware(true)
+                    .precision(Precision.INEXACT)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = modifier
+            )
         }
-        AsyncImage(
-            model = request,
-            contentDescription = contentDescription,
-            contentScale = contentScale,
-            modifier = modifier
-        )
     }
 }
 
@@ -809,7 +799,7 @@ fun StoreVisualTile(
     ) {
         if (hasRemote || photoRes != null) {
             QuickiShowcaseImage(
-                drawableRes = photoRes ?: R.drawable.img_food_showcase,
+                drawableRes = photoRes ?: 0,
                 imageUrl = imageUrl,
                 contentDescription = imageKey ?: "Quiki showcase",
                 modifier = Modifier.fillMaxSize()

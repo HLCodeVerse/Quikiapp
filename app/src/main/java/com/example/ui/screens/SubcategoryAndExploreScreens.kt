@@ -80,8 +80,10 @@ import androidx.compose.ui.unit.sp
 import com.example.core.formatRupees
 import com.example.data.model.AppConfig
 import com.example.data.model.CartState
+import com.example.data.model.CategoryItem
 import com.example.data.model.Coupon
 import com.example.data.model.ItemAddOn
+import com.example.data.model.ServicePackage
 import com.example.data.model.ServiceProvider
 import com.example.data.model.ServiceType
 import com.example.data.model.Store
@@ -89,8 +91,6 @@ import com.example.data.model.StoreItem
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
-import com.example.data.seed.QuickiSeedData
-import com.example.data.seed.ServicePackage
 import com.example.ui.components.CategoriesLoadingSkeleton
 import com.example.ui.components.CategoryCircle
 import com.example.ui.components.CategoryThumbnailImage
@@ -276,15 +276,46 @@ fun SubcategoryExplorerScreen(
     onDecrementItem: (String) -> Unit,
     onToggleFavoriteStore: (String) -> Unit,
     onToggleFavoriteItem: (String) -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    categories: List<CategoryItem> = emptyList()
 ) {
     val accent = LocalQuickiAccent.current
-    val subcats = remember(vertical) { QuickiSeedData.subcategoriesFor(vertical) }
+    val allItemsForVertical = remember(allItemsState, vertical) {
+        (allItemsState as? UiState.Success)?.data.orEmpty()
+            .filter { it.vertical.equals(vertical.name, ignoreCase = true) }
+    }
+    val subcats = remember(vertical, categories, allItemsForVertical) {
+        val fromTable = categories.filter { it.vertical.equals(vertical.name, ignoreCase = true) }
+        if (fromTable.isNotEmpty()) {
+            fromTable
+        } else {
+            allItemsForVertical
+                .filter { it.category.isNotBlank() }
+                .groupBy { it.category.trim().lowercase() }
+                .entries
+                .mapIndexed { idx, (slug, items) ->
+                    val first = items.first()
+                    CategoryItem(
+                        id = "cat_$slug",
+                        name = first.category.trim(),
+                        slug = slug,
+                        vertical = vertical.name,
+                        imageUrl = first.imageUrl,
+                        imageKey = first.imageKey,
+                        sortOrder = idx.toLong()
+                    )
+                }
+        }
+    }
     val startsAll = initialSubcategory.isBlank() || initialSubcategory.equals("ALL", ignoreCase = true)
-    var selectedSubcat by remember(vertical, initialSubcategory) {
+    var selectedSubcat by remember(vertical, initialSubcategory, subcats) {
         mutableStateOf(
             if (startsAll) null
-            else subcats.find { it.label.equals(initialSubcategory, ignoreCase = true) || it.id.equals(initialSubcategory, ignoreCase = true) }
+            else subcats.find {
+                it.name.equals(initialSubcategory, ignoreCase = true) ||
+                    it.id.equals(initialSubcategory, ignoreCase = true) ||
+                    it.slug.equals(initialSubcategory, ignoreCase = true)
+            }
         )
     }
     var vegOnly by remember { mutableStateOf(false) }
@@ -299,15 +330,13 @@ fun SubcategoryExplorerScreen(
     }
     val pullState = rememberPullToRefreshState()
 
-    val allItemsForVertical = remember(allItemsState, vertical) {
-        (allItemsState as? UiState.Success)?.data.orEmpty()
-            .filter { it.vertical.equals(vertical.name, ignoreCase = true) }
-    }
-    val subcatItemCounts = remember(subcats, allItemsForVertical) {
+    val subcatStats = remember(subcats, allItemsForVertical) {
         subcats.associate { sub ->
-            sub.id to allItemsForVertical.count { item ->
-                sub.itemCategories.any { it.equals(item.category, ignoreCase = true) }
+            val matching = allItemsForVertical.filter { item ->
+                item.category.equals(sub.name, ignoreCase = true) ||
+                    item.category.equals(sub.slug, ignoreCase = true)
             }
+            sub.id to (matching.size to matching.minOfOrNull { it.price })
         }
     }
     val softTints = remember(vertical) {
@@ -324,7 +353,7 @@ fun SubcategoryExplorerScreen(
             Surface(color = Color.White, shadowElevation = 0.dp) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     TopBar(
-                        title = selectedSubcat?.label ?: "${vertical.label} Categories",
+                        title = selectedSubcat?.name ?: "${vertical.label} Categories",
                         onBack = onBack,
                         showBottomDivider = false,
                         trailing = {
@@ -362,11 +391,12 @@ fun SubcategoryExplorerScreen(
                             }
                             items(subcats, key = { it.id }) { sub ->
                                 CategoryCircle(
-                                    label = sub.label,
+                                    label = sub.name,
                                     imageKey = sub.imageKey,
+                                    imageUrl = sub.imageUrl,
                                     selected = selectedSubcat?.id == sub.id,
                                     size = 54.dp,
-                                    badgeCount = subcatItemCounts[sub.id] ?: 0,
+                                    badgeCount = subcatStats[sub.id]?.first ?: 0,
                                     onClick = { selectedSubcat = sub },
                                     modifier = Modifier.testTag("subcat_pill_${sub.id}")
                                 )
@@ -419,12 +449,13 @@ fun SubcategoryExplorerScreen(
                                 .filter { it.vertical.equals(vertical.name, ignoreCase = true) }
                         }
                         val storeMap = remember(stores) { stores.associateBy { it.id } }
-                        val targetCats = selectedSubcat?.itemCategories.orEmpty()
-
-                        val filteredItems = remember(allItemsForVertical, targetCats, vegOnly, under200, sortLowToHigh) {
+                        val activeCat = selectedSubcat
+                        val filteredItems = remember(allItemsForVertical, activeCat, vegOnly, under200, sortLowToHigh) {
                             allItemsForVertical
                                 .filter { item ->
-                                    val matchesCat = targetCats.isEmpty() || targetCats.any { it.equals(item.category, ignoreCase = true) }
+                                    val matchesCat = activeCat == null ||
+                                        item.category.equals(activeCat.name, ignoreCase = true) ||
+                                        item.category.equals(activeCat.slug, ignoreCase = true)
                                     val matchesVeg = !vegOnly || item.veg
                                     val matchesPrice = !under200 || item.price <= 200L
                                     matchesCat && matchesVeg && matchesPrice
@@ -491,7 +522,9 @@ fun SubcategoryExplorerScreen(
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
                                             rowItems.forEachIndexed { colIdx, sub ->
-                                                val count = subcatItemCounts[sub.id] ?: 0
+                                                val stats = subcatStats[sub.id]
+                                                val count = stats?.first ?: 0
+                                                val minPrice = stats?.second
                                                 val tintColor = softTints[(rowIdx * 3 + colIdx) % softTints.size]
                                                 val photoRes = remember(sub.imageKey) { photoDrawableForKey(sub.imageKey) }
                                                 Column(
@@ -520,17 +553,19 @@ fun SubcategoryExplorerScreen(
                                                                 shadowElevation = 2.dp,
                                                                 modifier = Modifier.fillMaxSize()
                                                             ) {
-                                                                if (photoRes != null) {
+                                                                if (!sub.imageUrl.isNullOrBlank() || photoRes != null) {
                                                                     QuickiShowcaseImage(
-                                                                        drawableRes = photoRes,
-                                                                        contentDescription = sub.label,
+                                                                        drawableRes = photoRes ?: 0,
+                                                                        imageUrl = sub.imageUrl,
+                                                                        contentDescription = sub.name,
                                                                         contentScale = ContentScale.Crop,
                                                                         modifier = Modifier.fillMaxSize()
                                                                     )
                                                                 } else {
                                                                     CategoryThumbnailImage(
                                                                         imageKey = sub.imageKey,
-                                                                        contentDescription = sub.label,
+                                                                        imageUrl = sub.imageUrl,
+                                                                        contentDescription = sub.name,
                                                                         cornerRadius = 50.dp,
                                                                         modifier = Modifier.fillMaxSize()
                                                                     )
@@ -540,7 +575,7 @@ fun SubcategoryExplorerScreen(
                                                     }
                                                     Spacer(Modifier.height(7.dp))
                                                     Text(
-                                                        text = sub.label,
+                                                        text = sub.name,
                                                         style = MaterialTheme.typography.labelMedium.copy(
                                                             fontWeight = FontWeight.Bold,
                                                             fontSize = 12.5.sp
@@ -551,7 +586,11 @@ fun SubcategoryExplorerScreen(
                                                         textAlign = TextAlign.Center
                                                     )
                                                     Text(
-                                                        text = if (count > 0) "$count items · ₹${sub.startingPrice}+" else "From ₹${sub.startingPrice}",
+                                                        text = when {
+                                                            count > 0 && minPrice != null -> "$count items · ${formatRupees(minPrice)}+"
+                                                            count > 0 -> "$count items"
+                                                            else -> "View category"
+                                                        },
                                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                                                         color = accent.textMuted,
                                                         maxLines = 1,
@@ -589,7 +628,7 @@ fun SubcategoryExplorerScreen(
                                     item(key = "empty_subcat", contentType = "empty") {
                                         EmptyStateView(
                                             icon = Icons.Filled.ShoppingBag,
-                                            title = "No items in ${selectedSubcat?.label ?: "this aisle"}",
+                                            title = "No items in ${selectedSubcat?.name ?: "this aisle"}",
                                             subtitle = "Try turning off filters or picking another category.",
                                             actionLabel = "Clear Filters",
                                             onAction = {
@@ -608,7 +647,7 @@ fun SubcategoryExplorerScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "${selectedSubcat?.label.orEmpty()}",
+                                                text = selectedSubcat?.name.orEmpty(),
                                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                                 color = accent.textPrimary
                                             )
@@ -649,7 +688,7 @@ fun SubcategoryExplorerScreen(
                                     item(key = "matching_stores_header", contentType = "header") {
                                         Spacer(Modifier.height(6.dp))
                                         Text(
-                                            text = "Stores serving ${selectedSubcat?.label ?: vertical.label} (${matchingStores.size})",
+                                            text = "Stores serving ${selectedSubcat?.name ?: vertical.label} (${matchingStores.size})",
                                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                             color = accent.textMuted
                                         )
@@ -1094,7 +1133,7 @@ fun CatalogModeScreen(
 fun ServicePackagesScreen(
     serviceType: ServiceType,
     providersState: UiState<List<ServiceProvider>>,
-    servicePackages: List<ServicePackage> = QuickiSeedData.servicePackages,
+    servicePackages: List<ServicePackage> = emptyList(),
     onBack: () -> Unit,
     onSelectProvider: (ServiceProvider, ServicePackage?) -> Unit,
     onViewAllPros: () -> Unit
@@ -1102,7 +1141,6 @@ fun ServicePackagesScreen(
     val accent = LocalQuickiAccent.current
     val packages = remember(serviceType, servicePackages) {
         servicePackages.filter { it.serviceType == serviceType }
-            .ifEmpty { QuickiSeedData.packagesForService(serviceType) }
     }
     val tags = remember(packages) { listOf("All") + packages.map { it.categoryTag }.distinct() }
     var selectedTag by remember(serviceType) { mutableStateOf("All") }

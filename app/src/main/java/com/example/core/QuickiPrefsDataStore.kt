@@ -59,6 +59,7 @@ class QuickiPrefsDataStore(context: Context) {
         val ACTIVE_LNG = doublePreferencesKey("active_lng")
         val ACTIVE_ADDRESS_ID = stringPreferencesKey("active_address_id")
         val ACTIVE_LOCATION_LABEL = stringPreferencesKey("active_location_label")
+        val LOCATION_CONFIRMED = booleanPreferencesKey("location_confirmed")
 
         val FCM_TOKEN = stringPreferencesKey("fcm_token")
 
@@ -111,6 +112,10 @@ class QuickiPrefsDataStore(context: Context) {
             addressId = prefs[Keys.ACTIVE_ADDRESS_ID]?.takeIf { it.isNotBlank() },
             label = prefs[Keys.ACTIVE_LOCATION_LABEL].orEmpty()
         )
+    }
+
+    val locationConfirmed: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[Keys.LOCATION_CONFIRMED] ?: false
     }
 
     val fcmToken: Flow<String> = dataStore.data.map { prefs ->
@@ -169,6 +174,9 @@ class QuickiPrefsDataStore(context: Context) {
             prefs.remove(Keys.USER_EMAIL)
             prefs.remove(Keys.VERIFIED_PHONE)
             prefs.remove(Keys.PENDING_SIGNUP_NAME)
+            prefs.remove(Keys.ACTIVE_ADDRESS_ID)
+            prefs.remove(Keys.ACTIVE_LOCATION_LABEL)
+            prefs.remove(Keys.LOCATION_CONFIRMED)
             prefs[Keys.MOBILE_SESSION_ACTIVE] = false
         }
     }
@@ -208,7 +216,14 @@ class QuickiPrefsDataStore(context: Context) {
             if (label.isNotBlank()) {
                 prefs[Keys.ACTIVE_LOCATION_LABEL] = label
             }
+            if (lat != null && lng != null) {
+                prefs[Keys.LOCATION_CONFIRMED] = true
+            }
         }
+    }
+
+    suspend fun setLocationConfirmed(confirmed: Boolean) {
+        dataStore.edit { it[Keys.LOCATION_CONFIRMED] = confirmed }
     }
 
     suspend fun setFcmToken(token: String) {

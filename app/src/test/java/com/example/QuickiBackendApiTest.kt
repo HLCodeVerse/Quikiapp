@@ -235,6 +235,8 @@ class QuickiBackendApiTest {
             {
               "id": "addr_1",
               "label": "Work",
+              "recipient_name": "Ananya Das",
+              "recipient_phone": "+919876543210",
               "line1": "45 Residency Road",
               "line2": "Floor 2",
               "landmark": "Near Metro",
@@ -251,6 +253,8 @@ class QuickiBackendApiTest {
         val addr = ApiJsonMapper.parseAddress(json)
         assertEquals("addr_1", addr.id)
         assertEquals("Work", addr.label)
+        assertEquals("Ananya Das", addr.recipientName)
+        assertEquals("+919876543210", addr.recipientPhone)
         assertEquals("45 Residency Road, Floor 2", addr.fullAddress)
         assertEquals("Near Metro", addr.landmark)
         assertEquals("Bengaluru", addr.city)
@@ -259,8 +263,16 @@ class QuickiBackendApiTest {
         assertTrue(addr.defaultAddress)
         assertEquals(12.9710, addr.lat!!, 0.0001)
         assertEquals(77.6000, addr.lng!!, 0.0001)
+        assertTrue(addr.hasValidCoordinates)
+        assertTrue(addr.isCheckoutComplete)
+        assertTrue(addr.missingCheckoutFields.isEmpty())
         assertNotNull(addr.createdAt)
         assertNotNull(addr.updatedAt)
+
+        val incomplete = addr.copy(recipientName = "", lat = null, lng = null)
+        assertFalse(incomplete.isCheckoutComplete)
+        assertTrue(incomplete.missingCheckoutFields.contains("Receiver name"))
+        assertTrue(incomplete.missingCheckoutFields.contains("Exact map pin"))
 
         assertEquals("Odisha", com.example.core.inferStateFromCityOrPin("Berhampur", "761001"))
         assertEquals("Karnataka", com.example.core.inferStateFromCityOrPin("Bengaluru", "560038"))

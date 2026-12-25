@@ -45,8 +45,7 @@ import com.example.data.remote.QuoteResult
 import com.example.data.repository.LocalQuickiStore
 import com.example.data.repository.PendingOnlinePayment
 import com.example.data.repository.QuickiRepository
-import com.example.data.seed.QuickiSeedData
-import com.example.data.seed.ServicePackage
+import com.example.data.model.ServicePackage
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -77,6 +76,11 @@ data class PendingCartAdd(
     val addOns: List<ItemAddOn>,
     val quantity: Int,
     val selectedVariant: ItemVariant? = null
+)
+
+data class ToastEvent(
+    val message: String,
+    val isError: Boolean = false
 )
 
 class QuickiViewModel(
@@ -118,6 +122,12 @@ class QuickiViewModel(
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing.asStateFlow()
 
+    private val _isSavingAddress = MutableStateFlow(false)
+    val isSavingAddress: StateFlow<Boolean> = _isSavingAddress.asStateFlow()
+
+    val locationConfirmed: StateFlow<Boolean> = prefs.locationConfirmed
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     private var lastRefreshMs = 0L
 
     private val _nowMs = MutableStateFlow(System.currentTimeMillis())
@@ -136,6 +146,9 @@ class QuickiViewModel(
     private val _retrySeed = MutableStateFlow(0)
     private val _snackbar = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val snackbar: SharedFlow<String> = _snackbar.asSharedFlow()
+    private val _toastEvents = MutableSharedFlow<ToastEvent>(extraBufferCapacity = 24)
+    val toastEvents: SharedFlow<ToastEvent> = _toastEvents.asSharedFlow()
+    private val recentErrors = mutableMapOf<String, Long>()
 
     private val advancingOrderIds = mutableSetOf<String>()
     private val advancingBookingIds = mutableSetOf<String>()
@@ -233,7 +246,7 @@ class QuickiViewModel(
     val selectedTicketDetail: StateFlow<SupportTicket?> = _selectedTicketDetail.asStateFlow()
 
     val servicePackagesState: StateFlow<List<ServicePackage>> = (
-        repository.observePackages() ?: flowOf(QuickiSeedData.servicePackages)
+        repository.observePackages() ?: flowOf(emptyList())
         ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
     /**
@@ -257,7 +270,7 @@ class QuickiViewModel(
             try {
                 if (repository.isApiMode) {
                     repository.refreshApiDiscovery()
-                        .onFailure { emitMessage(friendlyError(it, "Could not refresh catalog.")) }
+                        .onFailure { emitError(friendlyError(it, "Could not refresh catalog.")) }
                 } else {
                     val hasError = storesState.value is UiState.Error ||
                         providersState.value is UiState.Error ||
@@ -359,9 +372,19 @@ class QuickiViewModel(
             }
         }
         viewModelScope.launch {
+            repository.observeApiErrors().collect { msg ->
+                emitError(msg)
+            }
+        }
+        viewModelScope.launch {
             if (repository.isApiMode) {
-                repository.bootstrapApi()
-                    .onFailure { err -> emitMessage(friendlyError(err, "Unable to sync live Quiki data.")) }
+                _isRefreshing.value = true
+                try {
+                    repository.bootstrapApi()
+                        .onFailure { err -> emitError(friendlyError(err, "Unable to sync live Quiki data.")) }
+                } finally {
+                    _isRefreshing.value = false
+                }
             } else {
                 val savedPhone = runCatching { prefs.verifiedPhone.first() }.getOrDefault("")
                 val savedName = runCatching { prefs.pendingSignUpName.first() }.getOrDefault("")
@@ -386,7 +409,7 @@ class QuickiViewModel(
                             photoUrl = userPhotoUrl,
                             phone = savedPhone
                         )
-                        emitMessage(friendlyError(err, "Signed in to Google. Could not migrate local items."))
+                        emitError(friendlyError(err, "Signed in to Google. Could not migrate local items."))
                     }
                 } else {
                     repository.ensureUserProfileExists(
@@ -395,12 +418,12 @@ class QuickiViewModel(
                         photoUrl = userPhotoUrl,
                         phone = savedPhone
                     ).onFailure { err ->
-                        emitMessage(friendlyError(err, "Could not connect to Cloud Firestore profile."))
+                        emitError(friendlyError(err, "Could not connect to Cloud Firestore profile."))
                     }
                 }
                 if (isCloudAccount) {
                     repository.seedIfCatalogEmpty().onFailure { err ->
-                        emitMessage(friendlyError(err, "Could not sync catalog to Cloud Firestore."))
+                        emitError(friendlyError(err, "Could not sync catalog to Cloud Firestore."))
                     }
                     repository.syncReferralRewards().onSuccess { bonus ->
                         if (bonus > 0L) {
@@ -515,7 +538,23 @@ class QuickiViewModel(
     }
 
     fun emitMessage(message: String) {
+        if (message.isBlank()) return
         _snackbar.tryEmit(message)
+        _toastEvents.tryEmit(ToastEvent(message = message, isError = false))
+    }
+
+    fun emitError(message: String) {
+        val clean = message.trim()
+        if (clean.isBlank()) return
+        val now = System.currentTimeMillis()
+        synchronized(recentErrors) {
+            recentErrors.entries.removeAll { now - it.value > 8_000L }
+            val last = recentErrors[clean]
+            if (last != null && now - last < 3_500L) return
+            recentErrors[clean] = now
+        }
+        _snackbar.tryEmit(clean)
+        _toastEvents.tryEmit(ToastEvent(message = clean, isError = true))
     }
 
     fun setVertical(vertical: Vertical) {
@@ -529,7 +568,7 @@ class QuickiViewModel(
         if (repository.isApiMode) {
             viewModelScope.launch {
                 repository.loadApiStoreMenu(storeId)
-                    .onFailure { emitMessage(friendlyError(it, "Could not load store menu.")) }
+                    .onFailure { emitError(friendlyError(it, "Could not load store menu.")) }
             }
         }
         storeItemsJob = viewModelScope.launch {
@@ -578,7 +617,7 @@ class QuickiViewModel(
             _loadingSlots.value = true
             repository.fetchLockedSlots(providerId, dateKey)
                 .onSuccess { _lockedSlots.value = it }
-                .onFailure { _snackbar.tryEmit(friendlyError(it, "Could not check slots.")) }
+                .onFailure { emitError(friendlyError(it, "Could not check slots.")) }
             _loadingSlots.value = false
         }
     }
@@ -775,7 +814,7 @@ class QuickiViewModel(
                     onSuccess()
                 }
                 .onFailure { err ->
-                    emitMessage(friendlyError(err, "Coupon $clean is not valid for this cart."))
+                    emitError(friendlyError(err, "Coupon $clean is not valid for this cart."))
                 }
         }
     }
@@ -794,7 +833,7 @@ class QuickiViewModel(
         viewModelScope.launch {
             repository.claimDailyCheckIn()
                 .onSuccess { reward -> emitMessage("Claimed +$reward Quiki Coins!") }
-                .onFailure { err -> emitMessage(friendlyError(err, "Could not claim daily check-in.")) }
+                .onFailure { err -> emitError(friendlyError(err, "Could not claim daily check-in.")) }
         }
     }
 
@@ -805,7 +844,7 @@ class QuickiViewModel(
                     emitMessage("Referral applied! +$reward Quiki Coins credited!")
                     onSuccess()
                 }
-                .onFailure { err -> emitMessage(friendlyError(err, "Could not apply referral code.")) }
+                .onFailure { err -> emitError(friendlyError(err, "Could not apply referral code.")) }
         }
     }
 
@@ -858,7 +897,10 @@ class QuickiViewModel(
             _quoteLoading.value = true
             repository.createOrderQuote(currentCart, addressText, tipRupees)
                 .onSuccess { _activeQuoteState.value = it }
-                .onFailure { _activeQuoteState.value = null }
+                .onFailure { err ->
+                    _activeQuoteState.value = null
+                    emitError(friendlyError(err, "Could not fetch live bill quote."))
+                }
             _quoteLoading.value = false
         }
     }
@@ -903,7 +945,7 @@ class QuickiViewModel(
                 }
                 .onFailure { err ->
                     _isPlacingOrder.value = false
-                    emitMessage(friendlyError(err, "Could not place order."))
+                    emitError(friendlyError(err, "Could not place order."))
                 }
         }
     }
@@ -931,7 +973,7 @@ class QuickiViewModel(
                 }
                 .onFailure { err ->
                     _isPlacingOrder.value = false
-                    emitMessage(friendlyError(err, "Could not initiate online payment."))
+                    emitError(friendlyError(err, "Could not initiate online payment."))
                 }
         }
     }
@@ -948,7 +990,7 @@ class QuickiViewModel(
                         "order_track/${order.id}"
                     )
                 }
-                .onFailure { err -> emitMessage(friendlyError(err, "Could not cancel order.")) }
+                .onFailure { err -> emitError(friendlyError(err, "Could not cancel order.")) }
         }
     }
 
@@ -997,7 +1039,7 @@ class QuickiViewModel(
                 .onFailure { err ->
                     _isCreatingBooking.value = false
                     loadLockedSlots(provider.id, dateKey)
-                    emitMessage(friendlyError(err, "Could not book slot."))
+                    emitError(friendlyError(err, "Could not book slot."))
                 }
         }
     }
@@ -1022,7 +1064,7 @@ class QuickiViewModel(
                 }
                 .onFailure { err ->
                     _isCreatingBooking.value = false
-                    emitMessage(friendlyError(err, "Could not initiate booking payment."))
+                    emitError(friendlyError(err, "Could not initiate booking payment."))
                 }
         }
     }
@@ -1039,7 +1081,7 @@ class QuickiViewModel(
                         "booking_track/${booking.id}"
                     )
                 }
-                .onFailure { err -> emitMessage(friendlyError(err, "Could not cancel booking.")) }
+                .onFailure { err -> emitError(friendlyError(err, "Could not cancel booking.")) }
         }
     }
 
@@ -1067,7 +1109,7 @@ class QuickiViewModel(
                     emitMessage("Thanks for your review!")
                     onSuccess()
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not submit review.")) }
+                .onFailure { emitError(friendlyError(it, "Could not submit review.")) }
         }
     }
 
@@ -1087,7 +1129,7 @@ class QuickiViewModel(
                     emitMessage("Profile saved!")
                     onSuccess()
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not save profile.")) }
+                .onFailure { emitError(friendlyError(it, "Could not save profile.")) }
         }
     }
 
@@ -1098,7 +1140,7 @@ class QuickiViewModel(
                     emitMessage("Profile updated.")
                     onSuccess()
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not update profile.")) }
+                .onFailure { emitError(friendlyError(it, "Could not update profile.")) }
         }
     }
 
@@ -1113,36 +1155,60 @@ class QuickiViewModel(
         lat: Double? = null,
         lng: Double? = null,
         state: String = "",
+        recipientName: String = "",
+        recipientPhone: String = "",
+        onError: ((String) -> Unit)? = null,
         onSuccess: () -> Unit
     ) {
+        if (_isSavingAddress.value) return
+        _isSavingAddress.value = true
         viewModelScope.launch {
-            repository.saveAddress(addressId, label, fullAddress, landmark, city, pincode, makeDefault, lat, lng, state)
+            repository.saveAddress(
+                addressId = addressId,
+                label = label,
+                fullAddress = fullAddress,
+                landmark = landmark,
+                city = city,
+                pincode = pincode,
+                makeDefault = makeDefault,
+                lat = lat,
+                lng = lng,
+                state = state,
+                recipientName = recipientName,
+                recipientPhone = recipientPhone
+            )
                 .onSuccess {
-                    emitMessage("Address saved.")
+                    _isSavingAddress.value = false
+                    emitMessage("Location saved.")
                     onSuccess()
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not save address.")) }
+                .onFailure {
+                    _isSavingAddress.value = false
+                    val msg = friendlyError(it, "Could not save address.")
+                    emitError(msg)
+                    onError?.invoke(msg)
+                }
         }
     }
 
     fun updateActiveLocation(lat: Double?, lng: Double?, label: String, addressId: String? = null) {
         viewModelScope.launch {
             repository.updateActiveLocation(lat, lng, label, addressId)
-                .onFailure { emitMessage(friendlyError(it, "Could not check serviceability at this location.")) }
+                .onFailure { emitError(friendlyError(it, "Could not check serviceability at this location.")) }
         }
     }
 
     fun setDefaultAddress(address: Address) {
         viewModelScope.launch {
             repository.setDefaultAddress(address)
-                .onFailure { emitMessage(friendlyError(it, "Could not update default address.")) }
+                .onFailure { emitError(friendlyError(it, "Could not update default address.")) }
         }
     }
 
     fun deleteAddress(addressId: String) {
         viewModelScope.launch {
             repository.deleteAddress(addressId)
-                .onFailure { emitMessage(friendlyError(it, "Could not remove address.")) }
+                .onFailure { emitError(friendlyError(it, "Could not remove address.")) }
         }
     }
 
@@ -1150,7 +1216,7 @@ class QuickiViewModel(
         val current = (userProfile.value as? UiState.Success)?.data?.favoriteStoreIds.orEmpty()
         viewModelScope.launch {
             repository.toggleFavoriteStore(storeId, current)
-                .onFailure { emitMessage(friendlyError(it, "Could not update favourites.")) }
+                .onFailure { emitError(friendlyError(it, "Could not update favourites.")) }
         }
     }
 
@@ -1158,7 +1224,7 @@ class QuickiViewModel(
         val current = (userProfile.value as? UiState.Success)?.data?.favoriteItemKeys.orEmpty()
         viewModelScope.launch {
             repository.toggleFavoriteItem(itemKey, current)
-                .onFailure { emitMessage(friendlyError(it, "Could not update favourites.")) }
+                .onFailure { emitError(friendlyError(it, "Could not update favourites.")) }
         }
     }
 
@@ -1170,7 +1236,7 @@ class QuickiViewModel(
         viewModelScope.launch {
             repository.markAllNotificationsRead()
                 .onSuccess { emitMessage("All notifications marked as read.") }
-                .onFailure { emitMessage(friendlyError(it, "Could not mark notifications read.")) }
+                .onFailure { emitError(friendlyError(it, "Could not mark notifications read.")) }
         }
     }
 
@@ -1178,7 +1244,7 @@ class QuickiViewModel(
         viewModelScope.launch {
             repository.getOrderInvoice(orderId)
                 .onSuccess { _selectedOrderInvoice.value = it }
-                .onFailure { emitMessage(friendlyError(it, "Invoice is not ready yet for this order.")) }
+                .onFailure { emitError(friendlyError(it, "Invoice is not ready yet for this order.")) }
         }
     }
 
@@ -1190,7 +1256,7 @@ class QuickiViewModel(
         viewModelScope.launch {
             repository.getOrderContacts(orderId)
                 .onSuccess { _selectedOrderContacts.value = it }
-                .onFailure { emitMessage(friendlyError(it, "Could not load masked contact numbers.")) }
+                .onFailure { emitError(friendlyError(it, "Could not load masked contact numbers.")) }
         }
     }
 
@@ -1204,7 +1270,7 @@ class QuickiViewModel(
                 .onSuccess {
                     emitMessage(if (accept) "Substitution accepted." else "Substitution declined. Item will be removed.")
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not update substitution preference.")) }
+                .onFailure { emitError(friendlyError(it, "Could not update substitution preference.")) }
         }
     }
 
@@ -1221,7 +1287,7 @@ class QuickiViewModel(
                     emitMessage("Refund request submitted.")
                     onSuccess()
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not submit refund request.")) }
+                .onFailure { emitError(friendlyError(it, "Could not submit refund request.")) }
         }
     }
 
@@ -1237,7 +1303,7 @@ class QuickiViewModel(
                     emitMessage("Booking rescheduled to $dateKey • $slotLabel.")
                     onSuccess()
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not reschedule booking.")) }
+                .onFailure { emitError(friendlyError(it, "Could not reschedule booking.")) }
         }
     }
 
@@ -1247,7 +1313,7 @@ class QuickiViewModel(
                 .onSuccess {
                     emitMessage(if (approve) "Extra charge approved." else "Extra charge declined.")
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not respond to extra charge.")) }
+                .onFailure { emitError(friendlyError(it, "Could not respond to extra charge.")) }
         }
     }
 
@@ -1273,7 +1339,7 @@ class QuickiViewModel(
                     loadWarrantyClaims(bookingId)
                     onSuccess()
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not submit warranty claim.")) }
+                .onFailure { emitError(friendlyError(it, "Could not submit warranty claim.")) }
         }
     }
 
@@ -1296,7 +1362,7 @@ class QuickiViewModel(
                     _selectedTicketDetail.value = ticket
                     onCreated(ticket)
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not create support ticket.")) }
+                .onFailure { emitError(friendlyError(it, "Could not create support ticket.")) }
         }
     }
 
@@ -1304,7 +1370,7 @@ class QuickiViewModel(
         viewModelScope.launch {
             repository.getTicketDetail(ticketId)
                 .onSuccess { _selectedTicketDetail.value = it }
-                .onFailure { emitMessage(friendlyError(it, "Could not load ticket conversation.")) }
+                .onFailure { emitError(friendlyError(it, "Could not load ticket conversation.")) }
         }
     }
 
@@ -1319,7 +1385,7 @@ class QuickiViewModel(
                     loadTicketDetail(ticketId)
                     onSent()
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not send message.")) }
+                .onFailure { emitError(friendlyError(it, "Could not send message.")) }
         }
     }
 
@@ -1330,7 +1396,7 @@ class QuickiViewModel(
                     _selectedTicketDetail.value = it
                     emitMessage("Ticket status updated to ${it.status}.")
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not update ticket status.")) }
+                .onFailure { emitError(friendlyError(it, "Could not update ticket status.")) }
         }
     }
 
@@ -1338,7 +1404,7 @@ class QuickiViewModel(
         viewModelScope.launch {
             repository.updateNotificationPrefs(prefsToSave)
                 .onSuccess { emitMessage("Notification preferences saved.") }
-                .onFailure { emitMessage(friendlyError(it, "Could not save notification preferences.")) }
+                .onFailure { emitError(friendlyError(it, "Could not save notification preferences.")) }
         }
     }
 
@@ -1346,7 +1412,7 @@ class QuickiViewModel(
         viewModelScope.launch {
             repository.recordConsent(purpose, granted)
                 .onSuccess { emitMessage("Privacy preference updated.") }
-                .onFailure { emitMessage(friendlyError(it, "Could not update consent.")) }
+                .onFailure { emitError(friendlyError(it, "Could not update consent.")) }
         }
     }
 
@@ -1357,7 +1423,7 @@ class QuickiViewModel(
                     emitMessage("Privacy request submitted.")
                     onSuccess()
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not submit privacy request.")) }
+                .onFailure { emitError(friendlyError(it, "Could not submit privacy request.")) }
         }
     }
 
@@ -1390,7 +1456,7 @@ class QuickiViewModel(
         viewModelScope.launch {
             repository.prepareWalletTopupRazorpay(amountRupees)
                 .onSuccess { onReady(it) }
-                .onFailure { emitMessage(friendlyError(it, "Could not start wallet top-up.")) }
+                .onFailure { emitError(friendlyError(it, "Could not start wallet top-up.")) }
         }
     }
 
@@ -1405,7 +1471,7 @@ class QuickiViewModel(
             repository.verifyRazorpayPayment(pending, razorpayPaymentId, razorpayOrderId, razorpaySignature)
                 .onSuccess { onVerified() }
                 .onFailure { err ->
-                    emitMessage(friendlyError(err, "Payment verification is pending. Checking status in background."))
+                    emitError(friendlyError(err, "Payment verification is pending. Checking status in background."))
                     onVerified()
                 }
         }
@@ -1426,7 +1492,7 @@ class QuickiViewModel(
                 emitMessage("₹$amount added to Quiki Wallet!")
                 onComplete(true)
             }.onFailure {
-                emitMessage(friendlyError(it, "Could not add money to wallet."))
+                emitError(friendlyError(it, "Could not add money to wallet."))
                 onComplete(false)
             }
         }
@@ -1439,7 +1505,7 @@ class QuickiViewModel(
                     clearCart()
                     onComplete()
                 }
-                .onFailure { emitMessage(friendlyError(it, "Could not delete account data.")) }
+                .onFailure { emitError(friendlyError(it, "Could not delete account data.")) }
         }
     }
 }

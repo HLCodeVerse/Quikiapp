@@ -78,7 +78,6 @@ import com.example.data.model.Store
 import com.example.data.model.StoreItem
 import com.example.data.model.UiState
 import com.example.data.model.Vertical
-import com.example.data.seed.QuickiSeedData
 import com.example.ui.components.AddButton
 import com.example.ui.components.CategoryCircle
 import com.example.ui.components.ErrorStateView
@@ -150,11 +149,9 @@ fun FoodAppHome(
     }
     val filteredKitchens = remember(foodStores, kitchenFilter) {
         when (kitchenFilter) {
-            "FAST" -> foodStores.filter { it.etaMinutes <= 30 }.sortedBy { it.etaMinutes }
-            "RATED" -> foodStores.filter { it.rating >= 4.3 }.sortedByDescending { it.rating }
+            "FAST" -> foodStores.filter { it.etaMinutes > 0L }.sortedBy { it.etaMinutes }
+            "RATED" -> foodStores.filter { it.rating > 0.0 }.sortedByDescending { it.rating }
             "VEG" -> foodStores.filter { it.vegOnly }
-            "OFFERS" -> foodStores.filter { !it.offerBadge.isNullOrBlank() }
-            "BUDGET" -> foodStores.filter { it.costForTwo <= 350L }.sortedBy { it.costForTwo }
             else -> foodStores
         }
     }
@@ -169,9 +166,6 @@ fun FoodAppHome(
         val recommended = foodItems.filter { it.recommended }
         (if (recommended.isNotEmpty()) recommended else foodItems).take(10)
     }
-    val budgetDishes = remember(foodItems) {
-        foodItems.filter { it.price <= 199L }.sortedBy { it.price }.take(10)
-    }
     val vegFavorites = remember(allItems, pureVegOnly) {
         if (pureVegOnly) emptyList()
         else allItems
@@ -179,10 +173,6 @@ fun FoodAppHome(
             .sortedByDescending { it.recommended }
             .take(10)
     }
-    val couponsList = remember(couponsState) {
-        (couponsState as? UiState.Success)?.data.orEmpty()
-    }
-    val primaryCoupon = couponsList.firstOrNull()
     val activeFoodOrder = remember(ordersState) {
         (ordersState as? UiState.Success)?.data.orEmpty()
             .firstOrNull { safeEnum(it.status, OrderStatus.PLACED).active }
@@ -219,7 +209,7 @@ fun FoodAppHome(
             }
         }
 
-        // 1. Spotlight Offer Carousel + Pager Dots
+        // 1. DB-backed Banner Carousel + Pager Dots (no hardcoded fallback banner or images)
         item(key = "food_banners", contentType = "banners") {
             when (bannersState) {
                 is UiState.Loading -> Box(Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)) {
@@ -228,18 +218,11 @@ fun FoodAppHome(
                 else -> {
                     val rawBanners = (bannersState as? UiState.Success)?.data.orEmpty()
                     val orderedBanners = remember(rawBanners) {
-                        rawBanners.sortedByDescending { it.vertical == Vertical.FOOD.name }
+                        rawBanners
+                            .filter { it.title.isNotBlank() || !it.imageUrl.isNullOrBlank() }
+                            .sortedByDescending { it.vertical == Vertical.FOOD.name }
                     }
-                    if (orderedBanners.isEmpty()) {
-                        FoodGradientOfferCard(
-                            headline = if (primaryCoupon != null) primaryCoupon.title else "Flat ₹100 OFF",
-                            subtitle = if (primaryCoupon != null) "Use code ${primaryCoupon.code} on your order" else "Use code FIRST100 on your first order",
-                            ctaLabel = "Order Now",
-                            imageRes = R.drawable.img_onboard_biryani_bowl,
-                            onClick = onOpenDeals,
-                            modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)
-                        )
-                    } else {
+                    if (orderedBanners.isNotEmpty()) {
                         val pagerState = rememberPagerState(pageCount = { orderedBanners.size })
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             HorizontalPager(
@@ -248,11 +231,6 @@ fun FoodAppHome(
                                 pageSpacing = 12.dp
                             ) { idx ->
                                 val b = orderedBanners[idx]
-                                val artRes = when (b.vertical.uppercase()) {
-                                    "GROCERY" -> R.drawable.img_onboard_grocery_bowl
-                                    "SERVICES" -> R.drawable.img_onboard_services_kit
-                                    else -> R.drawable.img_onboard_biryani_bowl
-                                }
                                 val bgBrush = when (b.vertical.uppercase()) {
                                     "GROCERY" -> groceryGradient
                                     "SERVICES" -> servicesGradient
@@ -260,9 +238,12 @@ fun FoodAppHome(
                                 }
                                 FoodGradientOfferCard(
                                     headline = b.title,
-                                    subtitle = if (!b.couponCode.isNullOrBlank()) "${b.subtitle} · ${b.couponCode}" else b.subtitle,
-                                    ctaLabel = b.ctaLabel.ifBlank { "Order Now" },
-                                    imageRes = artRes,
+                                    subtitle = listOfNotNull(
+                                        b.subtitle.takeIf { it.isNotBlank() },
+                                        b.couponCode?.takeIf { it.isNotBlank() }
+                                    ).joinToString(" · "),
+                                    ctaLabel = b.ctaLabel,
+                                    imageRes = 0,
                                     imageUrl = b.imageUrl,
                                     brush = bgBrush,
                                     onClick = {
@@ -304,104 +285,62 @@ fun FoodAppHome(
             }
         }
 
-        // 2. Quick Feature Shortcuts Row (Offers / Under ₹199 / Saved / Top 4.3★)
-        item(key = "food_quick_shortcuts", contentType = "quick_shortcuts") {
-            Spacer(Modifier.height(14.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = QuickiSpacing.screenHorizontal),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                QuickFeatureTile(
-                    title = "Offers",
-                    icon = Icons.Filled.LocalOffer,
-                    iconTint = FoodPrimary,
-                    bgTint = FoodTint,
-                    onClick = onOpenDeals,
-                    modifier = Modifier.weight(1f),
-                    testTag = "home_quick_offers"
-                )
-                QuickFeatureTile(
-                    title = "Under ₹199",
-                    icon = Icons.Filled.Sell,
-                    iconTint = Color(0xFFB45309),
-                    bgTint = DealAmberTint,
-                    onClick = { onOpenCatalogMode(Vertical.FOOD, "BESTSELLERS") },
-                    modifier = Modifier.weight(1f),
-                    testTag = "home_quick_budget"
-                )
-                QuickFeatureTile(
-                    title = if (favoriteFoodStores.isNotEmpty()) "Saved (${favoriteFoodStores.size})" else "Saved",
-                    icon = Icons.Filled.Favorite,
-                    iconTint = accent.danger,
-                    bgTint = accent.danger.copy(alpha = 0.09f),
-                    onClick = onOpenFavorites,
-                    modifier = Modifier.weight(1f),
-                    testTag = "home_quick_saved"
-                )
-                QuickFeatureTile(
-                    title = "Top 4.3★",
-                    icon = Icons.Filled.Star,
-                    iconTint = GroceryPrimary,
-                    bgTint = GroceryTint,
-                    onClick = { kitchenFilter = if (kitchenFilter == "RATED") "ALL" else "RATED" },
-                    modifier = Modifier.weight(1f),
-                    testTag = "home_quick_top_rated"
-                )
-            }
-        }
-
-        // 3. "What's on your mind?" Full Cuisine & Category Strip (All 6 food categories + All Menus)
+        // 3. "What's on your mind?" DB-backed Cuisine & Category Strip
         item(key = "food_cats_row", contentType = "cats_row") {
-            Spacer(Modifier.height(18.dp))
-            Text(
-                text = "What's on your mind?",
-                style = MaterialTheme.typography.titleMedium,
-                color = accent.textPrimary,
-                modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)
-            )
-            Spacer(Modifier.height(10.dp))
-            val liveFoodCats = remember(categories) {
-                categories.filter { it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) }
+            val liveFoodCats = remember(categories, foodItems) {
+                val fromTable = categories.filter { it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) }
+                if (fromTable.isNotEmpty()) {
+                    fromTable
+                } else {
+                    foodItems
+                        .filter { it.category.isNotBlank() }
+                        .groupBy { it.category.trim().lowercase() }
+                        .entries
+                        .mapIndexed { idx, (slug, items) ->
+                            val first = items.first()
+                            CategoryItem(
+                                id = "item_cat_$slug",
+                                name = first.category.trim(),
+                                slug = slug,
+                                vertical = Vertical.FOOD.name,
+                                imageUrl = first.imageUrl,
+                                imageKey = first.imageKey,
+                                sortOrder = idx.toLong()
+                            )
+                        }
+                }
             }
-            val allSubs = remember { QuickiSeedData.foodSubcategories }
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (liveFoodCats.isNotEmpty()) {
+            if (liveFoodCats.isNotEmpty()) {
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    text = "What's on your mind?",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = accent.textPrimary,
+                    modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     items(liveFoodCats, key = { "live_${it.id}" }) { cat ->
                         CategoryCircle(
                             label = cat.name.take(14),
-                            imageKey = cat.imageKey ?: "food_biryani",
+                            imageKey = cat.imageKey,
+                            imageUrl = cat.imageUrl,
                             onClick = { onOpenSubcategory(Vertical.FOOD, cat.name) },
                             modifier = Modifier.testTag("home_subcat_${cat.id}")
                         )
                     }
-                } else {
-                    items(allSubs, key = { it.id }) { sub ->
-                        val shortLabel = when {
-                            sub.label.contains("Chai", ignoreCase = true) -> "Chai"
-                            sub.label.contains("Thalis", ignoreCase = true) -> "Thalis"
-                            else -> sub.label
-                        }
+                    item(key = "food_cat_more") {
                         CategoryCircle(
-                            label = shortLabel,
-                            imageKey = sub.imageKey,
-                            onClick = { onOpenSubcategory(Vertical.FOOD, sub.label) },
-                            modifier = Modifier.testTag("home_subcat_${sub.id}")
+                            label = "All Menus",
+                            imageKey = null,
+                            iconOverride = Icons.Filled.GridView,
+                            onClick = { onOpenSubcategory(Vertical.FOOD, "ALL") },
+                            modifier = Modifier.testTag("home_subcat_more")
                         )
                     }
-                }
-                item(key = "food_cat_more") {
-                    CategoryCircle(
-                        label = "All Menus",
-                        imageKey = null,
-                        iconOverride = Icons.Filled.GridView,
-                        onClick = { onOpenSubcategory(Vertical.FOOD, "ALL") },
-                        modifier = Modifier.testTag("home_subcat_more")
-                    )
                 }
             }
         }
@@ -431,25 +370,32 @@ fun FoodAppHome(
             }
         }
 
-        // 5. "Top Restaurants" + See All -> horizontal dark photo RestaurantCards
-        item(key = "header_top_restaurants", contentType = "section_header") {
-            Spacer(Modifier.height(20.dp))
-            SectionHeaderRow(
-                title = "Top Restaurants",
-                subtitle = "Curated kitchens loved around you",
-                actionLabel = "See All",
-                onAction = { onOpenCatalogMode(Vertical.FOOD, "STORES") },
-                actionTestTag = "home_top_restaurants_see_all"
-            )
-        }
-
+        // 5. "Top Restaurants" + See All -> horizontal RestaurantCards (DB only)
         when (storesState) {
-            is UiState.Loading -> item(key = "food_loading", contentType = "skeleton") { HomeLoadingSkeleton() }
-            is UiState.Error -> item(key = "food_error", contentType = "error") { ErrorStateView(storesState.message, onRetry) }
+            is UiState.Loading -> item(key = "food_loading", contentType = "skeleton") {
+                Spacer(Modifier.height(16.dp))
+                HomeLoadingSkeleton()
+            }
+            is UiState.Error -> item(key = "food_error", contentType = "error") {
+                Spacer(Modifier.height(16.dp))
+                ErrorStateView(storesState.message, onRetry)
+            }
             is UiState.Success -> {
                 if (foodStores.isEmpty()) {
-                    item(key = "food_seed", contentType = "seed") { SeedPromptCard(isSeeding = isSeeding, onSeedDemo = onSeedDemo) }
+                    item(key = "food_seed", contentType = "seed") {
+                        Spacer(Modifier.height(16.dp))
+                        SeedPromptCard(isSeeding = isSeeding, onSeedDemo = onSeedDemo)
+                    }
                 } else {
+                    item(key = "header_top_restaurants", contentType = "section_header") {
+                        Spacer(Modifier.height(20.dp))
+                        SectionHeaderRow(
+                            title = "Restaurants",
+                            actionLabel = "See All",
+                            onAction = { onOpenCatalogMode(Vertical.FOOD, "STORES") },
+                            actionTestTag = "home_top_restaurants_see_all"
+                        )
+                    }
                     item(key = "food_top_carousel", contentType = "store_carousel") {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
@@ -467,7 +413,7 @@ fun FoodAppHome(
                                     imageUrl = store.imageUrl,
                                     rating = store.rating,
                                     ratingCountLabel = ratingCountStr,
-                                    etaLabel = "${store.etaMinutes} min",
+                                    etaLabel = if (store.etaMinutes > 0L) "${store.etaMinutes} min" else "",
                                     isFavorite = store.id in favStores,
                                     offerBadge = store.offerBadge,
                                     subtitle = store.cuisineOrCategory,
@@ -490,8 +436,7 @@ fun FoodAppHome(
             item(key = "food_popular_dishes", contentType = "dish_carousel") {
                 Spacer(Modifier.height(20.dp))
                 SectionHeaderRow(
-                    title = "Popular Dishes",
-                    subtitle = "Most ordered plates today",
+                    title = "Dishes",
                     actionLabel = "See All",
                     onAction = { onOpenCatalogMode(Vertical.FOOD, "BESTSELLERS") }
                 )
@@ -540,20 +485,19 @@ fun FoodAppHome(
             }
         }
 
-        // 8. "Fast Delivery" quickest kitchens carousel
-        if (fastestStores.isNotEmpty()) {
+        // 8. "Fast Delivery" quickest kitchens carousel (only when stores have real ETA)
+        if (fastestStores.any { it.etaMinutes > 0L }) {
             item(key = "section_fast_delivery", contentType = "fast_delivery") {
                 Spacer(Modifier.height(20.dp))
                 SectionHeaderRow(
                     title = "Fast Delivery",
-                    subtitle = "Hot meals at your door in ~25 mins",
                     icon = Icons.Filled.Bolt
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(fastestStores, key = { "fast_${it.id}" }, contentType = { "fast_card" }) { store ->
+                    items(fastestStores.filter { it.etaMinutes > 0L }, key = { "fast_${it.id}" }, contentType = { "fast_card" }) { store ->
                         FastDeliveryStoreCard(
                             store = store,
                             onClick = { onOpenStore(store) }
@@ -563,69 +507,12 @@ fun FoodAppHome(
             }
         }
 
-        // 9. "Value Picks Under ₹199" horizontal dish cards
-        if (budgetDishes.isNotEmpty()) {
-            item(key = "section_budget_picks", contentType = "dish_carousel") {
-                Spacer(Modifier.height(20.dp))
-                SectionHeaderRow(
-                    title = "Pocket Friendly Under ₹199",
-                    subtitle = "Satisfying meals without breaking the bank",
-                    actionLabel = "See All",
-                    onAction = { onOpenCatalogMode(Vertical.FOOD, "BESTSELLERS") }
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(budgetDishes, key = { "budget_${it.storeId}_${it.id}" }, contentType = { "dish_card" }) { item ->
-                        val store = storeMap[item.storeId]
-                        val qty = cartQtyByItemId[item.id] ?: 0
-                        PopularDishPhotoCard(
-                            item = item,
-                            storeName = store?.name.orEmpty(),
-                            qtyInCart = qty,
-                            onOpenDetail = { if (store != null) onOpenItemDetail(store, item) },
-                            onAdd = {
-                                if (store != null) {
-                                    if (item.addOns.isNotEmpty()) onOpenItemDetail(store, item)
-                                    else onAddItem(store, item, emptyList(), 1)
-                                }
-                            },
-                            onDecrement = { onDecrementItem(item.id) }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 10. "Deals For You" Coupons Strip
-        if (couponsList.isNotEmpty()) {
-            item(key = "section_coupons_strip", contentType = "coupons_strip") {
-                Spacer(Modifier.height(20.dp))
-                SectionHeaderRow(
-                    title = "Deals For You",
-                    actionLabel = "All Offers",
-                    icon = Icons.Filled.LocalOffer,
-                    onAction = onOpenDeals
-                )
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(couponsList, key = { "cpn_${it.code}" }, contentType = { "coupon_chip" }) { cpn ->
-                        HomeCouponMiniCard(coupon = cpn, onClick = onOpenDeals)
-                    }
-                }
-            }
-        }
-
-        // 11. "Pure Veg Favorites" horizontal dish cards
+        // 9. "Pure Veg Favorites" horizontal dish cards (DB only)
         if (vegFavorites.isNotEmpty()) {
             item(key = "section_veg_favorites", contentType = "dish_carousel") {
                 Spacer(Modifier.height(20.dp))
                 SectionHeaderRow(
-                    title = "Pure Veg Favorites",
-                    subtitle = "100% vegetarian delights",
+                    title = "Vegetarian",
                     icon = Icons.Filled.Eco,
                     iconTint = accent.success
                 )
@@ -679,11 +566,9 @@ fun FoodAppHome(
                 Spacer(Modifier.height(8.dp))
                 val filters = listOf(
                     "ALL" to "All",
-                    "FAST" to "Under 30m",
-                    "RATED" to "Top 4.3★",
-                    "VEG" to "Pure Veg",
-                    "OFFERS" to "Great Offers",
-                    "BUDGET" to "Pocket Friendly"
+                    "FAST" to "Fastest",
+                    "RATED" to "Top Rated",
+                    "VEG" to "Pure Veg"
                 )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
@@ -968,7 +853,7 @@ private fun OrderAgainCard(
             ) {
                 if (!store.imageUrl.isNullOrBlank() || photoRes != null) {
                     QuickiShowcaseImage(
-                        drawableRes = photoRes ?: R.drawable.img_food_showcase,
+                        drawableRes = photoRes ?: 0,
                         imageUrl = store.imageUrl,
                         contentDescription = store.name,
                         contentScale = ContentScale.Crop,
@@ -1027,7 +912,7 @@ private fun FastDeliveryStoreCard(
             ) {
                 if (!store.imageUrl.isNullOrBlank() || photoRes != null) {
                     QuickiShowcaseImage(
-                        drawableRes = photoRes ?: R.drawable.img_food_showcase,
+                        drawableRes = photoRes ?: 0,
                         imageUrl = store.imageUrl,
                         contentDescription = store.name,
                         contentScale = ContentScale.Crop,
@@ -1153,7 +1038,7 @@ private fun NearbyKitchenListRow(
             ) {
                 if (!store.imageUrl.isNullOrBlank() || photoRes != null) {
                     QuickiShowcaseImage(
-                        drawableRes = photoRes ?: R.drawable.img_food_showcase,
+                        drawableRes = photoRes ?: 0,
                         imageUrl = store.imageUrl,
                         contentDescription = store.name,
                         contentScale = ContentScale.Crop,
@@ -1209,44 +1094,56 @@ private fun NearbyKitchenListRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Star,
-                        contentDescription = null,
-                        tint = accent.success,
-                        modifier = Modifier.size(14.dp)
-                    )
+                if (store.rating > 0.0 || store.etaMinutes > 0L || store.distanceKm > 0.0) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (store.rating > 0.0) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                tint = accent.success,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = if (reviewLabel.isNotBlank()) "${String.format("%.1f", store.rating)} ($reviewLabel)"
+                                else String.format("%.1f", store.rating),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textPrimary
+                            )
+                        }
+                        val etaParts = listOfNotNull(
+                            store.etaMinutes.takeIf { it > 0L }?.let { "$it min" },
+                            store.distanceKm.takeIf { it > 0.0 }?.let { "${String.format("%.1f", it)} km" }
+                        ).joinToString(" · ")
+                        if (etaParts.isNotBlank()) {
+                            if (store.rating > 0.0) Text("·", color = accent.textMuted)
+                            Icon(
+                                imageVector = Icons.Filled.AccessTime,
+                                contentDescription = null,
+                                tint = accent.textMuted,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = etaParts,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent.textMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+                if (store.costForTwo > 0L) {
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = if (reviewLabel.isNotBlank()) "${String.format("%.1f", store.rating)} ($reviewLabel)"
-                        else String.format("%.1f", store.rating),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = accent.textPrimary
-                    )
-                    Text("·", color = accent.textMuted)
-                    Icon(
-                        imageVector = Icons.Filled.AccessTime,
-                        contentDescription = null,
-                        tint = accent.textMuted,
-                        modifier = Modifier.size(13.dp)
-                    )
-                    Text(
-                        text = "${store.etaMinutes} min · ${String.format("%.1f", store.distanceKm)} km",
+                        text = "${formatRupees(store.costForTwo)} for two",
                         style = MaterialTheme.typography.labelSmall,
-                        color = accent.textMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        color = accent.textMuted
                     )
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "${formatRupees(store.costForTwo)} for two",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accent.textMuted
-                )
             }
             IconButton(
                 onClick = onToggleFavorite,
@@ -1287,26 +1184,29 @@ private fun FoodGradientOfferCard(
             .clickable(onClick = onClick)
             .testTag("food_showcase_card")
     ) {
-        Surface(
-            shape = CircleShape,
-            color = Color.White,
-            shadowElevation = 6.dp,
-            modifier = Modifier
-                .size(160.dp)
-                .align(Alignment.CenterEnd)
-                .offset(x = 34.dp, y = 4.dp)
-        ) {
-            QuickiShowcaseImage(
-                drawableRes = imageRes,
-                imageUrl = imageUrl,
-                contentDescription = headline,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+        val hasBannerImage = !imageUrl.isNullOrBlank() || imageRes != 0
+        if (hasBannerImage) {
+            Surface(
+                shape = CircleShape,
+                color = Color.White,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .size(160.dp)
+                    .align(Alignment.CenterEnd)
+                    .offset(x = 34.dp, y = 4.dp)
+            ) {
+                QuickiShowcaseImage(
+                    drawableRes = imageRes,
+                    imageUrl = imageUrl,
+                    contentDescription = headline,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
         Column(
             modifier = Modifier
-                .fillMaxWidth(0.64f)
+                .fillMaxWidth(if (hasBannerImage) 0.64f else 1f)
                 .fillMaxSize()
                 .padding(18.dp),
             verticalArrangement = Arrangement.SpaceBetween
@@ -1319,35 +1219,39 @@ private fun FoodGradientOfferCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.90f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(QuickiRadius.pill),
-                color = Color.White
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
+                if (subtitle.isNotBlank()) {
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        text = ctaLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = FoodPrimary
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.90f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = null,
-                        tint = FoodPrimary,
-                        modifier = Modifier.size(13.dp)
-                    )
+                }
+            }
+            if (ctaLabel.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(QuickiRadius.pill),
+                    color = Color.White
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = ctaLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = FoodPrimary
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = FoodPrimary,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                 }
             }
         }
@@ -1389,7 +1293,7 @@ private fun PopularDishPhotoCard(
             ) {
                 if (!item.imageUrl.isNullOrBlank() || photoRes != null) {
                     QuickiShowcaseImage(
-                        drawableRes = photoRes ?: R.drawable.img_food_showcase,
+                        drawableRes = photoRes ?: 0,
                         imageUrl = item.imageUrl,
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,

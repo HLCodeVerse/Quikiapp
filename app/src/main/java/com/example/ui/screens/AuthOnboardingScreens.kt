@@ -106,6 +106,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import android.widget.Toast
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -727,11 +731,15 @@ fun MobileOtpSignInScreen(
     onAuthSuccess: suspend (result: OtpVerifyResult, phone: String) -> Unit = { _, _ -> },
     onMobileVerified: (suspend (phone: String, name: String) -> Unit)? = null
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val phoneFocusRequester = remember { FocusRequester() }
     val otpFocusRequester = remember { FocusRequester() }
+    val isServerWaking by (apiClient?.serverWaking?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(false) })
 
     var isLoading by remember { mutableStateOf(false) }
+    var loadingMessage by remember { mutableStateOf("Connecting to server...") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var step by remember { mutableStateOf(MobileAuthStep.ENTER_PHONE) }
     var mobileNumber by remember { mutableStateOf("") }
@@ -744,6 +752,16 @@ fun MobileOtpSignInScreen(
     var resentBanner by remember { mutableStateOf(false) }
 
     val isPhoneValid = mobileNumber.length == 10
+
+    // Silently wake up backend container while user enters phone number
+    LaunchedEffect(apiClient) {
+        apiClient?.warmUpServer()
+    }
+
+    fun showError(msg: String) {
+        errorMessage = msg
+        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+    }
 
     BackHandler(enabled = step == MobileAuthStep.VERIFY_OTP && !isLoading) {
         step = MobileAuthStep.ENTER_PHONE
@@ -789,7 +807,7 @@ fun MobileOtpSignInScreen(
     fun startSendOtp(isResend: Boolean = false) {
         if (isLoading) return
         if (mobileNumber.length != 10) {
-            errorMessage = "Please enter a valid 10-digit mobile number."
+            showError("Please enter a valid 10-digit mobile number.")
             return
         }
         val client = apiClient
@@ -802,6 +820,7 @@ fun MobileOtpSignInScreen(
             return
         }
         errorMessage = null
+        loadingMessage = if (isResend) "Resending OTP..." else "Sending OTP... Please wait"
         isLoading = true
         scope.launch {
             runCatching { requestOtpFromServer() }
@@ -822,8 +841,9 @@ fun MobileOtpSignInScreen(
                 }
                 .onFailure { err ->
                     isLoading = false
-                    errorMessage = if (err is QuickiApiException) err.toUserFriendlyMessage()
+                    val msg = if (err is QuickiApiException) err.toUserFriendlyMessage()
                     else err.message ?: "Unable to send OTP right now. Please try again."
+                    showError(msg)
                 }
         }
     }
@@ -833,6 +853,7 @@ fun MobileOtpSignInScreen(
         val client = apiClient
         if (client == null && onMobileVerified != null) {
             errorMessage = null
+            loadingMessage = "Signing in..."
             isLoading = true
             scope.launch {
                 onMobileVerified(mobileNumber, fullName.trim())
@@ -842,14 +863,15 @@ fun MobileOtpSignInScreen(
         }
         val otpId = otpSendResult?.otpId.orEmpty()
         if (client == null || otpId.isBlank()) {
-            errorMessage = "Session expired. Please request a new OTP."
+            showError("Session expired. Please request a new OTP.")
             return
         }
         if (isSignupFlow && fullName.trim().length < 2) {
-            errorMessage = "Please enter your full name to create your account."
+            showError("Please enter your full name to create your account.")
             return
         }
         errorMessage = null
+        loadingMessage = "Verifying code & signing you in..."
         isLoading = true
         scope.launch {
             runCatching {
@@ -863,7 +885,7 @@ fun MobileOtpSignInScreen(
             }.onSuccess { verifyResult ->
                 if (verifyResult.accessToken.isBlank()) {
                     isLoading = false
-                    errorMessage = "Verification incomplete. Please try again."
+                    showError("Verification incomplete. Please try again.")
                 } else {
                     onAuthSuccess(verifyResult, mobileNumber)
                     onMobileVerified?.invoke(mobileNumber, verifyResult.user.name)
@@ -871,8 +893,9 @@ fun MobileOtpSignInScreen(
                 }
             }.onFailure { err ->
                 isLoading = false
-                errorMessage = if (err is QuickiApiException) err.toUserFriendlyMessage()
+                val msg = if (err is QuickiApiException) err.toUserFriendlyMessage()
                 else err.message ?: "Invalid or expired OTP. Please try again."
+                showError(msg)
             }
         }
     }
@@ -1228,6 +1251,31 @@ fun MobileOtpSignInScreen(
                                         }
                                     }
 
+                                    AnimatedVisibility(visible = isLoading) {
+                                        Surface(
+                                            color = FoodTint,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    color = FoodPrimary,
+                                                    strokeWidth = 2.2.dp,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = if (isServerWaking) "Waking up server & retrying..." else loadingMessage,
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = FoodPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+
                                     PrimaryButton(
                                         text = if (isLoading) "Sending OTP..." else stringResource(R.string.auth_send_otp),
                                         onClick = { startSendOtp(isResend = false) },
@@ -1450,6 +1498,31 @@ fun MobileOtpSignInScreen(
                                                         color = FoodPrimary
                                                     )
                                                 }
+                                            }
+                                        }
+                                    }
+
+                                    AnimatedVisibility(visible = isLoading) {
+                                        Surface(
+                                            color = FoodTint,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    color = FoodPrimary,
+                                                    strokeWidth = 2.2.dp,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = if (isServerWaking) "Waking up server & retrying..." else loadingMessage,
+                                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = FoodPrimary
+                                                )
                                             }
                                         }
                                     }

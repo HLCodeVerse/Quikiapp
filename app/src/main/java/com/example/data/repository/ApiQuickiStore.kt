@@ -45,7 +45,7 @@ import com.example.data.remote.QuickiWebSocketClient
 import com.example.data.remote.QuoteResult
 import com.example.data.remote.ServiceSlotOption
 import com.example.data.remote.TrackingSnapshotDto
-import com.example.data.seed.ServicePackage
+import com.example.data.model.ServicePackage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,8 +55,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
@@ -112,9 +115,51 @@ class ApiQuickiStore(
     private val _consents = MutableStateFlow<List<ConsentRecord>>(emptyList())
     private val _privacyRequests = MutableStateFlow<List<PrivacyRequestDto>>(emptyList())
     private val _serviceabilityWarning = MutableStateFlow<String?>(null)
+    private val _errors = MutableSharedFlow<String>(extraBufferCapacity = 24)
+    private val recentErrors = mutableMapOf<String, Long>()
 
     val packages: StateFlow<List<ServicePackage>> = _packages.asStateFlow()
     val serviceabilityWarning: StateFlow<String?> = _serviceabilityWarning.asStateFlow()
+    val errors: SharedFlow<String> = _errors.asSharedFlow()
+
+    private fun reportError(label: String, error: Throwable) {
+        if (error is CancellationException) return
+        val detail = (error as? QuickiApiException)?.toUserFriendlyMessage()
+            ?: error.message?.takeIf { it.isNotBlank() }
+            ?: "Something went wrong."
+        val formatted = if (detail.startsWith(label, ignoreCase = true) ||
+            detail.contains("timed out", ignoreCase = true) ||
+            detail.contains("internet", ignoreCase = true) ||
+            detail.contains("session expired", ignoreCase = true) ||
+            detail.contains("starting up", ignoreCase = true)
+        ) detail else "$label: $detail"
+        val now = System.currentTimeMillis()
+        synchronized(recentErrors) {
+            recentErrors.entries.removeAll { now - it.value > 8_000L }
+            val last = recentErrors[formatted]
+            if (last != null && now - last < 4_000L) return
+            recentErrors[formatted] = now
+        }
+        _errors.tryEmit(formatted)
+    }
+
+    private inline fun <T> fetchOrCapture(
+        label: String,
+        errorsList: MutableList<Pair<String, Throwable>>,
+        block: () -> T
+    ): T? = try {
+        block()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        synchronized(errorsList) { errorsList.add(label to t) }
+        null
+    }
+
+    private fun reportFirstError(errorsList: List<Pair<String, Throwable>>) {
+        val first = synchronized(errorsList) { errorsList.firstOrNull() } ?: return
+        reportError(first.first, first.second)
+    }
 
     private var activeCartId: String? = null
     private var orderTrackingJob: Job? = null
@@ -149,20 +194,21 @@ class ApiQuickiStore(
     fun observePrivacyRequests(): Flow<List<PrivacyRequestDto>> = _privacyRequests.asStateFlow()
 
     suspend fun bootstrap(): Result<Unit> = runApiCall {
-        val cfgJob = scope.async { runCatching { api.getConfig() }.getOrNull() }
-        val meJob = scope.async { runCatching { api.getMe() }.getOrNull() }
-        val addrJob = scope.async { runCatching { api.getAddresses() }.getOrNull() }
-        val favJob = scope.async { runCatching { api.getFavorites() }.getOrNull() }
-        val walletJob = scope.async { runCatching { api.getWalletBalances() }.getOrNull() }
-        val ledgerJob = scope.async { runCatching { api.getWalletLedger() }.getOrNull() }
-        val refJob = scope.async { runCatching { api.getReferralsSummary() }.getOrNull() }
-        val ordersJob = scope.async { runCatching { api.getOrders() }.getOrNull() }
-        val bookingsJob = scope.async { runCatching { api.getBookings() }.getOrNull() }
-        val notifsJob = scope.async { runCatching { api.getNotifications() }.getOrNull() }
-        val refundsJob = scope.async { runCatching { api.getRefunds() }.getOrNull() }
-        val ticketsJob = scope.async { runCatching { api.getTickets() }.getOrNull() }
-        val consentsJob = scope.async { runCatching { api.getConsents() }.getOrNull() }
-        val privacyJob = scope.async { runCatching { api.getPrivacyRequests() }.getOrNull() }
+        val failures = mutableListOf<Pair<String, Throwable>>()
+        val cfgJob = scope.async { fetchOrCapture("Could not load app config", failures) { api.getConfig() } }
+        val meJob = scope.async { fetchOrCapture("Could not load profile", failures) { api.getMe() } }
+        val addrJob = scope.async { fetchOrCapture("Could not load addresses", failures) { api.getAddresses() } }
+        val favJob = scope.async { fetchOrCapture("Could not load favorites", failures) { api.getFavorites() } }
+        val walletJob = scope.async { fetchOrCapture("Could not load wallet", failures) { api.getWalletBalances() } }
+        val ledgerJob = scope.async { fetchOrCapture("Could not load wallet history", failures) { api.getWalletLedger() } }
+        val refJob = scope.async { fetchOrCapture("Could not load referrals", failures) { api.getReferralsSummary() } }
+        val ordersJob = scope.async { fetchOrCapture("Could not load orders", failures) { api.getOrders() } }
+        val bookingsJob = scope.async { fetchOrCapture("Could not load bookings", failures) { api.getBookings() } }
+        val notifsJob = scope.async { fetchOrCapture("Could not load notifications", failures) { api.getNotifications() } }
+        val refundsJob = scope.async { fetchOrCapture("Could not load refunds", failures) { api.getRefunds() } }
+        val ticketsJob = scope.async { fetchOrCapture("Could not load support tickets", failures) { api.getTickets() } }
+        val consentsJob = scope.async { fetchOrCapture("Could not load consents", failures) { api.getConsents() } }
+        val privacyJob = scope.async { fetchOrCapture("Could not load privacy requests", failures) { api.getPrivacyRequests() } }
 
         cfgJob.await()?.let { _config.value = it }
 
@@ -218,6 +264,7 @@ class ApiQuickiStore(
         privacyJob.await()?.let { _privacyRequests.value = it }
 
         refreshDiscovery().getOrThrow()
+        reportFirstError(failures)
         syncDeviceTokenIfAvailable()
         startNotificationsRealtime()
     }
@@ -228,22 +275,25 @@ class ApiQuickiStore(
         val lat = loc.lat ?: defAddr?.lat
         val lng = loc.lng ?: defAddr?.lng
         val addressId = loc.addressId ?: defAddr?.id?.takeIf { it.isNotBlank() }
+        val failures = mutableListOf<Pair<String, Throwable>>()
 
         coroutineScope {
-            val homeJob = async { runCatching { api.getHome(lat, lng, addressId) }.getOrNull() }
-            val storesJob = async { runCatching { api.getStores(lat, lng, addressId) }.getOrNull() }
-            val provJob = async { runCatching { api.getProviders(lat, lng, addressId) }.getOrNull() }
-            val pkgJob = async { runCatching { api.getPackages(lat, lng, addressId) }.getOrNull() }
-            val bannerJob = async { runCatching { api.getBanners(lat, lng, addressId) }.getOrNull() }
-            val catJob = async { runCatching { api.getCategories(lat, lng, addressId) }.getOrNull() }
-            val couponJob = async { runCatching { api.getCoupons(lat, lng, addressId) }.getOrNull() }
+            val homeJob = async { fetchOrCapture("Could not load home feed", failures) { api.getHome(lat, lng, addressId) } }
+            val storesJob = async { fetchOrCapture("Could not load stores", failures) { api.getStores(lat, lng, addressId) } }
+            val provJob = async { fetchOrCapture("Could not load service providers", failures) { api.getProviders(lat, lng, addressId) } }
+            val pkgJob = async { fetchOrCapture("Could not load service packages", failures) { api.getPackages(lat, lng, addressId) } }
+            val bannerJob = async { fetchOrCapture("Could not load banners", failures) { api.getBanners(lat, lng, addressId) } }
+            val catJob = async { fetchOrCapture("Could not load categories", failures) { api.getCategories(lat, lng, addressId) } }
+            val couponJob = async { fetchOrCapture("Could not load coupons", failures) { api.getCoupons(lat, lng, addressId) } }
 
             val home = homeJob.await()
             val stores = (storesJob.await().orEmpty().ifEmpty { home?.stores.orEmpty() }).distinctBy { it.id }
             val packages = (pkgJob.await().orEmpty().ifEmpty { home?.packages.orEmpty() }).distinctBy { it.id }
             val rawProviders = (provJob.await().orEmpty().ifEmpty { home?.providers.orEmpty() }).distinctBy { it.id }
             val providers = ApiJsonMapper.backfillProvidersFromPackages(rawProviders, packages)
-            val banners = (bannerJob.await().orEmpty().ifEmpty { home?.banners.orEmpty() }).sortedBy { it.sortOrder }
+            val banners = (bannerJob.await().orEmpty().ifEmpty { home?.banners.orEmpty() })
+                .filter { it.title.isNotBlank() || !it.imageUrl.isNullOrBlank() }
+                .sortedBy { it.sortOrder }
             val categories = (catJob.await().orEmpty().ifEmpty { home?.categories.orEmpty() })
                 .distinctBy { it.id }
                 .sortedBy { it.sortOrder }
@@ -269,7 +319,7 @@ class ApiQuickiStore(
             if (categories.isNotEmpty() || home != null) {
                 _categories.value = categories
             }
-            if (coupons != null && coupons.isNotEmpty()) {
+            if (coupons != null) {
                 _coupons.value = coupons.distinctBy { it.code.uppercase() }
             }
             _serviceabilityWarning.value = if (home?.serviceable == false) {
@@ -277,18 +327,20 @@ class ApiQuickiStore(
             } else {
                 null
             }
+            reportFirstError(failures)
         }
     }
 
     suspend fun refreshAccountOrdersAndWallet() {
+        val failures = mutableListOf<Pair<String, Throwable>>()
         coroutineScope {
-            val ordersJob = async { runCatching { api.getOrders() }.getOrNull() }
-            val bookingsJob = async { runCatching { api.getBookings() }.getOrNull() }
-            val walletJob = async { runCatching { api.getWalletBalances() }.getOrNull() }
-            val ledgerJob = async { runCatching { api.getWalletLedger() }.getOrNull() }
-            val notifsJob = async { runCatching { api.getNotifications() }.getOrNull() }
-            val meJob = async { runCatching { api.getMe() }.getOrNull() }
-            val refJob = async { runCatching { api.getReferralsSummary() }.getOrNull() }
+            val ordersJob = async { fetchOrCapture("Could not refresh orders", failures) { api.getOrders() } }
+            val bookingsJob = async { fetchOrCapture("Could not refresh bookings", failures) { api.getBookings() } }
+            val walletJob = async { fetchOrCapture("Could not refresh wallet", failures) { api.getWalletBalances() } }
+            val ledgerJob = async { fetchOrCapture("Could not refresh wallet history", failures) { api.getWalletLedger() } }
+            val notifsJob = async { fetchOrCapture("Could not refresh notifications", failures) { api.getNotifications() } }
+            val meJob = async { fetchOrCapture("Could not refresh profile", failures) { api.getMe() } }
+            val refJob = async { fetchOrCapture("Could not refresh referrals", failures) { api.getReferralsSummary() } }
 
             ordersJob.await()?.let { _orders.value = it }
             bookingsJob.await()?.let { _bookings.value = it }
@@ -320,6 +372,7 @@ class ApiQuickiStore(
                     )
                 }
             }
+            reportFirstError(failures)
         }
     }
 
@@ -454,11 +507,15 @@ class ApiQuickiStore(
         makeDefault: Boolean,
         lat: Double? = null,
         lng: Double? = null,
-        state: String = ""
+        state: String = "",
+        recipientName: String = "",
+        recipientPhone: String = ""
     ): Result<Unit> = runApiCall {
         val cleanAddr = fullAddress.trim()
         val cleanCity = city.trim()
         val cleanPin = pincode.filter(Char::isDigit).take(6)
+        val cleanRecipientName = recipientName.trim().take(80)
+        val cleanRecipientPhone = recipientPhone.filter(Char::isDigit).takeLast(10)
         require(cleanAddr.length >= 3) { "Enter at least 3 characters for street / flat address." }
         require(cleanCity.length >= 2) { "Enter a valid city or town." }
         require(Regex("^[1-9][0-9]{5}$").matches(cleanPin)) { "Enter a valid 6-digit Indian PIN code." }
@@ -481,10 +538,15 @@ class ApiQuickiStore(
         }
         val finalLat = resolvedLat ?: loc.lat ?: 12.9716
         val finalLng = resolvedLng ?: loc.lng ?: 77.5946
+        val fallbackPhone = cleanRecipientPhone.ifBlank {
+            _profile.value?.phone?.filter(Char::isDigit)?.takeLast(10).orEmpty()
+        }
 
         val draft = Address(
             id = addressId.orEmpty(),
             label = label.ifBlank { "Home" },
+            recipientName = cleanRecipientName,
+            recipientPhone = fallbackPhone,
             fullAddress = cleanAddr,
             landmark = landmark.trim().takeIf { it.isNotBlank() },
             city = cleanCity,
@@ -494,24 +556,46 @@ class ApiQuickiStore(
             lat = finalLat,
             lng = finalLng
         )
-        val saved = if (addressId.isNullOrBlank()) {
+        val savedRaw = if (addressId.isNullOrBlank()) {
             api.createAddress(draft)
         } else {
             api.updateAddress(draft)
         }
-        val refreshed = runCatching { api.getAddresses() }.getOrElse {
+        // Preserve recipientName/coords locally in case an older backend projection omits them
+        val saved = savedRaw.copy(
+            recipientName = savedRaw.recipientName.ifBlank { cleanRecipientName },
+            recipientPhone = savedRaw.recipientPhone.ifBlank { fallbackPhone },
+            lat = savedRaw.lat ?: finalLat,
+            lng = savedRaw.lng ?: finalLng
+        )
+        val refreshed = runCatching { api.getAddresses() }.map { list ->
+            list.map { item ->
+                if (item.id == saved.id) {
+                    item.copy(
+                        recipientName = item.recipientName.ifBlank { saved.recipientName },
+                        recipientPhone = item.recipientPhone.ifBlank { saved.recipientPhone },
+                        lat = item.lat ?: saved.lat,
+                        lng = item.lng ?: saved.lng
+                    )
+                } else item
+            }
+        }.getOrElse {
             (_addresses.value.filterNot { it.id == saved.id } + saved)
         }
         _addresses.value = refreshed
         if (makeDefault || saved.defaultAddress || refreshed.size == 1) {
             prefs.saveActiveLocation(saved.lat ?: finalLat, saved.lng ?: finalLng, saved.id, saved.label)
+            prefs.setLocationConfirmed(true)
             _profile.update {
                 it?.copy(
                     defaultAddressId = saved.id,
                     defaultAddressText = saved.formattedLine
                 )
             }
-            refreshDiscovery()
+            // Refresh discovery without failing the address save itself
+            scope.launch {
+                refreshDiscovery().onFailure { reportError("Saved address, but could not refresh nearby stores", it) }
+            }
         }
     }
 
@@ -539,7 +623,9 @@ class ApiQuickiStore(
             makeDefault = true,
             lat = address.lat,
             lng = address.lng,
-            state = address.state
+            state = address.state,
+            recipientName = address.recipientName,
+            recipientPhone = address.recipientPhone
         )
 
     suspend fun updateActiveLocation(lat: Double?, lng: Double?, label: String, addressId: String? = null): Result<Unit> {
@@ -617,11 +703,18 @@ class ApiQuickiStore(
         val storeId = cart.storeId ?: throw IllegalArgumentException("Your cart is empty.")
         require(cart.items.isNotEmpty()) { "Add at least one item to place an order." }
         val activeAddress = resolveActiveAddress(addressText)
+            ?: throw IllegalArgumentException("Please add your delivery address before placing the order.")
+        require(activeAddress.id.isNotBlank()) { "Please save your delivery address before placing the order." }
+        val missing = activeAddress.missingCheckoutFields
+        require(missing.isEmpty()) { "Complete delivery details first: ${missing.joinToString(", ")}." }
         val loc = prefs.getActiveLocationSnapshot()
-        val lat = activeAddress?.lat ?: loc.lat
-        val lng = activeAddress?.lng ?: loc.lng
+        val lat = activeAddress.lat ?: loc.lat
+            ?: throw IllegalArgumentException("Please pin your exact location on the map.")
+        val lng = activeAddress.lng ?: loc.lng
+            ?: throw IllegalArgumentException("Please pin your exact location on the map.")
         val tipPaise = ApiJsonMapper.rupeesToPaise(tipRupees.coerceAtLeast(0).toLong())
-        val serverCartId = runCatching { api.syncServerCart(storeId, cart.items) }.getOrNull() ?: activeCartId
+        val serverCartId = api.syncServerCart(storeId, cart.items)
+            ?: throw QuickiApiException(500, "CART_SYNC_FAILED", "Could not sync your cart with the server. Please try again.")
         activeCartId = serverCartId
         val quoteId = runCatching {
             api.createQuote(
@@ -664,11 +757,19 @@ class ApiQuickiStore(
         val storeId = cart.storeId ?: throw IllegalArgumentException("Your cart is empty.")
         require(cart.items.isNotEmpty()) { "Add at least one item to place an order." }
         val activeAddress = resolveActiveAddress(addressText)
+            ?: throw IllegalArgumentException("Please add your delivery address before paying.")
+        require(activeAddress.id.isNotBlank()) { "Please save your delivery address before paying." }
+        val missing = activeAddress.missingCheckoutFields
+        require(missing.isEmpty()) { "Complete delivery details first: ${missing.joinToString(", ")}." }
         val loc = prefs.getActiveLocationSnapshot()
-        val lat = activeAddress?.lat ?: loc.lat
-        val lng = activeAddress?.lng ?: loc.lng
+        val lat = activeAddress.lat ?: loc.lat
+            ?: throw IllegalArgumentException("Please pin your exact location on the map.")
+        val lng = activeAddress.lng ?: loc.lng
+            ?: throw IllegalArgumentException("Please pin your exact location on the map.")
         val tipPaise = ApiJsonMapper.rupeesToPaise(tipRupees.coerceAtLeast(0).toLong())
-        val serverCartId = runCatching { api.syncServerCart(storeId, cart.items) }.getOrNull() ?: activeCartId
+        val serverCartId = api.syncServerCart(storeId, cart.items)
+            ?: throw QuickiApiException(500, "CART_SYNC_FAILED", "Could not sync your cart with the server. Please try again.")
+        activeCartId = serverCartId
         val (order, totalPaise) = api.placeOrder(
             storeId = storeId,
             cartId = serverCartId,
@@ -811,15 +912,17 @@ class ApiQuickiStore(
     }
 
     suspend fun refreshSupportAndPrivacy() {
+        val failures = mutableListOf<Pair<String, Throwable>>()
         coroutineScope {
-            val refundsJob = async { runCatching { api.getRefunds() }.getOrNull() }
-            val ticketsJob = async { runCatching { api.getTickets() }.getOrNull() }
-            val consentsJob = async { runCatching { api.getConsents() }.getOrNull() }
-            val privacyJob = async { runCatching { api.getPrivacyRequests() }.getOrNull() }
+            val refundsJob = async { fetchOrCapture("Could not load refunds", failures) { api.getRefunds() } }
+            val ticketsJob = async { fetchOrCapture("Could not load support tickets", failures) { api.getTickets() } }
+            val consentsJob = async { fetchOrCapture("Could not load consents", failures) { api.getConsents() } }
+            val privacyJob = async { fetchOrCapture("Could not load privacy requests", failures) { api.getPrivacyRequests() } }
             refundsJob.await()?.let { _refunds.value = it }
             ticketsJob.await()?.let { _tickets.value = it }
             consentsJob.await()?.let { _consents.value = it }
             privacyJob.await()?.let { _privacyRequests.value = it }
+            reportFirstError(failures)
         }
     }
 
@@ -934,11 +1037,15 @@ class ApiQuickiStore(
         orderTrackingJob?.cancel()
         orderTrackingJob = scope.launch {
             val token = prefs.getAuthSessionSnapshot().accessToken
-            val snapshot = runCatching { api.getOrderTracking(orderId) }.getOrNull()
+            val snapshot = runCatching { api.getOrderTracking(orderId) }
+                .onFailure { reportError("Could not load live tracking", it) }
+                .getOrNull()
             if (snapshot != null) {
                 applyOrderTrackingSnapshot(orderId, snapshot)
             }
-            val detail = runCatching { api.getOrderDetail(orderId) }.getOrNull()
+            val detail = runCatching { api.getOrderDetail(orderId) }
+                .onFailure { reportError("Could not load order details", it) }
+                .getOrNull()
             if (detail != null) {
                 _orders.update { list ->
                     val existing = list.find { it.id == orderId }
@@ -1006,11 +1113,15 @@ class ApiQuickiStore(
         bookingTrackingJob?.cancel()
         bookingTrackingJob = scope.launch {
             val token = prefs.getAuthSessionSnapshot().accessToken
-            val snapshot = runCatching { api.getBookingTracking(bookingId) }.getOrNull()
+            val snapshot = runCatching { api.getBookingTracking(bookingId) }
+                .onFailure { reportError("Could not load booking tracking", it) }
+                .getOrNull()
             if (snapshot != null) {
                 applyBookingTrackingSnapshot(bookingId, snapshot)
             }
-            val detail = runCatching { api.getBookingDetail(bookingId) }.getOrNull()
+            val detail = runCatching { api.getBookingDetail(bookingId) }
+                .onFailure { reportError("Could not load booking details", it) }
+                .getOrNull()
             if (detail != null) {
                 _bookings.update { list -> listOf(detail) + list.filterNot { it.id == bookingId } }
             }

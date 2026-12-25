@@ -36,7 +36,7 @@ import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
 import com.example.data.model.WalletTransaction
 import com.example.data.model.WarrantyClaimDto
-import com.example.data.seed.ServicePackage
+import com.example.data.model.ServicePackage
 import com.google.firebase.Timestamp
 import org.json.JSONArray
 import org.json.JSONObject
@@ -440,16 +440,20 @@ object ApiJsonMapper {
         val (nestedLat, nestedLng) = extractGeoPair(obj.optJSONObject("location"))
         val lat = obj.optDoubleOrNull("lat", "latitude") ?: nestedLat
         val lng = obj.optDoubleOrNull("lng", "lon", "longitude") ?: nestedLng
+        val flatHouse = obj.optStringOrNull("flat_house", "flatHouse")
         val line1 = obj.optStringOrNull("line1", "full_address", "fullAddress", "address").orEmpty()
         val line2 = obj.optStringOrNull("line2")
         val combinedLine = listOfNotNull(
+            flatHouse?.takeIf { it.isNotBlank() && !line1.contains(it, ignoreCase = true) },
             line1.takeIf { it.isNotBlank() },
-            line2?.takeIf { it.isNotBlank() }
+            line2?.takeIf { it.isNotBlank() && !line1.contains(it, ignoreCase = true) }
         ).joinToString(", ")
         val isDef = obj.optBooleanCompat("isDefault", "is_default", "defaultAddress", default = false)
         return Address(
-            id = obj.optStringOrNull("id").orEmpty(),
+            id = obj.optStringOrNull("id", "address_id", "addressId").orEmpty(),
             label = obj.optStringOrNull("label") ?: "Home",
+            recipientName = obj.optStringOrNull("recipient_name", "recipientName", "receiver_name", "receiverName").orEmpty(),
+            recipientPhone = obj.optStringOrNull("recipient_phone", "recipientPhone", "receiver_phone", "receiverPhone").orEmpty(),
             fullAddress = combinedLine,
             landmark = obj.optStringOrNull("landmark"),
             city = obj.optStringOrNull("city") ?: "",
@@ -473,6 +477,7 @@ object ApiJsonMapper {
             slug = slug,
             vertical = vertical.name,
             imageUrl = obj.optStringOrNull("image_url", "imageUrl", "icon_url", "iconUrl"),
+            imageKey = obj.optStringOrNull("image_key", "imageKey"),
             sortOrder = obj.optLongCompat("sort_order", "sortOrder", default = index.toLong()),
             active = obj.optBooleanCompat("is_active", "isActive", "active", default = true)
         )
@@ -483,30 +488,28 @@ object ApiJsonMapper {
         val (nestedLat, nestedLng) = extractGeoPair(obj.optJSONObject("location"))
         val lat = obj.optDoubleOrNull("lat", "latitude") ?: nestedLat
         val lng = obj.optDoubleOrNull("lng", "lon", "longitude") ?: nestedLng
-        val distanceKm = obj.optDoubleOrNull("distance_km", "distanceKm") ?: 1.2
+        val distanceKm = obj.optDoubleOrNull("distance_km", "distanceKm") ?: 0.0
         val imageUrl = obj.optStringOrNull("cover_url", "coverUrl", "logo_url", "logoUrl", "image_url", "imageUrl")
-        val fallbackKey = if (vertical == Vertical.GROCERY) "grocery_fresh" else "food_biryani"
         val costTwoPaise = obj.optLongCompat("cost_for_two_paise", "costForTwoPaise", default = -1L)
         val costTwo = if (costTwoPaise > 0L) paiseToRupees(costTwoPaise)
-        else obj.optLongCompat("cost_for_two", "costForTwo", default = 300L)
+        else obj.optLongCompat("cost_for_two", "costForTwo", default = 0L)
         val openFlag = obj.optBooleanCompat("is_effectively_open", "isEffectivelyOpen", "is_open", "isOpen", "open", default = true)
         val packingPaise = obj.optLongCompat("packing_fee_paise", "packingFeePaise", default = 0L)
 
         return Store(
             id = obj.optStringOrNull("id").orEmpty(),
-            name = obj.optStringOrNull("name") ?: "Quiki Store",
+            name = obj.optStringOrNull("name").orEmpty(),
             vertical = vertical.name,
             tagline = obj.optStringOrNull("tagline", "description"),
-            cuisineOrCategory = obj.optStringOrNull("cuisine_or_category", "cuisineOrCategory", "cuisines", "category", "tagline", "description")
-                ?: if (vertical == Vertical.GROCERY) "Daily Essentials & Fresh Produce" else "Fresh Kitchen",
-            rating = obj.optDoubleOrNull("rating_avg", "ratingAvg", "rating") ?: 4.3,
+            cuisineOrCategory = obj.optStringOrNull("cuisine_or_category", "cuisineOrCategory", "cuisines", "category", "tagline", "description").orEmpty(),
+            rating = obj.optDoubleOrNull("rating_avg", "ratingAvg", "rating") ?: 0.0,
             reviewCount = obj.optLongCompat("rating_count", "ratingCount", "review_count", "reviewCount", default = 0L),
-            etaMinutes = obj.optLongCompat("avg_prep_minutes", "avgPrepMinutes", "eta_minutes", "etaMinutes", default = 25L),
+            etaMinutes = obj.optLongCompat("avg_prep_minutes", "avgPrepMinutes", "eta_minutes", "etaMinutes", default = 0L),
             distanceKm = distanceKm,
             costForTwo = costTwo,
             vegOnly = obj.optBooleanCompat("veg_only", "vegOnly", default = false),
             offerBadge = obj.optStringOrNull("offer_badge", "offerBadge"),
-            imageKey = obj.optStringOrNull("image_key", "imageKey") ?: fallbackKey,
+            imageKey = obj.optStringOrNull("image_key", "imageKey").orEmpty(),
             imageUrl = imageUrl,
             accentHex = obj.optStringOrNull("accent_hex", "accentHex"),
             address = obj.optStringOrNull("address", "address_line"),
@@ -602,13 +605,13 @@ object ApiJsonMapper {
         val categoryId = obj.optStringOrNull("category_id", "categoryId")
         val resolvedCategory = obj.optStringOrNull("category_name", "categoryName", "category", "menu_section", "menuSection")
             ?: categoryId?.let { categoryNameById[it] }
-            ?: "Menu"
+            ?: ""
 
         return StoreItem(
             id = obj.optStringOrNull("id").orEmpty(),
             storeId = storeId,
             vertical = vertical.name,
-            name = obj.optStringOrNull("name") ?: "Item",
+            name = obj.optStringOrNull("name").orEmpty(),
             description = obj.optStringOrNull("description"),
             category = resolvedCategory,
             categoryId = categoryId,
@@ -620,7 +623,7 @@ object ApiJsonMapper {
             stock = effectiveStock,
             maxQtyPerOrder = obj.optLongCompat("max_qty_per_order", "maxQtyPerOrder", default = 20L).toInt().coerceAtLeast(1),
             taxPct = obj.optDoubleOrNull("tax_pct", "taxPct") ?: 0.0,
-            rating = obj.optDoubleOrNull("rating_avg", "ratingAvg", "rating") ?: 4.4,
+            rating = obj.optDoubleOrNull("rating_avg", "ratingAvg", "rating") ?: 0.0,
             imageKey = obj.optStringOrNull("image_key", "imageKey"),
             imageUrl = obj.optStringOrNull("image_url", "imageUrl"),
             defaultVariantId = defaultVariantId,
@@ -640,23 +643,23 @@ object ApiJsonMapper {
         val svcType = mapServiceType(svcTypeRaw)
         val visitPaise = obj.optLongCompat("visiting_fee_paise", "visitingFeePaise", default = -1L)
         val visitRupees = if (visitPaise >= 0L) paiseToRupees(visitPaise)
-        else obj.optLongCompat("visiting_fee", "visitingFee", default = 99L)
+        else obj.optLongCompat("visiting_fee", "visitingFee", default = 0L)
         val startPaise = obj.optLongCompat("price_start_paise", "priceStartPaise", "base_price_paise", "basePricePaise", default = -1L)
         val startRupees = if (startPaise >= 0L) paiseToRupees(startPaise)
-        else obj.optLongCompat("price_start", "priceStart", default = visitRupees.coerceAtLeast(149L))
+        else obj.optLongCompat("price_start", "priceStart", default = visitRupees)
         val (lat, lng) = extractGeoPair(obj.optJSONObject("location"))
 
         return ServiceProvider(
             id = obj.optStringOrNull("id").orEmpty(),
-            name = obj.optStringOrNull("display_name", "displayName", "name", "full_name", "fullName") ?: "Verified Pro",
+            name = obj.optStringOrNull("display_name", "displayName", "name", "full_name", "fullName").orEmpty(),
             serviceType = svcType.name,
             serviceTypeLabel = obj.optStringOrNull("service_type_label", "serviceTypeLabel") ?: svcType.label,
-            rating = obj.optDoubleOrNull("rating_avg", "ratingAvg", "rating") ?: 4.6,
+            rating = obj.optDoubleOrNull("rating_avg", "ratingAvg", "rating") ?: 0.0,
             reviewCount = obj.optLongCompat("rating_count", "ratingCount", "review_count", "reviewCount", default = 0L),
-            experienceYears = obj.optLongCompat("experience_years", "experienceYears", default = 4L),
+            experienceYears = obj.optLongCompat("experience_years", "experienceYears", default = 0L),
             priceStart = startRupees,
             visitingFee = visitRupees,
-            etaMinutes = obj.optLongCompat("eta_minutes", "etaMinutes", default = 45L),
+            etaMinutes = obj.optLongCompat("eta_minutes", "etaMinutes", default = 0L),
             bio = obj.optStringOrNull("bio"),
             skills = skills,
             packageIds = pkgIds,
@@ -680,20 +683,20 @@ object ApiJsonMapper {
         val pricePaise = obj.optLongCompat("base_price_paise", "basePricePaise", "price_paise", "pricePaise", default = -1L)
         val mrpPaise = obj.optLongCompat("mrp_paise", "mrpPaise", default = -1L)
         val visitPaise = obj.optLongCompat("visiting_fee_paise", "visitingFeePaise", default = -1L)
-        val price = if (pricePaise >= 0L) paiseToRupees(pricePaise).toInt() else obj.optLongCompat("price", default = 199L).toInt()
+        val price = if (pricePaise >= 0L) paiseToRupees(pricePaise).toInt() else obj.optLongCompat("price", default = 0L).toInt()
         val mrp = if (mrpPaise >= 0L) paiseToRupees(mrpPaise).toInt() else obj.optLongCompat("mrp", default = price.toLong()).toInt()
-        val visiting = if (visitPaise >= 0L) paiseToRupees(visitPaise).toInt() else obj.optLongCompat("visiting_fee", "visitingFee", default = 99L).toInt()
+        val visiting = if (visitPaise >= 0L) paiseToRupees(visitPaise).toInt() else obj.optLongCompat("visiting_fee", "visitingFee", default = 0L).toInt()
         val providerIds = (obj.optJSONArray("provider_ids") ?: obj.optJSONArray("providerIds"))?.toStringList().orEmpty()
 
         return ServicePackage(
             id = obj.optStringOrNull("id").orEmpty(),
             serviceType = svcType,
             categoryTag = catName ?: svcType.label,
-            name = obj.optStringOrNull("name") ?: "Service Package",
+            name = obj.optStringOrNull("name").orEmpty(),
             description = obj.optStringOrNull("description") ?: "",
             price = price,
             mrp = mrp.coerceAtLeast(price),
-            durationMins = obj.optLongCompat("duration_minutes", "durationMinutes", "durationMins", default = 45L).toInt(),
+            durationMins = obj.optLongCompat("duration_minutes", "durationMinutes", "durationMins", default = 0L).toInt(),
             visitingFee = visiting,
             categoryId = catId,
             imageUrl = obj.optStringOrNull("image_url", "imageUrl"),
@@ -726,23 +729,18 @@ object ApiJsonMapper {
 
     fun parseBanner(obj: JSONObject, index: Int): Banner {
         val vertical = mapVertical(obj.optStringOrNull("vertical"))
-        val fallbackKey = when (vertical) {
-            Vertical.FOOD -> "banner_food"
-            Vertical.GROCERY -> "banner_grocery"
-            Vertical.SERVICES -> "banner_services"
-        }
         val actionType = obj.optStringOrNull("action_type", "actionType")
         val actionValue = obj.optStringOrNull("action_value", "actionValue")
         val couponCode = obj.optStringOrNull("coupon_code", "couponCode")
             ?: if (actionType.equals("coupon", ignoreCase = true) && !actionValue.isNullOrBlank()) actionValue.uppercase() else null
         return Banner(
             id = obj.optStringOrNull("id") ?: "banner_$index",
-            title = obj.optStringOrNull("title") ?: "Quiki Special",
-            subtitle = obj.optStringOrNull("subtitle") ?: "",
-            ctaLabel = obj.optStringOrNull("cta_label", "ctaLabel") ?: "Explore",
+            title = obj.optStringOrNull("title").orEmpty(),
+            subtitle = obj.optStringOrNull("subtitle").orEmpty(),
+            ctaLabel = obj.optStringOrNull("cta_label", "ctaLabel").orEmpty(),
             vertical = vertical.name,
             badge = obj.optStringOrNull("badge"),
-            imageKey = obj.optStringOrNull("image_key", "imageKey") ?: fallbackKey,
+            imageKey = obj.optStringOrNull("image_key", "imageKey").orEmpty(),
             imageUrl = obj.optStringOrNull("image_url", "imageUrl"),
             accentHex = obj.optStringOrNull("accent_hex", "accentHex"),
             couponCode = couponCode,

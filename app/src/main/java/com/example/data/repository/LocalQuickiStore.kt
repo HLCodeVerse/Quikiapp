@@ -26,7 +26,6 @@ import com.example.data.model.Store
 import com.example.data.model.StoreItem
 import com.example.data.model.UserProfile
 import com.example.data.model.WalletTransaction
-import com.example.data.seed.QuickiSeedData
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,7 +110,7 @@ class LocalQuickiStore(
             email = "Mobile (+91 $cleanPhone)",
             phone = cleanPhone,
             profileComplete = false,
-            coinsBalance = 50L,
+            coinsBalance = 0L,
             referralCode = buildReferralCode(uid),
             createdAt = nowTs(),
             updatedAt = nowTs()
@@ -129,18 +128,7 @@ class LocalQuickiStore(
     private val _slotLocks = MutableStateFlow<Map<String, SlotLock>>(emptyMap())
     private val _reviews = MutableStateFlow<List<Review>>(emptyList())
     private val _notifications = MutableStateFlow<List<AppNotification>>(emptyList())
-    private val _coinTransactions = MutableStateFlow(
-        listOf(
-            CoinTransaction(
-                id = "tx_welcome_${uid.takeLast(6)}",
-                userId = uid,
-                title = "Welcome Bonus • Quiki Coins",
-                amount = 50L,
-                type = "WELCOME",
-                createdAt = nowTs()
-            )
-        )
-    )
+    private val _coinTransactions = MutableStateFlow<List<CoinTransaction>>(emptyList())
     private val _walletTransactions = MutableStateFlow<List<WalletTransaction>>(emptyList())
 
     init {
@@ -201,7 +189,7 @@ class LocalQuickiStore(
                 email = "Mobile (+91 ${phone.ifBlank { cleanPhone }})",
                 phone = phone.ifBlank { cleanPhone }.filter { it.isDigit() }.take(10),
                 profileComplete = false,
-                coinsBalance = 50L,
+                coinsBalance = 0L,
                 referralCode = buildReferralCode(uid),
                 createdAt = nowTs(),
                 updatedAt = nowTs()
@@ -342,7 +330,12 @@ class LocalQuickiStore(
         landmark: String,
         city: String,
         pincode: String,
-        makeDefault: Boolean
+        makeDefault: Boolean,
+        lat: Double? = null,
+        lng: Double? = null,
+        state: String = "",
+        recipientName: String = "",
+        recipientPhone: String = ""
     ): Result<Unit> = runCatching {
         val cleanAddr = fullAddress.trim().take(300)
         val cleanCity = city.trim().take(80)
@@ -358,11 +351,16 @@ class LocalQuickiStore(
         val updatedAddr = Address(
             id = id,
             label = validLabel,
+            recipientName = recipientName.trim().take(80),
+            recipientPhone = recipientPhone.filter(Char::isDigit).takeLast(10),
             fullAddress = cleanAddr,
             landmark = landmark.trim().ifBlank { null },
             city = cleanCity,
+            state = state.trim(),
             pincode = cleanPin,
             defaultAddress = shouldDefault,
+            lat = lat ?: existing?.lat,
+            lng = lng ?: existing?.lng,
             createdAt = existing?.createdAt ?: nowTs(),
             updatedAt = nowTs()
         )
@@ -1189,7 +1187,7 @@ class LocalQuickiStore(
                         defaultAddressText = p.optString("defaultAddressText").takeIf { it.isNotBlank() },
                         favoriteStoreIds = List(favStoresArr.length()) { favStoresArr.optString(it) },
                         favoriteItemKeys = List(favItemsArr.length()) { favItemsArr.optString(it) },
-                        coinsBalance = p.optLong("coinsBalance", 50L),
+                        coinsBalance = p.optLong("coinsBalance", 0L),
                         walletBalance = p.optLong("walletBalance", 0L),
                         referralCode = p.optString("referralCode").ifBlank { buildReferralCode(resolvedUid) },
                         referredBy = p.optString("referredBy").takeIf { it.isNotBlank() },
@@ -1397,102 +1395,13 @@ class LocalQuickiStore(
         }
     }
 
-    private fun seedStores(): List<Store> = QuickiSeedData.stores.map { s ->
-        Store(
-            id = s.id,
-            name = s.name,
-            vertical = s.vertical.name,
-            tagline = s.tagline,
-            cuisineOrCategory = s.cuisineOrCategory,
-            rating = s.rating,
-            reviewCount = s.reviewCount.toLong(),
-            etaMinutes = s.etaMinutes.toLong(),
-            distanceKm = s.distanceKm,
-            costForTwo = s.costForTwo.toLong(),
-            vegOnly = s.vegOnly,
-            offerBadge = s.offerBadge,
-            imageKey = s.imageKey,
-            accentHex = s.accentHex,
-            address = s.address,
-            open = true,
-            updatedAt = nowTs()
-        )
-    }
+    private fun seedStores(): List<Store> = emptyList()
 
-    private fun seedStoreItems(): Map<String, List<StoreItem>> = QuickiSeedData.stores.associate { s ->
-        s.id to s.items.map { item ->
-            StoreItem(
-                id = item.id,
-                storeId = s.id,
-                vertical = s.vertical.name,
-                name = item.name,
-                description = item.description,
-                category = item.category,
-                unitLabel = item.unitLabel,
-                price = item.price.toLong(),
-                mrp = item.mrp.toLong(),
-                veg = item.veg,
-                recommended = item.recommended,
-                stock = item.stock.toLong(),
-                rating = item.rating,
-                imageKey = item.imageKey,
-                addOns = item.addOns.map { ItemAddOn(it.name, it.price.toLong()) },
-                updatedAt = nowTs()
-            )
-        }
-    }
+    private fun seedStoreItems(): Map<String, List<StoreItem>> = emptyMap()
 
-    private fun seedProviders(): List<ServiceProvider> = QuickiSeedData.providers.map { p ->
-        ServiceProvider(
-            id = p.id,
-            name = p.name,
-            serviceType = p.serviceType.name,
-            serviceTypeLabel = p.serviceType.label,
-            rating = p.rating,
-            reviewCount = p.reviewCount.toLong(),
-            experienceYears = p.experienceYears.toLong(),
-            priceStart = p.priceStart.toLong(),
-            visitingFee = p.visitingFee.toLong(),
-            etaMinutes = p.etaMinutes.toLong(),
-            bio = p.bio,
-            skills = p.skills,
-            verified = true,
-            imageKey = p.serviceType.name.lowercase(),
-            accentHex = p.accentHex,
-            updatedAt = nowTs()
-        )
-    }
+    private fun seedProviders(): List<ServiceProvider> = emptyList()
 
-    private fun seedBanners(): List<Banner> = QuickiSeedData.banners.map { b ->
-        Banner(
-            id = b.id,
-            title = b.title,
-            subtitle = b.subtitle,
-            ctaLabel = b.ctaLabel,
-            vertical = b.vertical.name,
-            badge = b.badge,
-            imageKey = b.imageKey,
-            accentHex = b.accentHex,
-            couponCode = b.couponCode,
-            sortOrder = b.sortOrder.toLong(),
-            active = true,
-            updatedAt = nowTs()
-        )
-    }
+    private fun seedBanners(): List<Banner> = emptyList()
 
-    private fun seedCoupons(): List<Coupon> = QuickiSeedData.coupons.map { c ->
-        Coupon(
-            id = c.id,
-            code = c.code,
-            title = c.title,
-            description = c.description,
-            discountType = c.discountType,
-            discountValue = c.discountValue.toLong(),
-            minOrder = c.minOrder.toLong(),
-            maxDiscount = c.maxDiscount.toLong(),
-            category = c.category,
-            active = true,
-            updatedAt = nowTs()
-        )
-    }
+    private fun seedCoupons(): List<Coupon> = emptyList()
 }

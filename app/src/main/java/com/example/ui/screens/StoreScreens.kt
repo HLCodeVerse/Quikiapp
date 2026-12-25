@@ -206,7 +206,7 @@ fun RestaurantMenuScreen(
                     ) {
                         if (!store.imageUrl.isNullOrBlank() || coverPhoto != null) {
                             QuickiShowcaseImage(
-                                drawableRes = coverPhoto ?: com.example.R.drawable.img_food_showcase,
+                                drawableRes = coverPhoto ?: 0,
                                 imageUrl = store.imageUrl,
                                 contentDescription = store.name,
                                 contentScale = ContentScale.Crop,
@@ -758,7 +758,7 @@ fun RestaurantMenuScreen(
                             AboutInfoRow(
                                 icon = Icons.Filled.Restaurant,
                                 label = "Cuisine",
-                                value = store.cuisineOrCategory.ifBlank { "Fresh Kitchen" }
+                                value = store.cuisineOrCategory.ifBlank { "—" }
                             )
                             AboutInfoRow(
                                 icon = Icons.Filled.LocationOn,
@@ -827,7 +827,7 @@ fun RestaurantMenuScreen(
             cart = cart,
             config = config,
             onOpenCart = onOpenCart,
-            availableCoins = userProfile?.coinsBalance ?: 50L,
+            availableCoins = userProfile?.coinsBalance ?: 0L,
             modifier = Modifier.align(Alignment.BottomCenter)
         )
     }
@@ -1334,7 +1334,7 @@ fun ItemDetailAndAddOnSheet(
                 ) {
                     if (!item.imageUrl.isNullOrBlank() || heroPhoto != null) {
                         QuickiShowcaseImage(
-                            drawableRes = heroPhoto ?: com.example.R.drawable.img_food_showcase,
+                            drawableRes = heroPhoto ?: 0,
                             imageUrl = item.imageUrl,
                             contentDescription = item.name,
                             contentScale = ContentScale.Crop,

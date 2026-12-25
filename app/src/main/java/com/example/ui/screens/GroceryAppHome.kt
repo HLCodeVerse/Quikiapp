@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.formatRupees
+import com.example.data.model.Banner
 import com.example.data.model.CartState
 import com.example.data.model.CategoryItem
 import com.example.data.model.ItemAddOn
@@ -55,7 +56,6 @@ import com.example.data.model.Store
 import com.example.data.model.StoreItem
 import com.example.data.model.UiState
 import com.example.data.model.Vertical
-import com.example.data.seed.QuickiSeedData
 import com.example.ui.components.CategoryThumbnailImage
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.HomeLoadingSkeleton
@@ -90,7 +90,9 @@ fun GroceryAppHome(
     onToggleFavoriteStore: (String) -> Unit,
     onSeedDemo: () -> Unit,
     onRetry: () -> Unit,
-    categories: List<CategoryItem> = emptyList()
+    categories: List<CategoryItem> = emptyList(),
+    bannersState: UiState<List<Banner>> = UiState.Success(emptyList()),
+    onOpenBanner: ((Banner) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     val storesList = (storesState as? UiState.Success)?.data.orEmpty()
@@ -102,14 +104,12 @@ fun GroceryAppHome(
     val groceryItems = remember(allItems) {
         allItems.filter { it.vertical.equals(Vertical.GROCERY.name, ignoreCase = true) }
     }
-    val fastestEta = remember(groceryStores) {
-        groceryStores.minOfOrNull { it.etaMinutes } ?: 12L
+    val groceryBanners = remember(bannersState) {
+        (bannersState as? UiState.Success)?.data.orEmpty()
+            .filter { it.vertical.equals(Vertical.GROCERY.name, ignoreCase = true) && (it.title.isNotBlank() || !it.imageUrl.isNullOrBlank()) }
     }
     val flashShelfItems = remember(groceryItems) {
-        groceryItems.sortedByDescending { (it.mrp - it.price) }.take(10)
-    }
-    val under99Items = remember(groceryItems) {
-        groceryItems.filter { it.price <= 99L }.sortedBy { it.price }.take(10)
+        groceryItems.take(20)
     }
 
     val cartQtyByItemId = remember(cart.items) {
@@ -123,81 +123,86 @@ fun GroceryAppHome(
             .background(Color.White),
         contentPadding = PaddingValues(top = 10.dp, bottom = 110.dp)
     ) {
-        // 1. Green gradient Offer Banner with produce cutout bleeding off the right edge
-        item(key = "grocery_banner", contentType = "banner") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = QuickiSpacing.screenHorizontal)
-                    .height(148.dp)
-                    .clip(RoundedCornerShape(QuickiRadius.card))
-                    .background(groceryBannerBrush)
-                    .clickable {
-                        onOpenSubcategory(
-                            Vertical.GROCERY,
-                            QuickiSeedData.grocerySubcategories.firstOrNull()?.label ?: "Fruits & Veg"
-                        )
-                    }
-                    .testTag("grocery_crate_showcase")
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White,
-                    shadowElevation = 6.dp,
+        // 1. DB-backed Grocery Banners (no hardcoded promo banner or stock image)
+        if (groceryBanners.isNotEmpty()) {
+            item(key = "grocery_banner", contentType = "banner") {
+                val b = groceryBanners.first()
+                Box(
                     modifier = Modifier
-                        .size(160.dp)
-                        .align(Alignment.CenterEnd)
-                        .offset(x = 34.dp, y = 4.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = QuickiSpacing.screenHorizontal)
+                        .height(148.dp)
+                        .clip(RoundedCornerShape(QuickiRadius.card))
+                        .background(groceryBannerBrush)
+                        .clickable { onOpenBanner?.invoke(b) ?: onOpenDeals() }
+                        .testTag("grocery_crate_showcase")
                 ) {
-                    QuickiShowcaseImage(
-                        drawableRes = R.drawable.img_onboard_grocery_bowl,
-                        contentDescription = "Fresh groceries delivered fast",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth(0.64f)
-                        .fillMaxSize()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text(
-                            text = "Fresh in $fastestEta Min",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                    if (!b.imageUrl.isNullOrBlank()) {
+                        Surface(
+                            shape = CircleShape,
                             color = Color.White,
-                            maxLines = 2
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "Up to 30% OFF farm greens & daily staples",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.90f),
-                            maxLines = 2
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(QuickiRadius.pill),
-                        color = Color.White
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .size(160.dp)
+                                .align(Alignment.CenterEnd)
+                                .offset(x = 34.dp, y = 4.dp)
                         ) {
+                            QuickiShowcaseImage(
+                                drawableRes = 0,
+                                imageUrl = b.imageUrl,
+                                contentDescription = b.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth(if (!b.imageUrl.isNullOrBlank()) 0.64f else 1f)
+                            .fillMaxSize()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
                             Text(
-                                text = "Shop Now",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = GroceryPrimary
+                                text = b.title,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White,
+                                maxLines = 2
                             )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = GroceryPrimary,
-                                modifier = Modifier.size(13.dp)
-                            )
+                            if (b.subtitle.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = b.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.90f),
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                        if (b.ctaLabel.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(QuickiRadius.pill),
+                                color = Color.White
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = b.ctaLabel,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = GroceryPrimary
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = null,
+                                        tint = GroceryPrimary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -237,16 +242,36 @@ fun GroceryAppHome(
                 }
             }
 
-            val liveGroceryCats = remember(categories) {
-                categories.filter { it.vertical.equals(Vertical.GROCERY.name, ignoreCase = true) }
+            val liveGroceryCats = remember(categories, groceryItems) {
+                val fromTable = categories.filter { it.vertical.equals(Vertical.GROCERY.name, ignoreCase = true) }
+                if (fromTable.isNotEmpty()) {
+                    fromTable
+                } else {
+                    groceryItems
+                        .filter { it.category.isNotBlank() }
+                        .groupBy { it.category.trim().lowercase() }
+                        .entries
+                        .mapIndexed { idx, (slug, items) ->
+                            val first = items.first()
+                            CategoryItem(
+                                id = "groc_cat_$slug",
+                                name = first.category.trim(),
+                                slug = slug,
+                                vertical = Vertical.GROCERY.name,
+                                imageUrl = first.imageUrl,
+                                imageKey = first.imageKey,
+                                sortOrder = idx.toLong()
+                            )
+                        }
+                }
             }
             if (liveGroceryCats.isNotEmpty()) {
-                val liveRows = liveGroceryCats.take(7).chunked(4)
+                val liveRows = liveGroceryCats.chunked(4)
                 Column(
                     modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    liveRows.forEachIndexed { idx, rowCats ->
+                    liveRows.forEach { rowCats ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -254,65 +279,25 @@ fun GroceryAppHome(
                             rowCats.forEach { cat ->
                                 GroceryAisleCard(
                                     label = cat.name,
-                                    imageKey = cat.imageKey ?: "groc_veg",
+                                    imageKey = cat.imageKey,
+                                    imageUrl = cat.imageUrl,
                                     onClick = { onOpenSubcategory(Vertical.GROCERY, cat.name) },
                                     modifier = Modifier.weight(1f).testTag("home_subcat_${cat.id}")
                                 )
                             }
-                            if (idx == liveRows.lastIndex) {
-                                GroceryAisleCard(
-                                    label = "Deals",
-                                    imageKey = null,
-                                    isDeals = true,
-                                    onClick = onOpenDeals,
-                                    modifier = Modifier.weight(1f).testTag("grocery_aisle_deals")
-                                )
+                            repeat(4 - rowCats.size) {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }
                 }
             } else {
-                val aisles = QuickiSeedData.grocerySubcategories
-                val row1 = aisles.take(4)
-                val row2 = aisles.drop(4).take(3)
-                Column(
-                    modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        row1.forEach { sub ->
-                            GroceryAisleCard(
-                                label = sub.label,
-                                imageKey = sub.imageKey,
-                                onClick = { onOpenSubcategory(Vertical.GROCERY, sub.label) },
-                                modifier = Modifier.weight(1f).testTag("home_subcat_${sub.id}")
-                            )
-                        }
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        row2.forEach { sub ->
-                            GroceryAisleCard(
-                                label = sub.label,
-                                imageKey = sub.imageKey,
-                                onClick = { onOpenSubcategory(Vertical.GROCERY, sub.label) },
-                                modifier = Modifier.weight(1f).testTag("home_subcat_${sub.id}")
-                            )
-                        }
-                        GroceryAisleCard(
-                            label = "Deals",
-                            imageKey = null,
-                            isDeals = true,
-                            onClick = onOpenDeals,
-                            modifier = Modifier.weight(1f).testTag("grocery_aisle_deals")
-                        )
-                    }
-                }
+                Text(
+                    text = "Categories will appear here once loaded from the database.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = accent.textMuted,
+                    modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 4.dp)
+                )
             }
         }
 
@@ -366,9 +351,10 @@ fun GroceryAppHome(
                                 RestaurantCard(
                                     name = store.name,
                                     imageKey = store.imageKey,
+                                    imageUrl = store.imageUrl,
                                     rating = store.rating,
                                     ratingCountLabel = reviewLabel,
-                                    etaLabel = "${store.etaMinutes} min",
+                                    etaLabel = if (store.etaMinutes > 0L) "${store.etaMinutes} min" else "",
                                     isFavorite = store.id in favStores,
                                     offerBadge = store.offerBadge,
                                     subtitle = store.cuisineOrCategory,
@@ -386,52 +372,7 @@ fun GroceryAppHome(
             }
         }
 
-        // 4b. Under ₹99 Daily Essentials horizontal strip
-        if (under99Items.isNotEmpty()) {
-            item(key = "grocery_under_99", contentType = "under99_strip") {
-                Spacer(Modifier.height(18.dp))
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Under ₹99 · Daily Essentials",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = accent.textPrimary
-                    )
-                    TextButton(onClick = { onOpenCatalogMode(Vertical.GROCERY, "BESTSELLERS") }) {
-                        Text(
-                            text = "See All",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = GroceryPrimary
-                        )
-                    }
-                }
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(under99Items, key = { "u99_${it.id}" }, contentType = { "grocery_card" }) { item ->
-                        val store = storeMap[item.storeId]
-                        val qty = cartQtyByItemId[item.id] ?: 0
-                        GroceryProductCard(
-                            item = item,
-                            storeName = store?.name.orEmpty(),
-                            qtyInCart = qty,
-                            onOpenDetail = { if (store != null) onOpenItemDetail(store, item) },
-                            onAdd = { if (store != null) onAddItem(store, item, emptyList(), 1) },
-                            onDecrement = { onDecrementItem(item.id) },
-                            modifier = Modifier.width(160.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 5. 2-Column Fresh Picks Product Grid with weight, MRP strikethrough, price, and ADD → QtyStepper
+        // 4. 2-Column Product Grid from DB
         if (flashShelfItems.isNotEmpty()) {
             item(key = "grocery_bestsellers_hdr", contentType = "section_header") {
                 Spacer(Modifier.height(18.dp))
@@ -443,7 +384,7 @@ fun GroceryAppHome(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Bestsellers & Offers",
+                        text = "Grocery Items",
                         style = MaterialTheme.typography.titleMedium,
                         color = accent.textPrimary
                     )
@@ -495,7 +436,8 @@ private fun GroceryAisleCard(
     imageKey: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    isDeals: Boolean = false
+    isDeals: Boolean = false,
+    imageUrl: String? = null
 ) {
     val accent = LocalQuickiAccent.current
     Column(
@@ -513,9 +455,10 @@ private fun GroceryAisleCard(
                 .height(74.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
-                if (imageKey != null && !isDeals) {
+                if ((imageKey != null || !imageUrl.isNullOrBlank()) && !isDeals) {
                     CategoryThumbnailImage(
                         imageKey = imageKey,
+                        imageUrl = imageUrl,
                         contentDescription = label,
                         cornerRadius = 14.dp,
                         modifier = Modifier.size(62.dp)
@@ -575,9 +518,10 @@ private fun GroceryProductCard(
                     .clip(RoundedCornerShape(QuickiRadius.image))
                     .background(GroceryTint)
             ) {
-                if (photoRes != null) {
+                if (!item.imageUrl.isNullOrBlank() || photoRes != null) {
                     QuickiShowcaseImage(
-                        drawableRes = photoRes,
+                        drawableRes = photoRes ?: 0,
+                        imageUrl = item.imageUrl,
                         contentDescription = item.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

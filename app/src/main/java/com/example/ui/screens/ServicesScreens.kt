@@ -74,8 +74,8 @@ import com.example.data.model.PaymentMethod
 import com.example.data.model.Review
 import com.example.data.model.ServiceProvider
 import com.example.data.model.ServiceType
+import com.example.data.model.ServicePackage
 import com.example.data.model.UiState
-import com.example.data.seed.QuickiSeedData
 import com.example.ui.components.BillSummary
 import com.example.ui.components.CategoryThumbnailImage
 import com.example.ui.components.EmptyStateView
@@ -95,73 +95,83 @@ import com.example.ui.theme.ServicesTint
 
 @Composable
 fun ServicesTypesScreen(
-    servicePackages: List<com.example.data.seed.ServicePackage> = emptyList(),
+    servicePackages: List<ServicePackage> = emptyList(),
     onBack: () -> Unit,
     onSelectType: (ServiceType) -> Unit
 ) {
     val accent = LocalQuickiAccent.current
+    val dbTypes = remember(servicePackages) {
+        ServiceType.entries.filter { type -> servicePackages.any { it.serviceType == type } }
+    }
     Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
         TopBar(title = "Home Services", onBack = onBack, showBottomDivider = true)
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(2),
-            contentPadding = PaddingValues(QuickiSpacing.screenHorizontal),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            items(ServiceType.entries) { type ->
-                val pkgs = servicePackages.filter { it.serviceType == type }
-                    .ifEmpty { QuickiSeedData.packagesForService(type) }
-                val minPrice = pkgs.minOfOrNull { it.price } ?: 199
-                Card(
-                    shape = RoundedCornerShape(QuickiRadius.card),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
-                    border = BorderStroke(1.dp, accent.divider),
-                    elevation = CardDefaults.cardElevation(0.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(QuickiRadius.card))
-                        .clickable { onSelectType(type) }
-                        .testTag("service_type_${type.name}")
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Surface(
-                            shape = RoundedCornerShape(QuickiRadius.image),
-                            color = ServicesTint,
-                            modifier = Modifier.size(68.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                CategoryThumbnailImage(
-                                    imageKey = type.name.lowercase(),
-                                    contentDescription = type.label,
-                                    cornerRadius = 12.dp,
-                                    modifier = Modifier.size(58.dp)
-                                )
+        if (dbTypes.isEmpty()) {
+            EmptyStateView(
+                icon = Icons.Filled.HomeRepairService,
+                title = "No services available yet",
+                subtitle = "Service categories will appear here once published in the database."
+            )
+        } else {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                contentPadding = PaddingValues(QuickiSpacing.screenHorizontal),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                items(dbTypes) { type ->
+                    val pkgs = servicePackages.filter { it.serviceType == type }
+                    val minPrice = pkgs.minOfOrNull { it.price }
+                    Card(
+                        shape = RoundedCornerShape(QuickiRadius.card),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        border = BorderStroke(1.dp, accent.divider),
+                        elevation = CardDefaults.cardElevation(0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(QuickiRadius.card))
+                            .clickable { onSelectType(type) }
+                            .testTag("service_type_${type.name}")
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Surface(
+                                shape = RoundedCornerShape(QuickiRadius.image),
+                                color = ServicesTint,
+                                modifier = Modifier.size(68.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    CategoryThumbnailImage(
+                                        imageKey = type.name.lowercase(),
+                                        contentDescription = type.label,
+                                        cornerRadius = 12.dp,
+                                        modifier = Modifier.size(58.dp)
+                                    )
+                                }
                             }
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = type.label,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = type.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = accent.textMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                minLines = 2
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = if (minPrice != null) "Starts ${formatRupees(minPrice)} · ${pkgs.size} options" else "${pkgs.size} options",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = ServicesPrimary,
+                                maxLines = 1
+                            )
                         }
-                        Spacer(Modifier.height(12.dp))
-                        Text(
-                            text = type.label,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = accent.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = type.subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = accent.textMuted,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            minLines = 2
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Starts ${formatRupees(minPrice)} · ${pkgs.size} options",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = ServicesPrimary,
-                            maxLines = 1
-                        )
                     }
                 }
             }
@@ -173,7 +183,7 @@ fun ServicesTypesScreen(
 fun ProvidersListScreen(
     serviceType: ServiceType,
     providersState: UiState<List<ServiceProvider>>,
-    servicePackages: List<com.example.data.seed.ServicePackage> = emptyList(),
+    servicePackages: List<ServicePackage> = emptyList(),
     onBack: () -> Unit,
     onOpenPackages: () -> Unit,
     onSelectProvider: (ServiceProvider) -> Unit,
@@ -188,7 +198,6 @@ fun ProvidersListScreen(
             is UiState.Success -> {
                 val filtered = providersState.data.filter { it.serviceType.equals(serviceType.name, ignoreCase = true) }
                 val pkgs = servicePackages.filter { it.serviceType == serviceType }
-                    .ifEmpty { QuickiSeedData.packagesForService(serviceType) }
                 if (filtered.isEmpty()) {
                     EmptyStateView(
                         icon = Icons.Filled.HomeRepairService,
@@ -265,7 +274,7 @@ fun ProviderDetailAndBookingScreen(
     reviewsState: UiState<List<Review>>,
     isCreatingBooking: Boolean,
     initialPackageId: String? = null,
-    servicePackages: List<com.example.data.seed.ServicePackage> = emptyList(),
+    servicePackages: List<ServicePackage> = emptyList(),
     onBack: () -> Unit,
     onAddAddress: () -> Unit = {},
     onDateChanged: (String) -> Unit,
@@ -275,7 +284,6 @@ fun ProviderDetailAndBookingScreen(
     val serviceEnum = remember(provider.serviceType) { safeEnum(provider.serviceType, ServiceType.ELECTRICIAN) }
     val packages = remember(serviceEnum, servicePackages) {
         servicePackages.filter { it.serviceType == serviceEnum }
-            .ifEmpty { QuickiSeedData.packagesForService(serviceEnum) }
     }
     var selectedPackage by remember(initialPackageId, packages) {
         mutableStateOf(packages.find { it.id == initialPackageId })

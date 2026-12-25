@@ -50,11 +50,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.formatRupees
+import com.example.data.model.Banner
 import com.example.data.model.ServiceProvider
 import com.example.data.model.ServiceType
+import com.example.data.model.ServicePackage
 import com.example.data.model.UiState
-import com.example.data.seed.QuickiSeedData
-import com.example.data.seed.ServicePackage
 import com.example.ui.components.CategoryThumbnailImage
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.HomeLoadingSkeleton
@@ -79,22 +79,26 @@ fun ServicesAppHome(
     onOpenServiceType: (ServiceType) -> Unit,
     onOpenProvider: (ServiceProvider) -> Unit,
     onSeedDemo: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    bannersState: UiState<List<Banner>> = UiState.Success(emptyList()),
+    onOpenBanner: ((Banner) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     val providers = (providersState as? UiState.Success)?.data.orEmpty()
+    val serviceBanners = remember(bannersState) {
+        (bannersState as? UiState.Success)?.data.orEmpty()
+            .filter { it.vertical.equals("SERVICES", ignoreCase = true) && (it.title.isNotBlank() || !it.imageUrl.isNullOrBlank()) }
+    }
     val proCountByType = remember(providers) {
         providers.groupBy { it.serviceType }.mapValues { it.value.size }
     }
-    val topPackages = remember(servicePackages) {
-        ServiceType.entries.flatMap { type ->
-            servicePackages.filter { it.serviceType == type }
-                .ifEmpty { QuickiSeedData.packagesForService(type) }
-                .take(2)
+    val availableServiceTypes = remember(providers, servicePackages) {
+        ServiceType.entries.filter { type ->
+            (proCountByType[type.name] ?: 0) > 0 || servicePackages.any { it.serviceType == type }
         }
     }
-    val avgRating = remember(providers) {
-        if (providers.isEmpty()) 4.8 else providers.sumOf { it.rating } / providers.size
+    val topPackages = remember(servicePackages) {
+        servicePackages.take(12)
     }
     val heroBrush = remember { Brush.horizontalGradient(listOf(ServicesPrimary, ServicesDark)) }
 
@@ -104,106 +108,89 @@ fun ServicesAppHome(
             .background(Color.White),
         contentPadding = PaddingValues(top = 10.dp, bottom = 110.dp)
     ) {
-        // 1. Indigo gradient Hero Banner with service kit bleeding off right edge
-        item(key = "services_hero", contentType = "banner") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = QuickiSpacing.screenHorizontal)
-                    .height(148.dp)
-                    .clip(RoundedCornerShape(QuickiRadius.card))
-                    .background(heroBrush)
-                    .clickable(onClick = onOpenAllServices)
-                    .testTag("services_workbench_showcase")
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color.White,
-                    shadowElevation = 6.dp,
+        // 1. DB-backed Services Banner (no hardcoded hero banner or trust strip)
+        if (serviceBanners.isNotEmpty()) {
+            item(key = "services_hero", contentType = "banner") {
+                val b = serviceBanners.first()
+                Box(
                     modifier = Modifier
-                        .size(160.dp)
-                        .align(Alignment.CenterEnd)
-                        .offset(x = 34.dp, y = 4.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = QuickiSpacing.screenHorizontal)
+                        .height(148.dp)
+                        .clip(RoundedCornerShape(QuickiRadius.card))
+                        .background(heroBrush)
+                        .clickable { onOpenBanner?.invoke(b) ?: onOpenAllServices() }
+                        .testTag("services_workbench_showcase")
                 ) {
-                    QuickiShowcaseImage(
-                        drawableRes = R.drawable.img_onboard_services_kit,
-                        contentDescription = "Verified home service professionals",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth(0.64f)
-                        .fillMaxSize()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text(
-                            text = "Home Experts\nin 45 Mins",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                    if (!b.imageUrl.isNullOrBlank()) {
+                        Surface(
+                            shape = CircleShape,
                             color = Color.White,
-                            maxLines = 2
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "${providers.size.coerceAtLeast(1)} verified pros · ${String.format("%.1f", avgRating)}★ avg",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.90f),
-                            maxLines = 1
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(QuickiRadius.pill),
-                        color = Color.White
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .size(160.dp)
+                                .align(Alignment.CenterEnd)
+                                .offset(x = 34.dp, y = 4.dp)
                         ) {
-                            Text(
-                                text = "Book Now",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = ServicesPrimary
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = ServicesPrimary,
-                                modifier = Modifier.size(13.dp)
+                            QuickiShowcaseImage(
+                                drawableRes = 0,
+                                imageUrl = b.imageUrl,
+                                contentDescription = b.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
                     }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth(if (!b.imageUrl.isNullOrBlank()) 0.64f else 1f)
+                            .fillMaxSize()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column {
+                            Text(
+                                text = b.title,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = Color.White,
+                                maxLines = 2
+                            )
+                            if (b.subtitle.isNotBlank()) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = b.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.90f),
+                                    maxLines = 2
+                                )
+                            }
+                        }
+                        if (b.ctaLabel.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(QuickiRadius.pill),
+                                color = Color.White
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = b.ctaLabel,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = ServicesPrimary
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                        contentDescription = null,
+                                        tint = ServicesPrimary,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-        }
-
-        // 2. Compact trust strip
-        item(key = "services_trust", contentType = "trust_strip") {
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = QuickiSpacing.screenHorizontal),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ServiceTrustBadge(
-                    icon = Icons.Filled.Verified,
-                    text = "Verified Pros",
-                    modifier = Modifier.weight(1f)
-                )
-                ServiceTrustBadge(
-                    icon = Icons.Filled.Star,
-                    text = "${String.format("%.1f", avgRating)}★ Rated",
-                    modifier = Modifier.weight(1f)
-                )
-                ServiceTrustBadge(
-                    icon = Icons.Filled.Shield,
-                    text = "30-Day Care",
-                    modifier = Modifier.weight(1f)
-                )
             }
         }
 
@@ -237,61 +224,82 @@ fun ServicesAppHome(
                     )
                 }
             }
-            val rows = ServiceType.entries.chunked(3)
-            Column(
-                modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                rows.forEach { rowTypes ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        rowTypes.forEach { type ->
-                            val pkgs = remember(type, servicePackages) {
-                                servicePackages.filter { it.serviceType == type }
-                                    .ifEmpty { QuickiSeedData.packagesForService(type) }
-                            }
-                            val minPrice = pkgs.minOfOrNull { it.price } ?: 199
-                            val prosCount = proCountByType[type.name] ?: 0
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(QuickiRadius.image))
-                                    .clickable { onOpenServiceType(type) }
-                                    .testTag("home_service_chip_${type.name}"),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = ServicesTint.copy(alpha = 0.65f),
+            if (availableServiceTypes.isEmpty()) {
+                Text(
+                    text = "Service categories will appear here once available in your area.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = accent.textMuted,
+                    modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 4.dp)
+                )
+            } else {
+                val rows = availableServiceTypes.chunked(3)
+                Column(
+                    modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rows.forEach { rowTypes ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowTypes.forEach { type ->
+                                val pkgs = remember(type, servicePackages) {
+                                    servicePackages.filter { it.serviceType == type }
+                                }
+                                val minPrice = pkgs.minOfOrNull { it.price }
+                                    ?: providers.filter { it.serviceType.equals(type.name, ignoreCase = true) }
+                                        .minOfOrNull { it.priceStart.toInt() }
+                                Column(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(76.dp)
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(QuickiRadius.image))
+                                        .clickable { onOpenServiceType(type) }
+                                        .testTag("home_service_chip_${type.name}"),
+                                    horizontalAlignment = Alignment.CenterHorizontally
                                 ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        CategoryThumbnailImage(
-                                            imageKey = type.name.lowercase(),
-                                            contentDescription = type.label,
-                                            cornerRadius = 14.dp,
-                                            modifier = Modifier.size(60.dp)
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = ServicesTint.copy(alpha = 0.65f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(76.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            CategoryThumbnailImage(
+                                                imageKey = type.name.lowercase(),
+                                                contentDescription = type.label,
+                                                cornerRadius = 14.dp,
+                                                modifier = Modifier.size(60.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = type.label,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = accent.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (minPrice != null && minPrice > 0) {
+                                        Text(
+                                            text = "From ${formatRupees(minPrice)}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ServicesPrimary,
+                                            maxLines = 1
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "${proCountByType[type.name] ?: 0} pros",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ServicesPrimary,
+                                            maxLines = 1
                                         )
                                     }
                                 }
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = type.label,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = accent.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = if (prosCount > 0) "From ${formatRupees(minPrice)}" else "From ${formatRupees(minPrice)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ServicesPrimary,
-                                    maxLines = 1
-                                )
+                            }
+                            repeat(3 - rowTypes.size) {
+                                Spacer(Modifier.weight(1f))
                             }
                         }
                     }
@@ -299,38 +307,40 @@ fun ServicesAppHome(
             }
         }
 
-        // 4. Standard Rate Card Packages (horizontal carousel)
-        item(key = "services_packages", contentType = "packages_carousel") {
-            Spacer(Modifier.height(18.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "Popular Packages",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = accent.textPrimary
-                )
-                TextButton(onClick = onOpenAllServices) {
+        // 4. Standard Rate Card Packages (DB-backed horizontal carousel)
+        if (topPackages.isNotEmpty()) {
+            item(key = "services_packages", contentType = "packages_carousel") {
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "See All",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = ServicesPrimary
+                        text = "Popular Packages",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = accent.textPrimary
                     )
+                    TextButton(onClick = onOpenAllServices) {
+                        Text(
+                            text = "See All",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = ServicesPrimary
+                        )
+                    }
                 }
-            }
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(topPackages, key = { it.id }, contentType = { "service_pkg" }) { pkg ->
-                    ServiceRateCardTile(
-                        pkg = pkg,
-                        onClick = { onOpenServiceType(pkg.serviceType) }
-                    )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(topPackages, key = { it.id }, contentType = { "service_pkg" }) { pkg ->
+                        ServiceRateCardTile(
+                            pkg = pkg,
+                            onClick = { onOpenServiceType(pkg.serviceType) }
+                        )
+                    }
                 }
             }
         }
@@ -538,29 +548,36 @@ private fun ServiceProviderListRow(
                     }
                 }
                 Text(
-                    text = "${provider.serviceTypeLabel} · ${provider.experienceYears} yrs exp",
+                    text = if (provider.experienceYears > 0L) "${provider.serviceTypeLabel} · ${provider.experienceYears} yrs exp"
+                    else provider.serviceTypeLabel,
                     style = MaterialTheme.typography.bodySmall,
                     color = accent.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(5.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(Icons.Filled.Star, contentDescription = null, tint = accent.offer, modifier = Modifier.size(14.dp))
-                    Text(
-                        text = String.format("%.1f", provider.rating),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = accent.textPrimary
-                    )
-                    Text("·", color = accent.textMuted)
-                    Text(
-                        text = "From ${formatRupees(provider.priceStart)}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = ServicesPrimary
-                    )
+                if (provider.rating > 0.0 || provider.priceStart > 0L) {
+                    Spacer(Modifier.height(5.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (provider.rating > 0.0) {
+                            Icon(Icons.Filled.Star, contentDescription = null, tint = accent.offer, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = String.format("%.1f", provider.rating),
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textPrimary
+                            )
+                        }
+                        if (provider.priceStart > 0L) {
+                            if (provider.rating > 0.0) Text("·", color = accent.textMuted)
+                            Text(
+                                text = "From ${formatRupees(provider.priceStart)}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = ServicesPrimary
+                            )
+                        }
+                    }
                 }
             }
             Spacer(Modifier.width(8.dp))

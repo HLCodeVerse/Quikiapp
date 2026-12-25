@@ -34,7 +34,7 @@ import com.example.data.model.WarrantyClaimDto
 import com.example.data.remote.ApiJsonMapper.optDoubleOrNull
 import com.example.data.remote.ApiJsonMapper.optLongCompat
 import com.example.data.remote.ApiJsonMapper.optStringOrNull
-import com.example.data.seed.ServicePackage
+import com.example.data.model.ServicePackage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,7 +47,14 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.logging.HttpLoggingInterceptor
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -58,11 +65,16 @@ class QuickiApiClient(
 ) {
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val refreshMutex = Mutex()
+    private val _serverWaking = MutableStateFlow(false)
+    val serverWaking: StateFlow<Boolean> = _serverWaking.asStateFlow()
+    @Volatile
+    private var lastWarmupMs: Long = 0L
 
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(25, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(25, TimeUnit.SECONDS)
+        .connectTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(45, TimeUnit.SECONDS)
+        .retryOnConnectionFailure(true)
         .apply {
             if (BuildConfig.DEBUG) {
                 addInterceptor(
@@ -73,6 +85,31 @@ class QuickiApiClient(
             }
         }
         .build()
+
+    /**
+     * Lightweight ping to wake up cold-started backend containers before user submits OTP.
+     */
+    suspend fun warmUpServer() = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (now - lastWarmupMs < 45_000L) return@withContext
+        lastWarmupMs = now
+        val healthReq = Request.Builder()
+            .url("$baseUrl/health")
+            .get()
+            .header("Accept", "application/json")
+            .header("User-Agent", "QuikiAndroid/${BuildConfig.VERSION_NAME}")
+            .build()
+        runCatching {
+            okHttpClient.newCall(healthReq).execute().use { /* discard body */ }
+        }.onFailure {
+            val cfgReq = Request.Builder()
+                .url("$baseUrl/v1/config")
+                .get()
+                .header("Accept", "application/json")
+                .build()
+            runCatching { okHttpClient.newCall(cfgReq).execute().use { } }
+        }
+    }
 
     // ---------- Auth & Profile ----------
 
@@ -259,6 +296,8 @@ class QuickiApiClient(
         }
         return JSONObject().apply {
             put("label", cleanLabel)
+            if (address.recipientName.isNotBlank()) put("recipient_name", address.recipientName.trim().take(80))
+            if (address.recipientPhone.isNotBlank()) put("recipient_phone", address.recipientPhone.filter(Char::isDigit).takeLast(10))
             put("line1", cleanLine1)
             if (!address.landmark.isNullOrBlank()) put("landmark", address.landmark.trim())
             put("city", cleanCity)
@@ -474,9 +513,36 @@ class QuickiApiClient(
             body = JSONObject().put("store_id", storeId),
             requireAuth = true
         )
+        val cartObj = cartResp.optJSONObject("cart") ?: cartResp
         val cartId = cartResp.optStringOrNull("id", "cart_id")
-            ?: cartResp.optJSONObject("cart")?.optStringOrNull("id")
+            ?: cartObj.optStringOrNull("id", "cart_id")
             ?: return null
+
+        // Clear any stale server-side cart items so retries/re-checkouts never double-count quantities
+        val existingItems = cartObj.optJSONArray("items") ?: runCatching {
+            val allCarts = requestAny("GET", "/v1/carts", requireAuth = true)
+            val cartsArr = extractArray(allCarts, "carts", "items")
+            var matched: JSONArray? = null
+            for (i in 0 until cartsArr.length()) {
+                val c = cartsArr.optJSONObject(i) ?: continue
+                if (c.optStringOrNull("id", "cart_id") == cartId) {
+                    matched = c.optJSONArray("items") ?: c.optJSONArray("cart_items")
+                    break
+                }
+            }
+            matched
+        }.getOrNull()
+
+        if (existingItems != null) {
+            for (i in 0 until existingItems.length()) {
+                val row = existingItems.optJSONObject(i) ?: continue
+                val rowId = row.optStringOrNull("id", "cart_item_id", "cartItemId") ?: continue
+                runCatching {
+                    requestAny("DELETE", "/v1/carts/$cartId/items/$rowId", requireAuth = true)
+                }
+            }
+        }
+
         items.forEach { item ->
             val itemBody = JSONObject().apply {
                 put("item_id", item.itemId)
@@ -621,6 +687,8 @@ class QuickiApiClient(
                     "address_snapshot",
                     JSONObject().apply {
                         put("label", address.label)
+                        if (address.recipientName.isNotBlank()) put("recipient_name", address.recipientName.trim())
+                        if (address.recipientPhone.isNotBlank()) put("recipient_phone", address.recipientPhone.filter(Char::isDigit).takeLast(10))
                         put("line1", address.fullAddress)
                         put("full_address", address.fullAddress)
                         if (!address.landmark.isNullOrBlank()) put("landmark", address.landmark)
@@ -752,12 +820,18 @@ class QuickiApiClient(
                     "address_snapshot",
                     JSONObject().apply {
                         put("label", address.label)
+                        if (address.recipientName.isNotBlank()) put("recipient_name", address.recipientName.trim())
+                        if (address.recipientPhone.isNotBlank()) put("recipient_phone", address.recipientPhone.filter(Char::isDigit).takeLast(10))
                         put("line1", address.fullAddress)
                         put("full_address", address.fullAddress)
                         if (!address.landmark.isNullOrBlank()) put("landmark", address.landmark)
                         put("city", address.city)
                         if (address.state.isNotBlank()) put("state", address.state)
                         put("pincode", address.pincode)
+                        if (address.lat != null && address.lng != null) {
+                            put("lat", address.lat)
+                            put("lng", address.lng)
+                        }
                     }
                 )
             }
@@ -1141,7 +1215,8 @@ class QuickiApiClient(
         body: JSONObject? = null,
         requireAuth: Boolean = true,
         idempotencyKey: String? = null,
-        retryOn401: Boolean = true
+        retryOn401: Boolean = true,
+        retryOnTransient: Boolean = true
     ): Any? = withContext(Dispatchers.IO) {
         val session = prefs.getAuthSessionSnapshot()
         val urlBuilder = "$baseUrl$path".toHttpUrl().newBuilder()
@@ -1159,8 +1234,9 @@ class QuickiApiClient(
             reqBuilder.header("Idempotency-Key", idempotencyKey)
         }
 
+        val upperMethod = method.uppercase()
         val reqBody = body?.toString()?.toRequestBody(jsonMediaType)
-        when (method.uppercase()) {
+        when (upperMethod) {
             "GET" -> reqBuilder.get()
             "POST" -> reqBuilder.post(reqBody ?: "{}".toRequestBody(jsonMediaType))
             "PATCH" -> reqBuilder.patch(reqBody ?: "{}".toRequestBody(jsonMediaType))
@@ -1168,18 +1244,74 @@ class QuickiApiClient(
             "DELETE" -> if (reqBody != null) reqBuilder.delete(reqBody) else reqBuilder.delete()
         }
 
+        val canRetryColdStart = retryOnTransient && (
+            upperMethod == "GET" ||
+                path == "/v1/auth/otp/send" ||
+                path == "/v1/auth/otp/verify" ||
+                !idempotencyKey.isNullOrBlank()
+            )
+
         val response = try {
             okHttpClient.newCall(reqBuilder.build()).execute()
         } catch (ioe: IOException) {
-            throw QuickiApiException(
-                httpStatus = 0,
-                code = "NETWORK_ERROR",
-                message = "Unable to reach Quiki server. Check internet connection and retry."
-            )
+            if (canRetryColdStart && (ioe is SocketTimeoutException || ioe is ConnectException)) {
+                _serverWaking.value = true
+                try {
+                    delay(1_500L)
+                    return@withContext requestAny(
+                        method = method,
+                        path = path,
+                        query = query,
+                        body = body,
+                        requireAuth = requireAuth,
+                        idempotencyKey = idempotencyKey,
+                        retryOn401 = retryOn401,
+                        retryOnTransient = false
+                    )
+                } finally {
+                    _serverWaking.value = false
+                }
+            }
+            when (ioe) {
+                is SocketTimeoutException -> throw QuickiApiException(
+                    httpStatus = 0,
+                    code = "TIMEOUT",
+                    message = "Server timed out while waking up. Please try again in a moment."
+                )
+                is UnknownHostException -> throw QuickiApiException(
+                    httpStatus = 0,
+                    code = "NO_INTERNET",
+                    message = "No internet connection. Check Wi-Fi or mobile data and retry."
+                )
+                else -> throw QuickiApiException(
+                    httpStatus = 0,
+                    code = "NETWORK_ERROR",
+                    message = "Unable to reach Quiki server. Check internet connection and retry."
+                )
+            }
         }
 
         val rawBody = response.use { it.body?.string().orEmpty() }
         val status = response.code
+
+        if (canRetryColdStart && status in setOf(502, 503, 504)) {
+            _serverWaking.value = true
+            try {
+                delay(1_500L)
+                return@withContext requestAny(
+                    method = method,
+                    path = path,
+                    query = query,
+                    body = body,
+                    requireAuth = requireAuth,
+                    idempotencyKey = idempotencyKey,
+                    retryOn401 = retryOn401,
+                    retryOnTransient = false
+                )
+            } finally {
+                _serverWaking.value = false
+            }
+        }
 
         if (status == 401 && retryOn401 && requireAuth) {
             val refreshed = tryRefreshToken(failedAccessToken = session.accessToken)
@@ -1191,7 +1323,8 @@ class QuickiApiClient(
                     body = body,
                     requireAuth = requireAuth,
                     idempotencyKey = idempotencyKey,
-                    retryOn401 = false
+                    retryOn401 = false,
+                    retryOnTransient = retryOnTransient
                 )
             } else {
                 prefs.clearAuthSession()
@@ -1206,7 +1339,10 @@ class QuickiApiClient(
 
         if (status !in 200..299 || errorObj != null) {
             val code = errorObj?.optStringOrNull("code") ?: "HTTP_$status"
-            val baseMsg = errorObj?.optStringOrNull("message") ?: "Request failed ($status)"
+            val baseMsg = errorObj?.optStringOrNull("message") ?: when (status) {
+                502, 503, 504 -> "Server is starting up or temporarily busy. Please try again."
+                else -> "Request failed ($status)"
+            }
             val detailsMsg = formatErrorDetails(errorObj?.optJSONObject("details"))
             val fullMsg = if (!detailsMsg.isNullOrBlank()) "$baseMsg ($detailsMsg)" else baseMsg
             throw QuickiApiException(status, code, fullMsg, requestId)
