@@ -82,8 +82,10 @@ import com.example.R
 import com.example.core.formatRupees
 import com.example.data.model.Banner
 import com.example.data.model.CartState
+import com.example.data.model.CategoryItem
 import com.example.data.model.Coupon
 import com.example.data.model.ItemAddOn
+import com.example.data.model.ItemVariant
 import com.example.data.model.Order
 import com.example.data.model.ServiceProvider
 import com.example.data.model.ServiceType
@@ -154,7 +156,10 @@ fun HomeScreen(
     onToggleFavoriteStore: (String) -> Unit,
     onToggleFavoriteItem: (String) -> Unit,
     onSeedDemo: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    categories: List<CategoryItem> = emptyList(),
+    onOpenBanner: ((Banner) -> Unit)? = null,
+    onAddItemWithVariant: ((Store, StoreItem, List<ItemAddOn>, Int, ItemVariant?) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     val favStores = userProfile?.favoriteStoreIds.orEmpty()
@@ -517,7 +522,9 @@ fun HomeScreen(
                         onToggleFavoriteStore = onToggleFavoriteStore,
                         onSwitchVertical = onSelectVertical,
                         onSeedDemo = onSeedDemo,
-                        onRetry = onRetry
+                        onRetry = onRetry,
+                        categories = categories,
+                        onOpenBanner = onOpenBanner
                     )
 
                     Vertical.GROCERY -> GroceryAppHome(
@@ -536,7 +543,8 @@ fun HomeScreen(
                         onDecrementItem = onDecrementItem,
                         onToggleFavoriteStore = onToggleFavoriteStore,
                         onSeedDemo = onSeedDemo,
-                        onRetry = onRetry
+                        onRetry = onRetry,
+                        categories = categories
                     )
 
                     Vertical.SERVICES -> ServicesAppHome(
@@ -574,6 +582,12 @@ fun HomeScreen(
             onAddToCart = { addOns, qty ->
                 onAddItem(store, item, addOns, qty)
                 detailPair = null
+            },
+            onAddVariantToCart = onAddItemWithVariant?.let { cb ->
+                { variant, addOns, qty ->
+                    cb(store, item, addOns, qty, variant)
+                    detailPair = null
+                }
             }
         )
     }
@@ -985,32 +999,39 @@ fun SeedPromptCard(isSeeding: Boolean, onSeedDemo: () -> Unit) {
         shape = RoundedCornerShape(QuickiRadius.card),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         border = BorderStroke(1.dp, accent.divider),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp)
     ) {
         Column(
-            modifier = Modifier.padding(22.dp),
+            modifier = Modifier.padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Surface(shape = CircleShape, color = accent.tint, modifier = Modifier.size(58.dp)) {
                 Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = accent.primary, modifier = Modifier.size(28.dp))
+                    Icon(
+                        Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        tint = accent.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Text("Catalog is empty", style = MaterialTheme.typography.titleMedium)
+            Text("No stores available right now", style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(4.dp))
             Text(
-                "Load Quiki kitchens, grocery stores, service pros, banners & coupons.",
+                "We couldn't find active outlets in your area. Try refreshing or switching your delivery address.",
                 style = MaterialTheme.typography.bodySmall,
                 color = accent.textMuted
             )
             Spacer(Modifier.height(16.dp))
             PrimaryButton(
-                text = if (isSeeding) "Seeding catalog..." else "Load Demo Catalog",
+                text = if (isSeeding) "Refreshing..." else "Refresh Catalog",
                 onClick = onSeedDemo,
                 enabled = !isSeeding,
                 loading = isSeeding,
-                testTag = "home_seed_button"
+                testTag = "home_refresh_catalog_button"
             )
         }
     }

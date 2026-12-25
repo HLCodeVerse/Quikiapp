@@ -20,6 +20,10 @@ class QuickiApiException(
         "UNAUTHENTICATED" -> "Your session has expired. Please sign in again."
         "MAINTENANCE", "SERVICE_PAUSED" -> message.ifBlank { "Quiki is briefly paused for maintenance. Please try again shortly." }
         "GATEWAY_NOT_CONFIGURED" -> "Online payment gateway is currently unavailable. Please choose Wallet or Pay on Delivery."
+        "TICKET_CLOSED" -> "This support ticket is closed. Reopen it to send a new message."
+        "REFUND_EXCEEDS_CAPTURED" -> "Refund amount exceeds the remaining refundable payment balance."
+        "MAKER_CHECKER_VIOLATION" -> "This action requires approval from another team member."
+        "COOLING_OFF_ACTIVE" -> "Bank account is within the 24-hour security cooling-off window."
         else -> message.ifBlank { "Something went wrong (HTTP $httpStatus). Please try again." }
     }
 }

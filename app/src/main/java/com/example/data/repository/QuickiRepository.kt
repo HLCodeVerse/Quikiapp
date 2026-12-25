@@ -13,21 +13,33 @@ import com.example.data.model.Banner
 import com.example.data.model.Booking
 import com.example.data.model.BookingStatus
 import com.example.data.model.CartState
+import com.example.data.model.CategoryItem
 import com.example.data.model.CoinTransaction
+import com.example.data.model.ConsentRecord
 import com.example.data.model.Coupon
 import com.example.data.model.DEFAULT_SERVICE_SLOTS
+import com.example.data.model.NotificationPrefs
 import com.example.data.model.Order
+import com.example.data.model.OrderContactsDto
+import com.example.data.model.OrderInvoiceDto
 import com.example.data.model.OrderLineItem
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PrivacyRequestDto
+import com.example.data.model.ReferralsSummaryDto
+import com.example.data.model.RefundRecord
 import com.example.data.model.Review
 import com.example.data.model.ServiceProvider
 import com.example.data.model.SlotLock
 import com.example.data.model.Store
 import com.example.data.model.StoreItem
+import com.example.data.model.SupportTicket
+import com.example.data.model.TicketMessage
 import com.example.data.model.UserProfile
 import com.example.data.model.WalletTransaction
+import com.example.data.model.WarrantyClaimDto
 import com.example.data.remote.QuickiApiException
+import com.example.data.remote.QuoteResult
 import com.example.data.seed.QuickiSeedData
 import com.example.data.seed.ServicePackage
 import com.google.firebase.Firebase
@@ -41,6 +53,7 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 
@@ -130,12 +143,30 @@ class QuickiRepository(
             }
             .logFirestoreErrors(OperationType.LIST, "banners")
 
+    fun observeCategories(): Flow<List<CategoryItem>> =
+        apiStore?.observeCategories() ?: flowOf(emptyList())
+
     fun observeCoupons(): Flow<List<Coupon>> =
         apiStore?.observeCoupons() ?: localStore?.observeCoupons() ?: db.collection("coupons")
             .whereEqualTo("active", true)
             .snapshots()
             .map { snap -> snap.toObjects(Coupon::class.java, estimate) }
             .logFirestoreErrors(OperationType.LIST, "coupons")
+
+    fun observeReferralsSummary(): Flow<ReferralsSummaryDto?> =
+        apiStore?.observeReferralsSummary() ?: flowOf(null)
+
+    fun observeTickets(): Flow<List<SupportTicket>> =
+        apiStore?.observeTickets() ?: flowOf(emptyList())
+
+    fun observeRefunds(): Flow<List<RefundRecord>> =
+        apiStore?.observeRefunds() ?: flowOf(emptyList())
+
+    fun observeConsents(): Flow<List<ConsentRecord>> =
+        apiStore?.observeConsents() ?: flowOf(emptyList())
+
+    fun observePrivacyRequests(): Flow<List<PrivacyRequestDto>> =
+        apiStore?.observePrivacyRequests() ?: flowOf(emptyList())
 
     fun observeOrders(uid: String): Flow<List<Order>> =
         apiStore?.observeOrders() ?: localStore?.observeOrders() ?: db.collection("orders")
@@ -223,8 +254,20 @@ class QuickiRepository(
     suspend fun updateActiveLocation(lat: Double?, lng: Double?, label: String, addressId: String? = null): Result<Unit> =
         apiStore?.updateActiveLocation(lat, lng, label, addressId) ?: Result.success(Unit)
 
-    suspend fun prepareOrderRazorpay(cart: CartState, addressText: String): Result<PendingOnlinePayment> =
-        apiStore?.prepareOrderRazorpay(cart, addressText)
+    suspend fun createOrderQuote(
+        cart: CartState,
+        addressText: String,
+        tipRupees: Int = 0
+    ): Result<QuoteResult> =
+        apiStore?.createOrderQuote(cart, addressText, tipRupees)
+            ?: Result.failure(IllegalStateException("Live quote requires server connection."))
+
+    suspend fun prepareOrderRazorpay(
+        cart: CartState,
+        addressText: String,
+        tipRupees: Int = 0
+    ): Result<PendingOnlinePayment> =
+        apiStore?.prepareOrderRazorpay(cart, addressText, tipRupees)
             ?: Result.failure(IllegalStateException("Online order intent unavailable offline."))
 
     suspend fun prepareBookingRazorpay(
@@ -268,17 +311,7 @@ class QuickiRepository(
     }
 
     suspend fun seedIfCatalogEmpty(): Result<Unit> {
-        if (apiStore != null) return apiStore.refreshDiscovery()
-        if (localStore != null) return Result.success(Unit)
-        return runFirestoreWrite(OperationType.GET, "seedCheck") {
-            requireUid()
-            val cfgSnap = db.collection("config").document("app").get().await()
-            val storeSnap = db.collection("stores").whereEqualTo("open", true).limit(1).get().await()
-            val provSnap = db.collection("providers").whereEqualTo("verified", true).limit(1).get().await()
-            if (!cfgSnap.exists() || storeSnap.isEmpty || provSnap.isEmpty) {
-                seedDemoData().getOrThrow()
-            }
-        }
+        return apiStore?.refreshDiscovery() ?: Result.success(Unit)
     }
 
     // --- User Profile, Addresses, Coins & Referrals ---
@@ -933,6 +966,115 @@ class QuickiRepository(
             ).await()
         }
 
+    suspend fun markAllNotificationsRead(): Result<Unit> =
+        apiStore?.markAllNotificationsRead() ?: if (localStore != null) {
+            Result.success(Unit)
+        } else {
+            runFirestoreWrite(OperationType.UPDATE, "notifications/read-all") {
+                val uid = requireUid()
+                val snap = db.collection("notifications")
+                    .whereEqualTo("userId", uid)
+                    .whereEqualTo("read", false)
+                    .get()
+                    .await()
+                if (!snap.isEmpty) {
+                    val batch = db.batch()
+                    snap.documents.forEach { doc ->
+                        batch.update(
+                            doc.reference,
+                            mapOf("read" to true, "updatedAt" to FieldValue.serverTimestamp())
+                        )
+                    }
+                    batch.commit().await()
+                }
+            }
+        }
+
+    suspend fun updateNotificationPrefs(prefs: NotificationPrefs): Result<Unit> =
+        apiStore?.updateNotificationPrefs(prefs) ?: Result.success(Unit)
+
+    suspend fun getOrderInvoice(orderId: String): Result<OrderInvoiceDto> =
+        apiStore?.getOrderInvoice(orderId)
+            ?: Result.failure(IllegalStateException("Invoices are available for live server orders."))
+
+    suspend fun getOrderContacts(orderId: String): Result<OrderContactsDto> =
+        apiStore?.getOrderContacts(orderId)
+            ?: Result.failure(IllegalStateException("Masked contacts require a live connection."))
+
+    suspend fun reorderOrder(orderId: String): Result<String?> =
+        apiStore?.reorderOrder(orderId) ?: Result.success(null)
+
+    suspend fun respondOrderSubstitution(orderId: String, orderItemId: String, accept: Boolean): Result<Unit> =
+        apiStore?.respondOrderSubstitution(orderId, orderItemId, accept)
+            ?: Result.failure(IllegalStateException("Substitution actions require a live connection."))
+
+    suspend fun rescheduleBooking(
+        bookingId: String,
+        dateKey: String,
+        slotLabel: String,
+        slotStartIso: String? = null
+    ): Result<Booking> =
+        apiStore?.rescheduleBooking(bookingId, dateKey, slotLabel, slotStartIso)
+            ?: Result.failure(IllegalStateException("Rescheduling requires a live connection."))
+
+    suspend fun respondBookingExtra(bookingId: String, extraId: String, approve: Boolean): Result<Unit> =
+        apiStore?.respondBookingExtra(bookingId, extraId, approve)
+            ?: Result.failure(IllegalStateException("Extra charge approval requires a live connection."))
+
+    suspend fun getWarrantyClaims(bookingId: String): Result<List<WarrantyClaimDto>> =
+        apiStore?.getWarrantyClaims(bookingId) ?: Result.success(emptyList())
+
+    suspend fun createWarrantyClaim(
+        bookingId: String,
+        reason: String,
+        description: String?
+    ): Result<WarrantyClaimDto> =
+        apiStore?.createWarrantyClaim(bookingId, reason, description)
+            ?: Result.failure(IllegalStateException("Warranty claims require a live connection."))
+
+    suspend fun refreshSupportAndPrivacy() {
+        apiStore?.refreshSupportAndPrivacy()
+    }
+
+    suspend fun createRefund(
+        entityType: String,
+        entityId: String,
+        amountRupees: Long,
+        reason: String
+    ): Result<RefundRecord> =
+        apiStore?.createRefund(entityType, entityId, amountRupees, reason)
+            ?: Result.failure(IllegalStateException("Refund requests require a live connection."))
+
+    suspend fun getTicketDetail(ticketId: String): Result<SupportTicket> =
+        apiStore?.getTicketDetail(ticketId)
+            ?: Result.failure(IllegalStateException("Support tickets require a live connection."))
+
+    suspend fun createTicket(
+        category: String,
+        subject: String,
+        description: String,
+        orderId: String? = null,
+        bookingId: String? = null
+    ): Result<SupportTicket> =
+        apiStore?.createTicket(category, subject, description, orderId, bookingId)
+            ?: Result.failure(IllegalStateException("Support tickets require a live connection."))
+
+    suspend fun postTicketMessage(ticketId: String, message: String): Result<TicketMessage> =
+        apiStore?.postTicketMessage(ticketId, message)
+            ?: Result.failure(IllegalStateException("Support tickets require a live connection."))
+
+    suspend fun updateTicketStatus(ticketId: String, status: String): Result<SupportTicket> =
+        apiStore?.updateTicketStatus(ticketId, status)
+            ?: Result.failure(IllegalStateException("Support tickets require a live connection."))
+
+    suspend fun recordConsent(purpose: String, granted: Boolean): Result<ConsentRecord> =
+        apiStore?.recordConsent(purpose, granted)
+            ?: Result.failure(IllegalStateException("Consent preferences require a live connection."))
+
+    suspend fun createPrivacyRequest(requestType: String, details: String): Result<PrivacyRequestDto> =
+        apiStore?.createPrivacyRequest(requestType, details)
+            ?: Result.failure(IllegalStateException("Privacy requests require a live connection."))
+
     // --- Transactional Order Placement, Cancel & Stock Restore ---
 
     suspend fun placeOrderTransaction(
@@ -941,8 +1083,9 @@ class QuickiRepository(
         paymentMethod: PaymentMethod,
         config: AppConfig,
         paymentStatus: String = "PENDING",
-        paymentId: String? = null
-    ): Result<String> = apiStore?.placeOrder(cart, addressText, paymentMethod)
+        paymentId: String? = null,
+        tipRupees: Int = 0
+    ): Result<String> = apiStore?.placeOrder(cart, addressText, paymentMethod, tipRupees)
         ?: localStore?.placeOrder(cart, addressText, paymentMethod, config, paymentStatus, paymentId)
         ?: runFirestoreWrite(OperationType.WRITE, "orders") {
         val uid = requireUid()
@@ -1278,7 +1421,7 @@ class QuickiRepository(
         val nowMs = System.currentTimeMillis()
         val estimatedPrice = (overrideServicePrice ?: provider.priceStart).coerceIn(0L, 50000L)
         val visitingFee = provider.visitingFee
-        val platformFee = config.platformFee
+        val platformFee = config.servicePlatformFee
         val total = visitingFee + estimatedPrice + platformFee
         val coinsEarned = 25L
 
@@ -1513,142 +1656,10 @@ class QuickiRepository(
         batch.commit().await()
     }
 
-    // --- Demo Seed Catalog ---
+    // --- Live Catalog Refresh (demo seeding removed for production) ---
 
-    suspend fun seedDemoData(): Result<Unit> = apiStore?.refreshDiscovery() ?: localStore?.reseedCatalog() ?: runFirestoreWrite(OperationType.WRITE, "seed") {
-        requireUid()
-        val cfgRef = db.collection("config").document("app")
-        val existingCfg = cfgRef.get().await()
-        // Batch 1: config, banners, coupons, providers, stores
-        val b1 = db.batch()
-        val cfgData = mutableMapOf<String, Any>(
-            "deliveryFee" to 25L,
-            "freeDeliveryAbove" to 299L,
-            "platformFee" to 5L,
-            "demoMode" to true,
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-        if (!existingCfg.exists()) {
-            cfgData["latestVersionCode"] = 1L
-            cfgData["minVersionCode"] = 1L
-            cfgData["latestVersionName"] = "1.0"
-            cfgData["updateTitle"] = "Update Available"
-            cfgData["updateMessage"] = "You're on the latest version of Quiki."
-            cfgData["updateUrl"] = ""
-            cfgData["forceUpdate"] = false
-        }
-        b1.set(cfgRef, cfgData, com.google.firebase.firestore.SetOptions.merge())
-        for (banner in QuickiSeedData.banners) {
-            b1.set(
-                db.collection("banners").document(banner.id),
-                mapOf(
-                    "title" to banner.title,
-                    "subtitle" to banner.subtitle,
-                    "ctaLabel" to banner.ctaLabel,
-                    "vertical" to banner.vertical.name,
-                    "badge" to banner.badge,
-                    "imageKey" to banner.imageKey,
-                    "accentHex" to banner.accentHex,
-                    "couponCode" to banner.couponCode,
-                    "sortOrder" to banner.sortOrder.toLong(),
-                    "active" to true,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-        }
-        for (coupon in QuickiSeedData.coupons) {
-            b1.set(
-                db.collection("coupons").document(coupon.id),
-                mapOf(
-                    "code" to coupon.code,
-                    "title" to coupon.title,
-                    "description" to coupon.description,
-                    "discountType" to coupon.discountType,
-                    "discountValue" to coupon.discountValue.toLong(),
-                    "minOrder" to coupon.minOrder.toLong(),
-                    "maxDiscount" to coupon.maxDiscount.toLong(),
-                    "category" to coupon.category,
-                    "active" to true,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-        }
-        for (provider in QuickiSeedData.providers) {
-            b1.set(
-                db.collection("providers").document(provider.id),
-                mapOf(
-                    "name" to provider.name,
-                    "serviceType" to provider.serviceType.name,
-                    "serviceTypeLabel" to provider.serviceType.label,
-                    "rating" to provider.rating,
-                    "reviewCount" to provider.reviewCount.toLong(),
-                    "experienceYears" to provider.experienceYears.toLong(),
-                    "priceStart" to provider.priceStart.toLong(),
-                    "visitingFee" to provider.visitingFee.toLong(),
-                    "etaMinutes" to provider.etaMinutes.toLong(),
-                    "bio" to provider.bio,
-                    "skills" to provider.skills,
-                    "verified" to true,
-                    "imageKey" to provider.serviceType.name.lowercase(),
-                    "accentHex" to provider.accentHex,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-        }
-        for (store in QuickiSeedData.stores) {
-            b1.set(
-                db.collection("stores").document(store.id),
-                mapOf(
-                    "name" to store.name,
-                    "vertical" to store.vertical.name,
-                    "tagline" to store.tagline,
-                    "cuisineOrCategory" to store.cuisineOrCategory,
-                    "rating" to store.rating,
-                    "reviewCount" to store.reviewCount.toLong(),
-                    "etaMinutes" to store.etaMinutes.toLong(),
-                    "distanceKm" to store.distanceKm,
-                    "costForTwo" to store.costForTwo.toLong(),
-                    "vegOnly" to store.vegOnly,
-                    "offerBadge" to store.offerBadge,
-                    "imageKey" to store.imageKey,
-                    "accentHex" to store.accentHex,
-                    "address" to store.address,
-                    "open" to true,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            )
-        }
-        b1.commit().await()
-
-        // Batch 2: all 64 store items (8 per store across 8 stores)
-        val b2 = db.batch()
-        for (store in QuickiSeedData.stores) {
-            for (item in store.items) {
-                val addOnMaps = item.addOns.map { mapOf("name" to it.name, "price" to it.price.toLong()) }
-                b2.set(
-                    db.collection("stores").document(store.id).collection("items").document(item.id),
-                    mapOf(
-                        "storeId" to store.id,
-                        "vertical" to store.vertical.name,
-                        "name" to item.name,
-                        "description" to item.description,
-                        "category" to item.category,
-                        "unitLabel" to item.unitLabel,
-                        "price" to item.price.toLong(),
-                        "mrp" to item.mrp.toLong(),
-                        "veg" to item.veg,
-                        "recommended" to item.recommended,
-                        "stock" to item.stock.toLong(),
-                        "rating" to item.rating,
-                        "imageKey" to item.imageKey,
-                        "addOns" to addOnMaps,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
-            }
-        }
-        b2.commit().await()
-    }
+    suspend fun seedDemoData(): Result<Unit> =
+        apiStore?.refreshDiscovery() ?: Result.success(Unit)
 
     // --- Delete Account Data ---
 

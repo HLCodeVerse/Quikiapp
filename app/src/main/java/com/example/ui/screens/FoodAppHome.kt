@@ -69,6 +69,7 @@ import com.example.core.formatRupees
 import com.example.core.safeEnum
 import com.example.data.model.Banner
 import com.example.data.model.CartState
+import com.example.data.model.CategoryItem
 import com.example.data.model.Coupon
 import com.example.data.model.ItemAddOn
 import com.example.data.model.Order
@@ -128,7 +129,9 @@ fun FoodAppHome(
     onToggleFavoriteStore: (String) -> Unit,
     onSwitchVertical: (Vertical) -> Unit,
     onSeedDemo: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    categories: List<CategoryItem> = emptyList(),
+    onOpenBanner: ((Banner) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     var kitchenFilter by remember { mutableStateOf("ALL") }
@@ -263,8 +266,17 @@ fun FoodAppHome(
                                     imageUrl = b.imageUrl,
                                     brush = bgBrush,
                                     onClick = {
-                                        val target = safeEnum(b.vertical, Vertical.FOOD)
-                                        if (target == Vertical.FOOD) onOpenDeals() else onSwitchVertical(target)
+                                        if (onOpenBanner != null) {
+                                            onOpenBanner(b)
+                                        } else {
+                                            val target = safeEnum(b.vertical, Vertical.FOOD)
+                                            when (b.actionType?.uppercase()) {
+                                                "COUPON", "DEALS" -> onOpenDeals()
+                                                "CATEGORY" -> onOpenSubcategory(target, b.actionValue ?: "ALL")
+                                                "VERTICAL" -> onSwitchVertical(safeEnum(b.actionValue ?: b.vertical, target))
+                                                else -> if (target == Vertical.FOOD) onOpenDeals() else onSwitchVertical(target)
+                                            }
+                                        }
                                     }
                                 )
                             }
@@ -350,23 +362,37 @@ fun FoodAppHome(
                 modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)
             )
             Spacer(Modifier.height(10.dp))
+            val liveFoodCats = remember(categories) {
+                categories.filter { it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) }
+            }
             val allSubs = remember { QuickiSeedData.foodSubcategories }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                items(allSubs, key = { it.id }) { sub ->
-                    val shortLabel = when {
-                        sub.label.contains("Chai", ignoreCase = true) -> "Chai"
-                        sub.label.contains("Thalis", ignoreCase = true) -> "Thalis"
-                        else -> sub.label
+                if (liveFoodCats.isNotEmpty()) {
+                    items(liveFoodCats, key = { "live_${it.id}" }) { cat ->
+                        CategoryCircle(
+                            label = cat.name.take(14),
+                            imageKey = cat.imageKey ?: "food_biryani",
+                            onClick = { onOpenSubcategory(Vertical.FOOD, cat.name) },
+                            modifier = Modifier.testTag("home_subcat_${cat.id}")
+                        )
                     }
-                    CategoryCircle(
-                        label = shortLabel,
-                        imageKey = sub.imageKey,
-                        onClick = { onOpenSubcategory(Vertical.FOOD, sub.label) },
-                        modifier = Modifier.testTag("home_subcat_${sub.id}")
-                    )
+                } else {
+                    items(allSubs, key = { it.id }) { sub ->
+                        val shortLabel = when {
+                            sub.label.contains("Chai", ignoreCase = true) -> "Chai"
+                            sub.label.contains("Thalis", ignoreCase = true) -> "Thalis"
+                            else -> sub.label
+                        }
+                        CategoryCircle(
+                            label = shortLabel,
+                            imageKey = sub.imageKey,
+                            onClick = { onOpenSubcategory(Vertical.FOOD, sub.label) },
+                            modifier = Modifier.testTag("home_subcat_${sub.id}")
+                        )
+                    }
                 }
                 item(key = "food_cat_more") {
                     CategoryCircle(

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -71,6 +72,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -98,6 +100,7 @@ import com.example.data.model.CartItem
 import com.example.data.model.CartState
 import com.example.data.model.Coupon
 import com.example.data.model.PaymentMethod
+import com.example.data.remote.QuoteResult
 import com.example.data.model.UiState
 import com.example.data.model.Vertical
 import com.example.ui.components.BillSummary
@@ -719,7 +722,11 @@ fun CheckoutScreen(
     onBack: () -> Unit,
     onAddAddress: () -> Unit,
     onToggleRedeemCoins: () -> Unit = {},
-    onPlaceOrder: (addressText: String, paymentMethod: PaymentMethod) -> Unit
+    onPlaceOrder: (addressText: String, paymentMethod: PaymentMethod) -> Unit,
+    serverQuote: QuoteResult? = null,
+    quoteLoading: Boolean = false,
+    onRefreshQuote: ((addressText: String, tipRupees: Int) -> Unit)? = null,
+    onPlaceOrderWithTip: ((addressText: String, paymentMethod: PaymentMethod, tipRupees: Int) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     val addresses = (addressesState as? UiState.Success)?.data.orEmpty()
@@ -742,14 +749,38 @@ fun CheckoutScreen(
         )
     }
     var selectedSpeedIdx by remember { mutableStateOf(0) }
+    val tipCap = config.maxTipRupees.toInt().coerceAtLeast(0)
+    val tipOptions = remember(tipCap) {
+        listOf(0, 10, 20, 30, 50).filter { it <= tipCap }.ifEmpty { listOf(0) }
+    }
+    var tipRupees by remember { mutableIntStateOf(0) }
 
-    val coinDiscount = cart.coinDiscount(config, availableCoins)
+    LaunchedEffect(selectedAddr, cart.items, cart.appliedCoupon?.code, cart.redeemCoins, tipRupees) {
+        if (selectedAddr.isNotBlank() && !cart.empty) {
+            onRefreshQuote?.invoke(selectedAddr, tipRupees)
+        }
+    }
+
     val maxCoins = cart.maxRedeemableCoins(config, availableCoins)
-    val discount = cart.discount(config)
-    val deliveryFee = cart.deliveryFee(config)
-    val platformFee = cart.platformFee(config)
-    val grandTotal = cart.payableTotal(config, availableCoins)
-    val coinsToEarn = cart.coinsToEarn(config, availableCoins)
+    val coinsBlockedByCoupon = cart.appliedCoupon?.stackableWithCoins == false
+    val localSubtotal = cart.subtotal
+    val localDiscount = cart.discount(config)
+    val localCoinDiscount = cart.coinDiscount(config, availableCoins)
+    val localDeliveryFee = cart.deliveryFee(config)
+    val localPlatformFee = cart.platformFee(config)
+    val localGrandTotal = cart.payableTotal(config, availableCoins) + tipRupees
+    val localCoinsToEarn = cart.coinsToEarn(config, availableCoins)
+
+    val itemTotal = serverQuote?.subtotalRupees?.toInt() ?: localSubtotal
+    val packingFee = serverQuote?.packingFeeRupees?.toInt() ?: 0
+    val taxAmount = serverQuote?.taxRupees?.toInt() ?: 0
+    val deliveryFee = serverQuote?.deliveryFeeRupees?.toInt() ?: localDeliveryFee
+    val platformFee = serverQuote?.platformFeeRupees?.toInt() ?: localPlatformFee
+    val discount = serverQuote?.discountRupees?.toInt() ?: localDiscount
+    val coinDiscount = serverQuote?.coinDiscountRupees?.toInt() ?: localCoinDiscount
+    val effectiveTip = serverQuote?.tipRupees?.toInt() ?: tipRupees
+    val grandTotal = serverQuote?.totalRupees?.toInt() ?: localGrandTotal
+    val coinsToEarn = serverQuote?.coinEarnEstimate?.takeIf { it > 0L } ?: localCoinsToEarn
     val walletEnough = walletBalance >= grandTotal
 
     var paymentMethod by remember {
@@ -1104,7 +1135,7 @@ fun CheckoutScreen(
                                 )
                             }
 
-                            if (maxCoins > 0) {
+                            if (maxCoins > 0 || coinsBlockedByCoupon) {
                                 HorizontalDivider(
                                     color = cardBorder,
                                     modifier = Modifier.padding(horizontal = 14.dp)
@@ -1112,7 +1143,7 @@ fun CheckoutScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { onToggleRedeemCoins() }
+                                        .clickable(enabled = !coinsBlockedByCoupon) { onToggleRedeemCoins() }
                                         .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1133,24 +1164,96 @@ fun CheckoutScreen(
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Use $maxCoins Quiki Coins",
+                                            text = if (coinsBlockedByCoupon) {
+                                                "Quiki Coins unavailable"
+                                            } else {
+                                                "Use $maxCoins Quiki Coins"
+                                            },
                                             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = accent.textPrimary
+                                            color = if (coinsBlockedByCoupon) accent.textMuted else accent.textPrimary
                                         )
                                         Text(
-                                            text = "Save ${formatRupees(maxCoins)} instantly",
+                                            text = if (coinsBlockedByCoupon) {
+                                                "Cannot be combined with ${cart.appliedCoupon?.code.orEmpty()}"
+                                            } else {
+                                                "Save ${formatRupees(maxCoins)} instantly"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = OfferGoldText
+                                            color = if (coinsBlockedByCoupon) accent.textMuted else OfferGoldText
                                         )
                                     }
                                     Switch(
-                                        checked = cart.redeemCoins,
-                                        onCheckedChange = { onToggleRedeemCoins() },
+                                        checked = !coinsBlockedByCoupon && cart.redeemCoins,
+                                        enabled = !coinsBlockedByCoupon,
+                                        onCheckedChange = { if (!coinsBlockedByCoupon) onToggleRedeemCoins() },
                                         colors = SwitchDefaults.colors(
                                             checkedThumbColor = Color.White,
                                             checkedTrackColor = OfferGold
                                         )
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 4b. Rider Tip Card
+                if (tipOptions.size > 1) {
+                    item(key = "checkout_tip_card") {
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Tip your delivery partner",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.textPrimary
+                                )
+                                Text(
+                                    text = "100% of your tip goes directly to the rider",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent.textMuted
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    tipOptions.forEach { amount ->
+                                        val selected = tipRupees == amount
+                                        Surface(
+                                            onClick = { tipRupees = amount },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (selected) accent.tint else pageBg,
+                                            border = BorderStroke(
+                                                width = if (selected) 1.25.dp else 1.dp,
+                                                color = if (selected) accent.primary else cardBorder
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .minimumInteractiveComponentSize()
+                                                .testTag("checkout_tip_$amount")
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.padding(vertical = 10.dp),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = if (amount == 0) "No tip" else "₹$amount",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                    color = if (selected) accent.primary else accent.textPrimary,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1171,18 +1274,46 @@ fun CheckoutScreen(
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "Bill summary",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = accent.textPrimary
-                            )
-                            CheckoutBillRow("Item total", formatRupees(cart.subtotal), accent.textPrimary)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Bill summary",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.textPrimary
+                                )
+                                if (quoteLoading) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = accent.primary
+                                    )
+                                } else if (serverQuote != null) {
+                                    Text(
+                                        text = "Live quote",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = accent.success
+                                    )
+                                }
+                            }
+                            CheckoutBillRow("Item total", formatRupees(itemTotal), accent.textPrimary)
+                            if (packingFee > 0) {
+                                CheckoutBillRow("Packing fee", formatRupees(packingFee), accent.textPrimary)
+                            }
                             CheckoutBillRow(
                                 label = "Delivery fee",
                                 value = if (deliveryFee == 0) "FREE" else formatRupees(deliveryFee),
                                 valueColor = if (deliveryFee == 0) accent.success else accent.textPrimary
                             )
                             CheckoutBillRow("Platform fee", formatRupees(platformFee), accent.textPrimary)
+                            if (taxAmount > 0) {
+                                CheckoutBillRow("Taxes & GST", formatRupees(taxAmount), accent.textPrimary)
+                            }
+                            if (effectiveTip > 0) {
+                                CheckoutBillRow("Rider tip", formatRupees(effectiveTip), accent.textPrimary)
+                            }
                             if (discount > 0) {
                                 CheckoutBillRow("Coupon discount", "−${formatRupees(discount)}", accent.success)
                             }
@@ -1276,7 +1407,13 @@ fun CheckoutScreen(
                             },
                             enabled = selectedAddr.isNotBlank() && !cart.empty && !walletBlocked,
                             loading = isPlacingOrder,
-                            onClick = { onPlaceOrder(selectedAddr, paymentMethod) },
+                            onClick = {
+                                if (onPlaceOrderWithTip != null) {
+                                    onPlaceOrderWithTip(selectedAddr, paymentMethod, tipRupees)
+                                } else {
+                                    onPlaceOrder(selectedAddr, paymentMethod)
+                                }
+                            },
                             testTag = "place_order_button"
                         )
                     }

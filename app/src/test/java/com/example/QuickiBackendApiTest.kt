@@ -265,4 +265,194 @@ class QuickiBackendApiTest {
         assertEquals("Odisha", com.example.core.inferStateFromCityOrPin("Berhampur", "761001"))
         assertEquals("Karnataka", com.example.core.inferStateFromCityOrPin("Bengaluru", "560038"))
     }
+
+    @Test
+    fun `sanitizeSyntheticEmail strips phone local addresses and preserves real emails`() {
+        assertEquals("", ApiJsonMapper.sanitizeSyntheticEmail("919876543210@phone.quiki.local"))
+        assertEquals("", ApiJsonMapper.sanitizeSyntheticEmail("user@PHONE.QUIKI.LOCAL"))
+        assertEquals("", ApiJsonMapper.sanitizeSyntheticEmail("   "))
+        assertEquals("ananya@example.com", ApiJsonMapper.sanitizeSyntheticEmail("ananya@example.com"))
+    }
+
+    @Test
+    fun `parseUserProfile reads camelCase wallet, coins, notificationPrefs, and strips synthetic email`() {
+        val json = JSONObject(
+            """
+            {
+              "id": "u_42",
+              "fullName": "Rahul Verma",
+              "email": "919876543210@phone.quiki.local",
+              "phone": "+919876543210",
+              "walletBalancePaise": 25000,
+              "coinsBalance": 180,
+              "referralCode": "RAHUL50",
+              "notificationPrefs": {
+                "orderUpdates": true,
+                "promotional": false,
+                "sms": true,
+                "push": false
+              }
+            }
+            """.trimIndent()
+        )
+        val profile = ApiJsonMapper.parseUserProfile(json)
+        assertEquals("Rahul Verma", profile.name)
+        assertEquals("", profile.email)
+        assertEquals(250L, profile.walletBalance)
+        assertEquals(180L, profile.coinsBalance)
+        assertEquals("RAHUL50", profile.referralCode)
+        assertTrue(profile.notificationPrefs.orderUpdates)
+        assertFalse(profile.notificationPrefs.promotional)
+        assertFalse(profile.notificationPrefs.push)
+    }
+
+    @Test
+    fun `parseStoreItem handles camelCase fields and variant prices`() {
+        val json = JSONObject(
+            """
+            {
+              "id": "it_camel",
+              "storeId": "st_1",
+              "vertical": "grocery",
+              "name": "Fresh Milk",
+              "pricePaise": 3400,
+              "mrpPaise": 3800,
+              "isVeg": true,
+              "stock": 12,
+              "unitLabel": "500 ml",
+              "variants": [
+                { "id": "v1", "name": "500 ml", "pricePaise": 3400, "mrpPaise": 3800, "stock": 12, "isDefault": true },
+                { "id": "v2", "name": "1 L", "pricePaise": 6500, "mrpPaise": 7200, "stock": 8 }
+              ]
+            }
+            """.trimIndent()
+        )
+        val item = ApiJsonMapper.parseStoreItem(json)
+        assertEquals(34L, item.price)
+        assertEquals(38L, item.mrp)
+        assertEquals("500 ml", item.unitLabel)
+        assertEquals(2, item.variants.size)
+        assertEquals("v1", item.defaultVariantId)
+        assertEquals("1 L", item.variants[1].name)
+        assertEquals(65L, item.variants[1].price)
+        assertEquals(72L, item.variants[1].mrp)
+    }
+
+    @Test
+    fun `parseCoupon converts flat discount paise to rupees`() {
+        val json = JSONObject(
+            """
+            {
+              "id": "cp_1",
+              "code": "SAVE50",
+              "title": "Flat ₹50 off",
+              "discountType": "FLAT",
+              "discountValue": 5000,
+              "minOrderPaise": 19900,
+              "maxDiscountPaise": 5000,
+              "stackableWithCoins": false,
+              "active": true
+            }
+            """.trimIndent()
+        )
+        val coupon = ApiJsonMapper.parseCoupon(json)
+        assertEquals("SAVE50", coupon.code)
+        assertEquals(50L, coupon.discountValue)
+        assertEquals(199L, coupon.minOrder)
+        assertFalse(coupon.stackableWithCoins)
+        assertEquals(50, coupon.computeDiscount(300, "FOOD"))
+    }
+
+    @Test
+    fun `parseServicePackage and backfillProvidersFromPackages map providerIds`() {
+        val pkgJson = JSONObject(
+            """
+            {
+              "id": "pkg_ac_1",
+              "title": "AC Foam Jet Service",
+              "serviceType": "AC_REPAIR",
+              "pricePaise": 49900,
+              "visitingFeePaise": 9900,
+              "durationMinutes": 60,
+              "providerIds": ["pro_1", "pro_2"]
+            }
+            """.trimIndent()
+        )
+        val pkg = ApiJsonMapper.parseServicePackage(pkgJson)
+        assertEquals(499, pkg.price)
+        assertEquals(99, pkg.visitingFee)
+        assertEquals(listOf("pro_1", "pro_2"), pkg.providerIds)
+
+        val provider = ApiJsonMapper.parseProvider(
+            JSONObject("""{ "id": "pro_1", "fullName": "Amit Tech", "serviceType": "AC_REPAIR" }""")
+        )
+        val merged = ApiJsonMapper.backfillProvidersFromPackages(listOf(provider), listOf(pkg))
+        assertEquals(1, merged.size)
+        assertTrue(merged.first().packageIds.contains("pkg_ac_1"))
+        assertEquals(499L, merged.first().priceStart)
+    }
+
+    @Test
+    fun `parseOrderInvoice, parseSupportTicket, parseConsentRecord, and parseRefundRecord succeed`() {
+        val invoice = ApiJsonMapper.parseOrderInvoice(
+            JSONObject(
+                """
+                {
+                  "invoiceNo": "INV-2026-01",
+                  "storeName": "Biryani House",
+                  "subtotalPaise": 28900,
+                  "packingFeePaise": 1000,
+                  "deliveryFeePaise": 2500,
+                  "platformFeePaise": 500,
+                  "taxPaise": 1450,
+                  "tipPaise": 2000,
+                  "totalPaise": 36350,
+                  "paymentStatus": "paid"
+                }
+                """.trimIndent()
+            ),
+            orderIdFallback = "ord_99"
+        )
+        assertEquals("INV-2026-01", invoice.invoiceNo)
+        assertEquals(10L, invoice.packingFee)
+        assertEquals(14L, invoice.taxAmount)
+        assertEquals(20L, invoice.tipAmount)
+        assertEquals(363L, invoice.total)
+
+        val ticket = ApiJsonMapper.parseSupportTicket(
+            JSONObject(
+                """
+                {
+                  "id": "tk_1",
+                  "ticketNo": "SUP-101",
+                  "category": "order_issue",
+                  "subject": "Missing item",
+                  "description": "Raita was missing from delivery",
+                  "status": "open",
+                  "messages": [
+                    { "id": "m1", "senderRole": "customer", "message": "Please help" }
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+        assertEquals("SUP-101", ticket.ticketNo)
+        assertEquals(1, ticket.messages.size)
+        assertEquals("Please help", ticket.messages.first().message)
+
+        val consent = ApiJsonMapper.parseConsentRecord(
+            JSONObject("""{ "id": "c1", "purpose": "marketing_offers", "granted": true }""")
+        )
+        assertEquals("marketing_offers", consent.purpose)
+        assertTrue(consent.granted)
+
+        val refund = ApiJsonMapper.parseRefundRecord(
+            JSONObject("""{ "id": "rf_1", "entityType": "order", "entityId": "ord_99", "amountPaise": 15000, "status": "processed" }""")
+        )
+        assertEquals(150L, refund.amount)
+        assertEquals("PROCESSED", refund.status)
+
+        val ticketClosedErr = QuickiApiException(409, "TICKET_CLOSED", "Closed")
+        assertTrue(ticketClosedErr.toUserFriendlyMessage().isNotBlank())
+    }
 }

@@ -737,6 +737,7 @@ fun MobileOtpSignInScreen(
     var mobileNumber by remember { mutableStateOf("") }
     var otpCode by remember { mutableStateOf("") }
     var fullName by remember { mutableStateOf("") }
+    var referralCode by remember { mutableStateOf("") }
     var otpSendResult by remember { mutableStateOf<OtpSendResult?>(null) }
     var isSignupFlow by remember { mutableStateOf(false) }
     var resendSeconds by remember { mutableIntStateOf(0) }
@@ -808,7 +809,11 @@ fun MobileOtpSignInScreen(
                     if (res != null) {
                         otpSendResult = res
                         isSignupFlow = res.purpose.equals("signup", ignoreCase = true)
-                        otpCode = ""
+                        otpCode = if (res.autofillEnabled && !res.otpAutofill.isNullOrBlank()) {
+                            res.otpAutofill.filter(Char::isDigit).take(6)
+                        } else {
+                            ""
+                        }
                         resendSeconds = 30
                         resentBanner = isResend
                         step = MobileAuthStep.VERIFY_OTP
@@ -852,6 +857,7 @@ fun MobileOtpSignInScreen(
                     otpId = otpId,
                     otp = code,
                     fullName = fullName.trim().takeIf { it.isNotBlank() },
+                    referralCode = referralCode.trim().uppercase().takeIf { it.isNotBlank() },
                     fallbackPhone = mobileNumber
                 )
             }.onSuccess { verifyResult ->
@@ -1334,6 +1340,20 @@ fun MobileOtpSignInScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .testTag("auth_signup_name_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = referralCode,
+                                            onValueChange = {
+                                                referralCode = it.uppercase().filter { ch -> ch.isLetterOrDigit() || ch == '_' || ch == '-' }.take(20)
+                                                errorMessage = null
+                                            },
+                                            label = { Text("Referral Code (Optional)") },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = softFieldColors(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("auth_signup_referral_input")
                                         )
                                     }
 

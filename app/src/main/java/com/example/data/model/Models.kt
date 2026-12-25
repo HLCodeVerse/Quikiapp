@@ -74,6 +74,16 @@ data class AppConfig(
     val deliveryFee: Long = 25L,
     val freeDeliveryAbove: Long = 299L,
     val platformFee: Long = 5L,
+    val servicePlatformFee: Long = 29L,
+    val coinValuePaise: Long = 100L,
+    val maxCoinRedeemPerOrder: Long = 50L,
+    val maxCoinRedeemPct: Long = 20L,
+    val coinEarnPct: Long = 5L,
+    val maxTipRupees: Long = 200L,
+    val supportPhone: String? = null,
+    val supportEmail: String? = null,
+    val razorpayKeyId: String? = null,
+    val razorpayMode: String? = null,
     val demoMode: Boolean = false,
     val latestVersionCode: Long = 1L,
     val minVersionCode: Long = 1L,
@@ -86,6 +96,15 @@ data class AppConfig(
     val maintenanceMessage: String? = null,
     val pausedVerticals: List<String> = emptyList(),
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class NotificationPrefs(
+    val orderUpdates: Boolean = true,
+    val promotional: Boolean = true,
+    val sms: Boolean = true,
+    val push: Boolean = true
 )
 
 @Keep
@@ -104,6 +123,9 @@ data class UserProfile(
     val favoriteItemKeys: List<String> = emptyList(),
     val coinsBalance: Long = 50L,
     val walletBalance: Long = 0L,
+    val walletFrozen: Boolean = false,
+    val walletFrozenReason: String? = null,
+    val notificationPrefs: NotificationPrefs = NotificationPrefs(),
     val referralCode: String = "",
     val referredBy: String? = null,
     val referralCount: Long = 0L,
@@ -159,6 +181,8 @@ data class Store(
     val lat: Double? = null,
     val lng: Double? = null,
     val minOrderPaise: Long = 0L,
+    val packingFee: Long = 0L,
+    val deliveryRadiusKm: Double? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -172,6 +196,17 @@ data class ItemAddOn(
 
 @Keep
 @IgnoreExtraProperties
+data class ItemVariant(
+    val id: String = "",
+    val name: String = "",
+    val price: Long = 0L,
+    val mrp: Long = 0L,
+    val stock: Long = 25L,
+    val isDefault: Boolean = false
+)
+
+@Keep
+@IgnoreExtraProperties
 data class StoreItem(
     @DocumentId val id: String = "",
     val storeId: String = "",
@@ -179,16 +214,20 @@ data class StoreItem(
     val name: String = "",
     val description: String? = null,
     val category: String = "",
+    val categoryId: String? = null,
     val unitLabel: String? = null,
     val price: Long = 0L,
     val mrp: Long = 0L,
     val veg: Boolean = true,
     val recommended: Boolean = false,
     val stock: Long = 0L,
+    val maxQtyPerOrder: Int = 20,
+    val taxPct: Double = 0.0,
     val rating: Double = 4.3,
     val imageKey: String? = null,
     val imageUrl: String? = null,
     val defaultVariantId: String? = null,
+    val variants: List<ItemVariant> = emptyList(),
     val addOns: List<ItemAddOn> = emptyList(),
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -210,6 +249,8 @@ data class ServiceProvider(
     val etaMinutes: Long = 45L,
     val bio: String? = null,
     val skills: List<String> = emptyList(),
+    val packageIds: List<String> = emptyList(),
+    val isAvailable: Boolean = true,
     val verified: Boolean = true,
     val imageKey: String? = null,
     val imageUrl: String? = null,
@@ -222,6 +263,19 @@ data class ServiceProvider(
 
 @Keep
 @IgnoreExtraProperties
+data class OrderSubstitutionDto(
+    val id: String = "",
+    val orderItemId: String = "",
+    val originalName: String = "",
+    val suggestedItemId: String = "",
+    val suggestedName: String = "",
+    val suggestedPrice: Long = 0L,
+    val status: String = "PENDING",
+    val reason: String? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class OrderLineItem(
     val itemId: String = "",
     val name: String = "",
@@ -230,7 +284,10 @@ data class OrderLineItem(
     val addOnTotal: Long = 0L,
     val addOnNames: List<String> = emptyList(),
     val veg: Boolean = true,
-    val unitLabel: String = ""
+    val unitLabel: String = "",
+    val orderItemId: String = "",
+    val variantId: String? = null,
+    val substitution: OrderSubstitutionDto? = null
 )
 
 @Keep
@@ -243,6 +300,9 @@ data class Order(
     val vertical: String = Vertical.FOOD.name,
     val items: List<OrderLineItem> = emptyList(),
     val subtotal: Long = 0L,
+    val packingFee: Long = 0L,
+    val taxAmount: Long = 0L,
+    val tipAmount: Long = 0L,
     val deliveryFee: Long = 0L,
     val platformFee: Long = 0L,
     val discount: Long = 0L,
@@ -272,8 +332,19 @@ data class Order(
     val dropLng: Double? = null,
     val trackingChannel: String? = null,
     val riderChannel: String? = null,
+    val substitutions: List<OrderSubstitutionDto> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BookingExtraDto(
+    val id: String = "",
+    val title: String = "",
+    val description: String? = null,
+    val amount: Long = 0L,
+    val status: String = "PENDING"
 )
 
 @Keep
@@ -290,6 +361,7 @@ data class Booking(
     val slot: String = "",
     val slotKey: String = "",
     val slotLockId: String = "",
+    val scheduledStart: String? = null,
     val addressText: String = "",
     val notes: String? = null,
     val visitingFee: Long = 0L,
@@ -314,6 +386,7 @@ data class Booking(
     val dropLat: Double? = null,
     val dropLng: Double? = null,
     val trackingChannel: String? = null,
+    val extras: List<BookingExtraDto> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -343,6 +416,9 @@ data class Coupon(
     val minOrder: Long = 0L,
     val maxDiscount: Long = 0L,
     val category: String = "ALL",
+    val stackableWithCoins: Boolean = true,
+    val firstOrderOnly: Boolean = false,
+    val perUserLimit: Long? = null,
     val active: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -370,9 +446,24 @@ data class Banner(
     val imageUrl: String? = null,
     val accentHex: String? = null,
     val couponCode: String? = null,
+    val actionType: String? = null,
+    val actionValue: String? = null,
     val sortOrder: Long = 0L,
     val active: Boolean = true,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CategoryItem(
+    val id: String = "",
+    val name: String = "",
+    val slug: String = "",
+    val vertical: String = Vertical.FOOD.name,
+    val imageUrl: String? = null,
+    val imageKey: String? = null,
+    val sortOrder: Long = 0L,
+    val active: Boolean = true
 )
 
 @Keep
@@ -415,6 +506,112 @@ data class CoinTransaction(
     val type: String = "EARN",
     val referenceId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+data class OrderInvoiceDto(
+    val orderId: String = "",
+    val invoiceNo: String = "",
+    val issuedAt: String? = null,
+    val storeName: String = "",
+    val customerName: String = "",
+    val addressText: String = "",
+    val paymentMethod: String = "",
+    val paymentStatus: String = "",
+    val subtotal: Long = 0L,
+    val packingFee: Long = 0L,
+    val deliveryFee: Long = 0L,
+    val platformFee: Long = 0L,
+    val taxAmount: Long = 0L,
+    val tipAmount: Long = 0L,
+    val discount: Long = 0L,
+    val coinDiscount: Long = 0L,
+    val total: Long = 0L,
+    val lineItems: List<OrderLineItem> = emptyList()
+)
+
+data class OrderContactsDto(
+    val orderId: String = "",
+    val riderName: String? = null,
+    val riderPhoneMasked: String? = null,
+    val storeName: String? = null,
+    val storePhoneMasked: String? = null,
+    val supportPhone: String? = null
+)
+
+data class WarrantyClaimDto(
+    val id: String = "",
+    val bookingId: String = "",
+    val reason: String = "",
+    val description: String? = null,
+    val status: String = "OPEN",
+    val resolutionNote: String? = null,
+    val createdAt: Timestamp? = null
+)
+
+data class RefundRecord(
+    val id: String = "",
+    val entityType: String = "order",
+    val entityId: String = "",
+    val amount: Long = 0L,
+    val status: String = "PENDING",
+    val reason: String? = null,
+    val method: String? = null,
+    val createdAt: Timestamp? = null
+)
+
+data class TicketMessage(
+    val id: String = "",
+    val senderRole: String = "customer",
+    val senderName: String? = null,
+    val message: String = "",
+    val createdAt: Timestamp? = null
+)
+
+data class SupportTicket(
+    val id: String = "",
+    val ticketNo: String? = null,
+    val category: String = "order_issue",
+    val subject: String = "",
+    val description: String = "",
+    val status: String = "OPEN",
+    val priority: String = "NORMAL",
+    val orderId: String? = null,
+    val bookingId: String? = null,
+    val messages: List<TicketMessage> = emptyList(),
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null
+)
+
+data class ConsentRecord(
+    val id: String = "",
+    val purpose: String = "",
+    val granted: Boolean = false,
+    val version: String? = null,
+    val updatedAt: Timestamp? = null
+)
+
+data class PrivacyRequestDto(
+    val id: String = "",
+    val requestType: String = "ACCESS",
+    val status: String = "SUBMITTED",
+    val details: String? = null,
+    val resolutionNote: String? = null,
+    val createdAt: Timestamp? = null
+)
+
+data class ReferralHistoryItem(
+    val id: String = "",
+    val friendName: String = "",
+    val status: String = "COMPLETED",
+    val rewardCoins: Long = 50L,
+    val createdAt: Timestamp? = null
+)
+
+data class ReferralsSummaryDto(
+    val referralCode: String = "",
+    val referralCount: Long = 0L,
+    val bonusEarnedCoins: Long = 0L,
+    val referrals: List<ReferralHistoryItem> = emptyList()
 )
 
 // --- Local Cart State ---
@@ -463,10 +660,12 @@ data class CartState(
 
     fun maxRedeemableCoins(config: AppConfig, availableCoins: Long): Int {
         if (empty || availableCoins <= 0L) return 0
+        if (appliedCoupon?.stackableWithCoins == false) return 0
         val afterCoupon = (subtotal - discount(config)).coerceAtLeast(0)
-        val pctCap = (afterCoupon * 20) / 100
+        val pctCap = (afterCoupon * config.maxCoinRedeemPct.toInt().coerceIn(0, 100)) / 100
+        val maxPerOrder = config.maxCoinRedeemPerOrder.toInt().coerceAtLeast(0)
         val preCoinPayable = grandTotal(config)
-        return availableCoins.toInt().coerceAtMost(minOf(50, pctCap, preCoinPayable)).coerceAtLeast(0)
+        return availableCoins.toInt().coerceAtMost(minOf(maxPerOrder, pctCap, preCoinPayable)).coerceAtLeast(0)
     }
 
     fun coinDiscount(config: AppConfig, availableCoins: Long): Int =
@@ -475,8 +674,12 @@ data class CartState(
     fun payableTotal(config: AppConfig, availableCoins: Long): Int =
         (grandTotal(config) - coinDiscount(config, availableCoins)).coerceAtLeast(0)
 
-    fun coinsToEarn(config: AppConfig, availableCoins: Long): Long =
-        if (empty) 0L else ((payableTotal(config, availableCoins) * 5L) / 100L).coerceAtLeast(10L)
+    fun coinsToEarn(config: AppConfig, availableCoins: Long): Long {
+        if (empty) return 0L
+        val pct = config.coinEarnPct.coerceAtLeast(0L)
+        if (pct <= 0L) return 0L
+        return ((payableTotal(config, availableCoins) * pct) / 100L).coerceAtLeast(10L)
+    }
 }
 
 val DEFAULT_SERVICE_SLOTS = listOf(

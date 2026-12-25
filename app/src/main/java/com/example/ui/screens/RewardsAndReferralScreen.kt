@@ -57,7 +57,9 @@ import androidx.compose.ui.unit.dp
 import com.example.core.buildReferralCode
 import com.example.core.formatTimestampShort
 import com.example.core.todayDateKey
+import com.example.data.model.AppConfig
 import com.example.data.model.CoinTransaction
+import com.example.data.model.ReferralsSummaryDto
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.ui.components.EmptyStateView
@@ -82,12 +84,15 @@ fun RewardsAndReferralScreen(
     onClaimDailyCheckIn: () -> Unit,
     onApplyReferralCode: (String, () -> Unit) -> Unit,
     onShowMessage: (String) -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    config: AppConfig = AppConfig(),
+    referralsSummary: ReferralsSummaryDto? = null
 ) {
     val accent = LocalQuickiAccent.current
     val context = LocalContext.current
     val coins = profile?.coinsBalance ?: 50L
-    val myCode = profile?.referralCode?.takeIf { it.isNotBlank() }
+    val myCode = referralsSummary?.referralCode?.takeIf { it.isNotBlank() }
+        ?: profile?.referralCode?.takeIf { it.isNotBlank() }
         ?: buildReferralCode(profile?.uid ?: "QUICKI")
     val claimedToday = profile?.lastCheckInDate == todayDateKey()
     var friendCodeInput by remember { mutableStateOf("") }
@@ -307,12 +312,58 @@ fun RewardsAndReferralScreen(
                             }
                         }
 
-                        val refCount = profile?.referralCount ?: 0L
+                        val refCount = referralsSummary?.referralCount ?: profile?.referralCount ?: 0L
+                        val refEarned = referralsSummary?.bonusEarnedCoins ?: (refCount * 50L)
                         Text(
-                            text = "Invited friends: $refCount • Bonus earned: ${refCount * 50L} Coins",
+                            text = "Invited friends: $refCount • Bonus earned: $refEarned Coins",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             color = GroceryPrimary
                         )
+
+                        if (!referralsSummary?.referrals.isNullOrEmpty()) {
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Recent Referrals",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.textPrimary
+                                )
+                                referralsSummary?.referrals.orEmpty().take(5).forEach { ref ->
+                                    Surface(
+                                        color = Color(0xFFF6F7F9),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = ref.friendName.ifBlank { "Invited Friend" },
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = ref.status.ifBlank { "COMPLETED" },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = accent.textMuted
+                                                )
+                                            }
+                                            Text(
+                                                text = "+${ref.rewardCoins} Coins",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = GroceryPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
 
                         HorizontalDivider(color = accent.border)
 
@@ -379,9 +430,9 @@ fun RewardsAndReferralScreen(
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("How Quiki Coins Work", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = FoodPrimary)
-                        Text("• Earn 5% Coins cashback (min 10 Coins) on every Food & Grocery order.", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
+                        Text("• Earn ${config.coinEarnPct}% Coins cashback (min 10 Coins) on every Food & Grocery order.", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
                         Text("• Earn +25 Coins flat on every Home Service booking.", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
-                        Text("• Redeem up to 20% of cart value (max ₹50 per order) right in Cart or Checkout.", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
+                        Text("• Redeem up to ${config.maxCoinRedeemPct}% of cart value (max ₹${config.maxCoinRedeemPerOrder} per order) right in Cart or Checkout.", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
                     }
                 }
             }

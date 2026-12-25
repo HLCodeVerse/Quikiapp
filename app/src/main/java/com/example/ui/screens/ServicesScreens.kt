@@ -193,7 +193,7 @@ fun ProvidersListScreen(
                     EmptyStateView(
                         icon = Icons.Filled.HomeRepairService,
                         title = "No pros available yet",
-                        subtitle = "Check back soon or load demo data from Profile for ${serviceType.label} pros."
+                        subtitle = "No ${serviceType.label.lowercase()} professionals are available right now. Check back soon."
                     )
                 } else {
                     LazyColumn(
@@ -294,7 +294,7 @@ fun ProviderDetailAndBookingScreen(
     }
 
     val serviceCharge = (selectedPackage?.price?.toLong() ?: provider.priceStart)
-    val estimatedTotal = serviceCharge + provider.visitingFee + config.platformFee
+    val estimatedTotal = serviceCharge + provider.visitingFee + config.servicePlatformFee
 
     Column(modifier = Modifier.fillMaxSize().background(Color.White)) {
         TopBar(title = "Service Booking", onBack = onBack, showBottomDivider = true)
@@ -574,7 +574,7 @@ fun ProviderDetailAndBookingScreen(
                         BillSummary(
                             itemTotal = serviceCharge.toInt(),
                             deliveryFee = provider.visitingFee.toInt(),
-                            platformFee = config.platformFee.toInt(),
+                            platformFee = config.servicePlatformFee.toInt(),
                             grandTotal = estimatedTotal.toInt()
                         )
                         Spacer(Modifier.height(6.dp))

@@ -11,18 +11,29 @@ import com.example.data.model.Banner
 import com.example.data.model.Booking
 import com.example.data.model.BookingStatus
 import com.example.data.model.CartState
+import com.example.data.model.CategoryItem
 import com.example.data.model.CoinTransaction
+import com.example.data.model.ConsentRecord
 import com.example.data.model.Coupon
 import com.example.data.model.DEFAULT_SERVICE_SLOTS
+import com.example.data.model.NotificationPrefs
 import com.example.data.model.Order
+import com.example.data.model.OrderContactsDto
+import com.example.data.model.OrderInvoiceDto
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PrivacyRequestDto
+import com.example.data.model.ReferralsSummaryDto
+import com.example.data.model.RefundRecord
 import com.example.data.model.Review
 import com.example.data.model.ServiceProvider
 import com.example.data.model.Store
 import com.example.data.model.StoreItem
+import com.example.data.model.SupportTicket
+import com.example.data.model.TicketMessage
 import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
 import com.example.data.model.WalletTransaction
+import com.example.data.model.WarrantyClaimDto
 import com.example.data.remote.ApiJsonMapper
 import com.example.data.remote.ApiJsonMapper.optDoubleOrNull
 import com.example.data.remote.ApiJsonMapper.optLongCompat
@@ -31,6 +42,7 @@ import com.example.data.remote.PaymentCreateResult
 import com.example.data.remote.QuickiApiClient
 import com.example.data.remote.QuickiApiException
 import com.example.data.remote.QuickiWebSocketClient
+import com.example.data.remote.QuoteResult
 import com.example.data.remote.ServiceSlotOption
 import com.example.data.remote.TrackingSnapshotDto
 import com.example.data.seed.ServicePackage
@@ -85,6 +97,7 @@ class ApiQuickiStore(
     private val _providers = MutableStateFlow<List<ServiceProvider>>(emptyList())
     private val _packages = MutableStateFlow<List<ServicePackage>>(emptyList())
     private val _banners = MutableStateFlow<List<Banner>>(emptyList())
+    private val _categories = MutableStateFlow<List<CategoryItem>>(emptyList())
     private val _coupons = MutableStateFlow<List<Coupon>>(emptyList())
     private val _orders = MutableStateFlow<List<Order>>(emptyList())
     private val _bookings = MutableStateFlow<List<Booking>>(emptyList())
@@ -93,6 +106,11 @@ class ApiQuickiStore(
     private val _walletTxs = MutableStateFlow<List<WalletTransaction>>(emptyList())
     private val _reviewsByTarget = MutableStateFlow<Map<String, List<Review>>>(emptyMap())
     private val _slotOptionsByKey = MutableStateFlow<Map<String, List<ServiceSlotOption>>>(emptyMap())
+    private val _referralsSummary = MutableStateFlow<ReferralsSummaryDto?>(null)
+    private val _tickets = MutableStateFlow<List<SupportTicket>>(emptyList())
+    private val _refunds = MutableStateFlow<List<RefundRecord>>(emptyList())
+    private val _consents = MutableStateFlow<List<ConsentRecord>>(emptyList())
+    private val _privacyRequests = MutableStateFlow<List<PrivacyRequestDto>>(emptyList())
     private val _serviceabilityWarning = MutableStateFlow<String?>(null)
 
     val packages: StateFlow<List<ServicePackage>> = _packages.asStateFlow()
@@ -113,6 +131,7 @@ class ApiQuickiStore(
         _storeItemsByStore.map { map -> map.values.flatten() }
     fun observeProviders(): Flow<List<ServiceProvider>> = _providers.asStateFlow()
     fun observeBanners(): Flow<List<Banner>> = _banners.asStateFlow()
+    fun observeCategories(): Flow<List<CategoryItem>> = _categories.asStateFlow()
     fun observeCoupons(): Flow<List<Coupon>> = _coupons.asStateFlow()
     fun observeOrders(): Flow<List<Order>> = _orders.asStateFlow()
     fun observeOrder(orderId: String): Flow<Order?> = _orders.map { list -> list.find { it.id == orderId } }
@@ -123,6 +142,11 @@ class ApiQuickiStore(
     fun observeNotifications(): Flow<List<AppNotification>> = _notifications.asStateFlow()
     fun observeCoinTransactions(): Flow<List<CoinTransaction>> = _coinTxs.asStateFlow()
     fun observeWalletTransactions(): Flow<List<WalletTransaction>> = _walletTxs.asStateFlow()
+    fun observeReferralsSummary(): Flow<ReferralsSummaryDto?> = _referralsSummary.asStateFlow()
+    fun observeTickets(): Flow<List<SupportTicket>> = _tickets.asStateFlow()
+    fun observeRefunds(): Flow<List<RefundRecord>> = _refunds.asStateFlow()
+    fun observeConsents(): Flow<List<ConsentRecord>> = _consents.asStateFlow()
+    fun observePrivacyRequests(): Flow<List<PrivacyRequestDto>> = _privacyRequests.asStateFlow()
 
     suspend fun bootstrap(): Result<Unit> = runApiCall {
         val cfgJob = scope.async { runCatching { api.getConfig() }.getOrNull() }
@@ -131,10 +155,14 @@ class ApiQuickiStore(
         val favJob = scope.async { runCatching { api.getFavorites() }.getOrNull() }
         val walletJob = scope.async { runCatching { api.getWalletBalances() }.getOrNull() }
         val ledgerJob = scope.async { runCatching { api.getWalletLedger() }.getOrNull() }
-        val refJob = scope.async { runCatching { api.getReferralSummary() }.getOrNull() }
+        val refJob = scope.async { runCatching { api.getReferralsSummary() }.getOrNull() }
         val ordersJob = scope.async { runCatching { api.getOrders() }.getOrNull() }
         val bookingsJob = scope.async { runCatching { api.getBookings() }.getOrNull() }
         val notifsJob = scope.async { runCatching { api.getNotifications() }.getOrNull() }
+        val refundsJob = scope.async { runCatching { api.getRefunds() }.getOrNull() }
+        val ticketsJob = scope.async { runCatching { api.getTickets() }.getOrNull() }
+        val consentsJob = scope.async { runCatching { api.getConsents() }.getOrNull() }
+        val privacyJob = scope.async { runCatching { api.getPrivacyRequests() }.getOrNull() }
 
         cfgJob.await()?.let { _config.value = it }
 
@@ -153,19 +181,24 @@ class ApiQuickiStore(
         val favs = favJob.await()
         val wallet = walletJob.await()
         val ref = refJob.await()
+        if (ref != null) _referralsSummary.value = ref
         val me = meJob.await()
         val defaultAddr = _addresses.value.firstOrNull { it.defaultAddress } ?: _addresses.value.firstOrNull()
 
         if (me != null || wallet != null || favs != null || ref != null) {
             _profile.update { current ->
                 val base = me ?: current ?: UserProfile(id = initialUserId, uid = initialUserId)
+                val preservedPhone = base.phone.filter { it.isDigit() }.takeLast(10)
+                    .ifBlank { current?.phone?.filter { it.isDigit() }?.takeLast(10).orEmpty() }
+                    .ifBlank { initialPhone.filter { it.isDigit() }.takeLast(10) }
                 base.copy(
+                    phone = preservedPhone,
                     favoriteStoreIds = favs?.first ?: base.favoriteStoreIds,
                     favoriteItemKeys = favs?.second ?: base.favoriteItemKeys,
                     walletBalance = wallet?.first ?: base.walletBalance,
                     coinsBalance = wallet?.second ?: base.coinsBalance,
-                    referralCode = ref?.first?.takeIf { it.isNotBlank() } ?: base.referralCode,
-                    referralCount = ref?.second ?: base.referralCount,
+                    referralCode = ref?.referralCode?.takeIf { it.isNotBlank() } ?: base.referralCode,
+                    referralCount = ref?.referralCount ?: base.referralCount,
                     defaultAddressId = base.defaultAddressId ?: defaultAddr?.id,
                     defaultAddressText = base.defaultAddressText ?: defaultAddr?.formattedLine
                 )
@@ -179,6 +212,10 @@ class ApiQuickiStore(
         ordersJob.await()?.let { _orders.value = it }
         bookingsJob.await()?.let { _bookings.value = it }
         notifsJob.await()?.let { _notifications.value = it }
+        refundsJob.await()?.let { _refunds.value = it }
+        ticketsJob.await()?.let { _tickets.value = it }
+        consentsJob.await()?.let { _consents.value = it }
+        privacyJob.await()?.let { _privacyRequests.value = it }
 
         refreshDiscovery().getOrThrow()
         syncDeviceTokenIfAvailable()
@@ -198,12 +235,19 @@ class ApiQuickiStore(
             val provJob = async { runCatching { api.getProviders(lat, lng, addressId) }.getOrNull() }
             val pkgJob = async { runCatching { api.getPackages(lat, lng, addressId) }.getOrNull() }
             val bannerJob = async { runCatching { api.getBanners(lat, lng, addressId) }.getOrNull() }
+            val catJob = async { runCatching { api.getCategories(lat, lng, addressId) }.getOrNull() }
+            val couponJob = async { runCatching { api.getCoupons(lat, lng, addressId) }.getOrNull() }
 
             val home = homeJob.await()
             val stores = (storesJob.await().orEmpty().ifEmpty { home?.stores.orEmpty() }).distinctBy { it.id }
-            val providers = (provJob.await().orEmpty().ifEmpty { home?.providers.orEmpty() }).distinctBy { it.id }
             val packages = (pkgJob.await().orEmpty().ifEmpty { home?.packages.orEmpty() }).distinctBy { it.id }
+            val rawProviders = (provJob.await().orEmpty().ifEmpty { home?.providers.orEmpty() }).distinctBy { it.id }
+            val providers = ApiJsonMapper.backfillProvidersFromPackages(rawProviders, packages)
             val banners = (bannerJob.await().orEmpty().ifEmpty { home?.banners.orEmpty() }).sortedBy { it.sortOrder }
+            val categories = (catJob.await().orEmpty().ifEmpty { home?.categories.orEmpty() })
+                .distinctBy { it.id }
+                .sortedBy { it.sortOrder }
+            val coupons = couponJob.await()
 
             if (stores.isNotEmpty() || home != null) {
                 _stores.value = stores
@@ -222,6 +266,12 @@ class ApiQuickiStore(
             if (banners.isNotEmpty() || home != null) {
                 _banners.value = banners
             }
+            if (categories.isNotEmpty() || home != null) {
+                _categories.value = categories
+            }
+            if (coupons != null && coupons.isNotEmpty()) {
+                _coupons.value = coupons.distinctBy { it.code.uppercase() }
+            }
             _serviceabilityWarning.value = if (home?.serviceable == false) {
                 home.serviceabilityReason ?: "Limited serviceability at this location."
             } else {
@@ -238,25 +288,33 @@ class ApiQuickiStore(
             val ledgerJob = async { runCatching { api.getWalletLedger() }.getOrNull() }
             val notifsJob = async { runCatching { api.getNotifications() }.getOrNull() }
             val meJob = async { runCatching { api.getMe() }.getOrNull() }
+            val refJob = async { runCatching { api.getReferralsSummary() }.getOrNull() }
 
             ordersJob.await()?.let { _orders.value = it }
             bookingsJob.await()?.let { _bookings.value = it }
             notifsJob.await()?.let { _notifications.value = it }
+            refJob.await()?.let { _referralsSummary.value = it }
             ledgerJob.await()?.let { (wTxs, cTxs) ->
                 _walletTxs.value = wTxs
                 _coinTxs.value = cTxs
             }
             val wallet = walletJob.await()
             val me = meJob.await()
-            if (me != null || wallet != null) {
+            val ref = _referralsSummary.value
+            if (me != null || wallet != null || ref != null) {
                 _profile.update { curr ->
                     val base = me ?: curr ?: UserProfile(id = initialUserId, uid = initialUserId)
+                    val preservedPhone = base.phone.filter { it.isDigit() }.takeLast(10)
+                        .ifBlank { curr?.phone?.filter { it.isDigit() }?.takeLast(10).orEmpty() }
+                        .ifBlank { initialPhone.filter { it.isDigit() }.takeLast(10) }
                     base.copy(
+                        phone = preservedPhone,
                         walletBalance = wallet?.first ?: base.walletBalance,
                         coinsBalance = wallet?.second ?: base.coinsBalance,
                         favoriteStoreIds = curr?.favoriteStoreIds ?: base.favoriteStoreIds,
                         favoriteItemKeys = curr?.favoriteItemKeys ?: base.favoriteItemKeys,
-                        referralCode = base.referralCode.ifBlank { curr?.referralCode.orEmpty() },
+                        referralCode = ref?.referralCode?.takeIf { it.isNotBlank() } ?: base.referralCode.ifBlank { curr?.referralCode.orEmpty() },
+                        referralCount = ref?.referralCount ?: base.referralCount,
                         defaultAddressId = base.defaultAddressId ?: curr?.defaultAddressId,
                         defaultAddressText = base.defaultAddressText ?: curr?.defaultAddressText
                     )
@@ -309,6 +367,9 @@ class ApiQuickiStore(
         if (res.packages.isNotEmpty()) {
             _packages.update { existing -> (existing + res.packages).distinctBy { it.id } }
         }
+        if (res.coupons.isNotEmpty()) {
+            _coupons.update { existing -> (existing + res.coupons).distinctBy { it.code.uppercase() } }
+        }
     }
 
     suspend fun fetchLockedSlots(providerId: String, dateKey: String): Result<Set<String>> = runApiCall {
@@ -354,12 +415,20 @@ class ApiQuickiStore(
     suspend fun updateProfileBasic(name: String, phone: String): Result<Unit> = runApiCall {
         val updated = api.updateMe(fullName = name)
         _profile.update { curr ->
+            val fallbackPhone = phone.filter { it.isDigit() }.takeLast(10)
+                .ifBlank { curr?.phone?.filter { it.isDigit() }?.takeLast(10).orEmpty() }
+                .ifBlank { initialPhone.filter { it.isDigit() }.takeLast(10) }
             (curr ?: updated).copy(
                 name = updated.name.ifBlank { name.trim() },
-                phone = updated.phone.ifBlank { phone.filter { it.isDigit() }.takeLast(10) },
+                phone = updated.phone.filter { it.isDigit() }.takeLast(10).ifBlank { fallbackPhone },
                 profileComplete = true
             )
         }
+    }
+
+    suspend fun updateNotificationPrefs(prefsToSave: NotificationPrefs): Result<Unit> = runApiCall {
+        api.updateMe(notificationPrefs = prefsToSave)
+        _profile.update { curr -> curr?.copy(notificationPrefs = prefsToSave) }
     }
 
     suspend fun completeProfileSetup(
@@ -510,10 +579,40 @@ class ApiQuickiStore(
         }
     }
 
+    suspend fun markAllNotificationsRead(): Result<Unit> = runApiCall {
+        api.markAllNotificationsRead()
+        _notifications.update { list -> list.map { it.copy(read = true) } }
+    }
+
+    suspend fun createOrderQuote(
+        cart: CartState,
+        addressText: String,
+        tipRupees: Int = 0
+    ): Result<QuoteResult> = runApiCall {
+        val storeId = cart.storeId ?: throw IllegalArgumentException("Your cart is empty.")
+        require(cart.items.isNotEmpty()) { "Add at least one item to get a quote." }
+        val activeAddress = resolveActiveAddress(addressText)
+        val loc = prefs.getActiveLocationSnapshot()
+        val lat = activeAddress?.lat ?: loc.lat
+        val lng = activeAddress?.lng ?: loc.lng
+        api.createQuote(
+            storeId = storeId,
+            cartId = activeCartId,
+            items = cart.items,
+            address = activeAddress,
+            lat = lat,
+            lng = lng,
+            couponCode = cart.appliedCoupon?.code,
+            redeemCoins = cart.redeemCoins,
+            tipPaise = ApiJsonMapper.rupeesToPaise(tipRupees.coerceAtLeast(0).toLong())
+        )
+    }
+
     suspend fun placeOrder(
         cart: CartState,
         addressText: String,
-        paymentMethod: PaymentMethod
+        paymentMethod: PaymentMethod,
+        tipRupees: Int = 0
     ): Result<String> = runApiCall {
         val storeId = cart.storeId ?: throw IllegalArgumentException("Your cart is empty.")
         require(cart.items.isNotEmpty()) { "Add at least one item to place an order." }
@@ -521,6 +620,7 @@ class ApiQuickiStore(
         val loc = prefs.getActiveLocationSnapshot()
         val lat = activeAddress?.lat ?: loc.lat
         val lng = activeAddress?.lng ?: loc.lng
+        val tipPaise = ApiJsonMapper.rupeesToPaise(tipRupees.coerceAtLeast(0).toLong())
         val serverCartId = runCatching { api.syncServerCart(storeId, cart.items) }.getOrNull() ?: activeCartId
         activeCartId = serverCartId
         val quoteId = runCatching {
@@ -532,7 +632,8 @@ class ApiQuickiStore(
                 lat = lat,
                 lng = lng,
                 couponCode = cart.appliedCoupon?.code,
-                redeemCoins = cart.redeemCoins
+                redeemCoins = cart.redeemCoins,
+                tipPaise = tipPaise
             ).quoteId
         }.getOrNull()
 
@@ -546,7 +647,8 @@ class ApiQuickiStore(
             paymentMethod = paymentMethod,
             couponCode = cart.appliedCoupon?.code,
             redeemCoins = cart.redeemCoins,
-            quoteId = quoteId
+            quoteId = quoteId,
+            tipPaise = tipPaise
         )
         activeCartId = null
         _orders.update { list -> listOf(order) + list.filterNot { it.id == order.id } }
@@ -556,7 +658,8 @@ class ApiQuickiStore(
 
     suspend fun prepareOrderRazorpay(
         cart: CartState,
-        addressText: String
+        addressText: String,
+        tipRupees: Int = 0
     ): Result<PendingOnlinePayment> = runApiCall {
         val storeId = cart.storeId ?: throw IllegalArgumentException("Your cart is empty.")
         require(cart.items.isNotEmpty()) { "Add at least one item to place an order." }
@@ -564,6 +667,7 @@ class ApiQuickiStore(
         val loc = prefs.getActiveLocationSnapshot()
         val lat = activeAddress?.lat ?: loc.lat
         val lng = activeAddress?.lng ?: loc.lng
+        val tipPaise = ApiJsonMapper.rupeesToPaise(tipRupees.coerceAtLeast(0).toLong())
         val serverCartId = runCatching { api.syncServerCart(storeId, cart.items) }.getOrNull() ?: activeCartId
         val (order, totalPaise) = api.placeOrder(
             storeId = storeId,
@@ -574,7 +678,8 @@ class ApiQuickiStore(
             lng = lng,
             paymentMethod = PaymentMethod.RAZORPAY,
             couponCode = cart.appliedCoupon?.code,
-            redeemCoins = cart.redeemCoins
+            redeemCoins = cart.redeemCoins,
+            tipPaise = tipPaise
         )
         _orders.update { list -> listOf(order) + list.filterNot { it.id == order.id } }
         val create = api.createPaymentIntent("order", order.id, totalPaise.coerceAtLeast(100L))
@@ -584,6 +689,28 @@ class ApiQuickiStore(
     suspend fun cancelOrder(order: Order): Result<Unit> = runApiCall {
         api.cancelOrder(order.id)
         refreshAccountOrdersAndWallet()
+    }
+
+    suspend fun getOrderInvoice(orderId: String): Result<OrderInvoiceDto> = runApiCall {
+        api.getOrderInvoice(orderId)
+    }
+
+    suspend fun getOrderContacts(orderId: String): Result<OrderContactsDto> = runApiCall {
+        api.getOrderContacts(orderId)
+    }
+
+    suspend fun reorderOrder(orderId: String): Result<String?> = runApiCall {
+        val cartId = api.reorderOrder(orderId)
+        if (!cartId.isNullOrBlank()) activeCartId = cartId
+        cartId
+    }
+
+    suspend fun respondOrderSubstitution(orderId: String, orderItemId: String, accept: Boolean): Result<Unit> = runApiCall {
+        api.respondOrderSubstitution(orderId, orderItemId, accept)
+        val detail = runCatching { api.getOrderDetail(orderId) }.getOrNull()
+        if (detail != null) {
+            _orders.update { list -> listOf(detail) + list.filterNot { it.id == orderId } }
+        }
     }
 
     suspend fun createBooking(
@@ -650,6 +777,110 @@ class ApiQuickiStore(
     suspend fun cancelBooking(booking: Booking): Result<Unit> = runApiCall {
         api.cancelBooking(booking.id)
         refreshAccountOrdersAndWallet()
+    }
+
+    suspend fun rescheduleBooking(
+        bookingId: String,
+        dateKey: String,
+        slotLabel: String,
+        slotStartIso: String? = null
+    ): Result<Booking> = runApiCall {
+        val updated = api.rescheduleBooking(bookingId, dateKey, slotLabel, slotStartIso)
+        _bookings.update { list -> listOf(updated) + list.filterNot { it.id == bookingId } }
+        updated
+    }
+
+    suspend fun respondBookingExtra(bookingId: String, extraId: String, approve: Boolean): Result<Unit> = runApiCall {
+        api.respondBookingExtra(bookingId, extraId, approve)
+        val detail = runCatching { api.getBookingDetail(bookingId) }.getOrNull()
+        if (detail != null) {
+            _bookings.update { list -> listOf(detail) + list.filterNot { it.id == bookingId } }
+        }
+    }
+
+    suspend fun getWarrantyClaims(bookingId: String): Result<List<WarrantyClaimDto>> = runApiCall {
+        api.getWarrantyClaims(bookingId)
+    }
+
+    suspend fun createWarrantyClaim(
+        bookingId: String,
+        reason: String,
+        description: String?
+    ): Result<WarrantyClaimDto> = runApiCall {
+        api.createWarrantyClaim(bookingId, reason, description)
+    }
+
+    suspend fun refreshSupportAndPrivacy() {
+        coroutineScope {
+            val refundsJob = async { runCatching { api.getRefunds() }.getOrNull() }
+            val ticketsJob = async { runCatching { api.getTickets() }.getOrNull() }
+            val consentsJob = async { runCatching { api.getConsents() }.getOrNull() }
+            val privacyJob = async { runCatching { api.getPrivacyRequests() }.getOrNull() }
+            refundsJob.await()?.let { _refunds.value = it }
+            ticketsJob.await()?.let { _tickets.value = it }
+            consentsJob.await()?.let { _consents.value = it }
+            privacyJob.await()?.let { _privacyRequests.value = it }
+        }
+    }
+
+    suspend fun createRefund(
+        entityType: String,
+        entityId: String,
+        amountRupees: Long,
+        reason: String
+    ): Result<RefundRecord> = runApiCall {
+        val created = api.createRefund(
+            entityType = entityType,
+            entityId = entityId,
+            amountPaise = ApiJsonMapper.rupeesToPaise(amountRupees),
+            reason = reason
+        )
+        _refunds.update { listOf(created) + it.filterNot { r -> r.id == created.id } }
+        created
+    }
+
+    suspend fun getTicketDetail(ticketId: String): Result<SupportTicket> = runApiCall {
+        val detail = api.getTicketDetail(ticketId)
+        _tickets.update { list -> list.map { if (it.id == ticketId) detail else it } }
+        detail
+    }
+
+    suspend fun createTicket(
+        category: String,
+        subject: String,
+        description: String,
+        orderId: String? = null,
+        bookingId: String? = null
+    ): Result<SupportTicket> = runApiCall {
+        val created = api.createTicket(category, subject, description, orderId, bookingId)
+        _tickets.update { listOf(created) + it.filterNot { t -> t.id == created.id } }
+        created
+    }
+
+    suspend fun postTicketMessage(ticketId: String, message: String): Result<TicketMessage> = runApiCall {
+        val sent = api.postTicketMessage(ticketId, message)
+        runCatching { api.getTicketDetail(ticketId) }.getOrNull()?.let { detail ->
+            _tickets.update { list -> list.map { if (it.id == ticketId) detail else it } }
+        }
+        sent
+    }
+
+    suspend fun updateTicketStatus(ticketId: String, status: String): Result<SupportTicket> = runApiCall {
+        val updated = api.updateTicketStatus(ticketId, status)
+        _tickets.update { list -> list.map { if (it.id == ticketId) updated else it } }
+        updated
+    }
+
+    suspend fun recordConsent(purpose: String, granted: Boolean): Result<ConsentRecord> = runApiCall {
+        val saved = api.recordConsent(purpose, granted)
+        _consents.update { list -> listOf(saved) + list.filterNot { it.purpose == saved.purpose } }
+        saved
+    }
+
+    suspend fun createPrivacyRequest(requestType: String, details: String): Result<PrivacyRequestDto> = runApiCall {
+        val saved = api.createPrivacyRequest(requestType, details)
+        _privacyRequests.update { listOf(saved) + it.filterNot { r -> r.id == saved.id } }
+        saved
     }
 
     suspend fun prepareWalletTopupRazorpay(amountRupees: Long): Result<PendingOnlinePayment> = runApiCall {

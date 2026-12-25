@@ -18,35 +18,45 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeliveryDining
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.HomeRepairService
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SecondaryTabRow
@@ -54,8 +64,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,9 +93,13 @@ import com.example.core.formatTimestampShort
 import com.example.core.safeEnum
 import com.example.data.model.Booking
 import com.example.data.model.BookingStatus
+import com.example.data.model.DEFAULT_SERVICE_SLOTS
 import com.example.data.model.Order
+import com.example.data.model.OrderContactsDto
+import com.example.data.model.OrderInvoiceDto
 import com.example.data.model.OrderStatus
 import com.example.data.model.UiState
+import com.example.data.model.WarrantyClaimDto
 import com.example.ui.components.BillSummary
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
@@ -100,6 +117,9 @@ import com.example.ui.theme.QuickiRadius
 import com.example.ui.theme.QuickiSpacing
 import com.example.ui.theme.ServicesPrimary
 import com.example.ui.viewmodel.QuickiViewModel
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -442,6 +462,7 @@ private fun BookingListCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OrderTrackingScreen(
     order: Order?,
@@ -450,9 +471,18 @@ fun OrderTrackingScreen(
     onBack: () -> Unit,
     onCancelOrder: (Order) -> Unit,
     onRateOrder: (Order) -> Unit,
-    onReorder: (Order) -> Unit
+    onReorder: (Order) -> Unit,
+    invoice: OrderInvoiceDto? = null,
+    contacts: OrderContactsDto? = null,
+    onLoadInvoice: ((String) -> Unit)? = null,
+    onClearInvoice: (() -> Unit)? = null,
+    onLoadContacts: ((String) -> Unit)? = null,
+    onClearContacts: (() -> Unit)? = null,
+    onRespondSubstitution: ((orderId: String, orderItemId: String, accept: Boolean) -> Unit)? = null,
+    onRequestRefund: ((orderId: String, amountRupees: Long, reason: String) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
+    var showRefundDialog by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -700,14 +730,6 @@ fun OrderTrackingScreen(
                             }
                         }
 
-                        if (nextInSec != null) {
-                            Text(
-                                text = "Demo mode: next status update in ${nextInSec}s",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = accent.primary
-                            )
-                        }
-
                         if (status.active) {
                             Surface(
                                 shape = RoundedCornerShape(QuickiRadius.input),
@@ -798,6 +820,56 @@ fun OrderTrackingScreen(
                 }
             }
 
+            // 4b. Pending grocery substitutions
+            val pendingSubs = (order.items.mapNotNull { it.substitution } + order.substitutions)
+                .distinctBy { it.orderItemId.ifBlank { it.id } }
+                .filter { it.status.equals("PENDING", true) }
+            if (pendingSubs.isNotEmpty() && onRespondSubstitution != null) {
+                items(pendingSubs, key = { "sub_${it.orderItemId.ifBlank { it.id }}" }) { sub ->
+                    Card(
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
+                        border = BorderStroke(1.dp, OfferGold.copy(alpha = 0.5f)),
+                        elevation = CardDefaults.cardElevation(0.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.SwapHoriz, contentDescription = null, tint = Color(0xFF9A6700))
+                                Text("Item Substitution Suggested", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                            }
+                            Text(
+                                text = "${sub.originalName} is out of stock. Replace with ${sub.suggestedName} (${formatRupees(sub.suggestedPrice)})?",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = accent.textPrimary
+                            )
+                            sub.reason?.takeIf { it.isNotBlank() }?.let {
+                                Text(it, style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onRespondSubstitution(order.id, sub.orderItemId.ifBlank { sub.id }, false) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f).testTag("sub_decline_${sub.orderItemId}")
+                                ) { Text("Decline", color = accent.danger) }
+                                Button(
+                                    onClick = { onRespondSubstitution(order.id, sub.orderItemId.ifBlank { sub.id }, true) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = GroceryPrimary),
+                                    modifier = Modifier.weight(1f).testTag("sub_accept_${sub.orderItemId}")
+                                ) { Text("Accept") }
+                            }
+                        }
+                    }
+                }
+            }
+
             // 5. Items & Bill summary
             item(key = "track_bill") {
                 Surface(
@@ -822,11 +894,16 @@ fun OrderTrackingScreen(
                         }
                         HorizontalDivider(color = accent.divider)
                         BillSummary(
-                            itemTotal = (order.total - order.deliveryFee - order.platformFee + order.discount).coerceAtLeast(0L).toInt(),
+                            itemTotal = order.subtotal.takeIf { it > 0L }?.toInt()
+                                ?: (order.total - order.deliveryFee - order.platformFee + order.discount).coerceAtLeast(0L).toInt(),
                             deliveryFee = order.deliveryFee.toInt(),
                             platformFee = order.platformFee.toInt(),
                             grandTotal = order.total.toInt(),
-                            couponDiscount = order.discount.toInt()
+                            couponDiscount = order.discount.toInt(),
+                            coinDiscount = order.coinDiscount.toInt(),
+                            packingFee = order.packingFee.toInt(),
+                            taxAmount = order.taxAmount.toInt(),
+                            tipAmount = order.tipAmount.toInt()
                         )
                         Text(
                             text = "Deliver to: ${order.addressText}",
@@ -837,18 +914,51 @@ fun OrderTrackingScreen(
                 }
             }
 
+            // 5b. Invoice, Masked Contacts & Refund shortcuts
+            if (onLoadInvoice != null || onLoadContacts != null || onRequestRefund != null) {
+                item(key = "track_utilities") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onLoadInvoice != null) {
+                            OutlinedButton(
+                                onClick = { onLoadInvoice(order.id) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).testTag("order_invoice_btn")
+                            ) {
+                                Icon(Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Invoice", maxLines = 1)
+                            }
+                        }
+                        if (onLoadContacts != null) {
+                            OutlinedButton(
+                                onClick = { onLoadContacts(order.id) },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).testTag("order_contacts_btn")
+                            ) {
+                                Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Contacts", maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
+
             // 6. Contextual Action Buttons
             item(key = "track_actions") {
-                if (status == OrderStatus.PLACED) {
-                    SecondaryButton(
-                        text = "Cancel Order",
-                        strokeColor = accent.danger,
-                        textColor = accent.danger,
-                        onClick = { onCancelOrder(order) },
-                        testTag = "cancel_order_button"
-                    )
-                } else if (status == OrderStatus.DELIVERED) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (status == OrderStatus.PLACED) {
+                        SecondaryButton(
+                            text = "Cancel Order",
+                            strokeColor = accent.danger,
+                            textColor = accent.danger,
+                            onClick = { onCancelOrder(order) },
+                            testTag = "cancel_order_button"
+                        )
+                    } else if (status == OrderStatus.DELIVERED) {
                         PrimaryButton(
                             text = "Reorder",
                             onClick = { onReorder(order) },
@@ -861,14 +971,128 @@ fun OrderTrackingScreen(
                                 testTag = "track_rate_button"
                             )
                         }
+                        if (onRequestRefund != null) {
+                            OutlinedButton(
+                                onClick = { showRefundDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, accent.border),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("order_request_refund_btn")
+                            ) {
+                                Text("Request Refund", color = accent.textPrimary, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
             }
         }
     }
+
+    if (invoice != null) {
+        ModalBottomSheet(
+            onDismissRequest = { onClearInvoice?.invoke() },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Order Invoice", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
+                Text("${invoice.invoiceNo.ifBlank { invoice.orderId.take(10) }} • ${invoice.storeName}", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                HorizontalDivider(color = accent.divider)
+                invoice.lineItems.forEach { item ->
+                    BillRow("${item.quantity}× ${item.name}", formatRupees((item.unitPrice + item.addOnTotal) * item.quantity))
+                }
+                HorizontalDivider(color = accent.divider)
+                BillRow("Subtotal", formatRupees(invoice.subtotal))
+                if (invoice.packingFee > 0L) BillRow("Packing Fee", formatRupees(invoice.packingFee))
+                BillRow("Delivery Fee", formatRupees(invoice.deliveryFee))
+                BillRow("Platform Fee", formatRupees(invoice.platformFee))
+                if (invoice.taxAmount > 0L) BillRow("Taxes & GST", formatRupees(invoice.taxAmount))
+                if (invoice.tipAmount > 0L) BillRow("Rider Tip", formatRupees(invoice.tipAmount))
+                if (invoice.discount > 0L) BillRow("Discount", "−${formatRupees(invoice.discount)}")
+                if (invoice.coinDiscount > 0L) BillRow("Coins Redeemed", "−${formatRupees(invoice.coinDiscount)}")
+                HorizontalDivider(color = accent.divider)
+                BillRow("Total (${invoice.paymentStatus})", formatRupees(invoice.total), bold = true)
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton(text = "Close", onClick = { onClearInvoice?.invoke() })
+            }
+        }
+    }
+
+    if (contacts != null) {
+        AlertDialog(
+            onDismissRequest = { onClearContacts?.invoke() },
+            title = { Text("Masked Order Contacts") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    contacts.riderPhoneMasked?.takeIf { it.isNotBlank() }?.let {
+                        Text("Rider (${contacts.riderName ?: "Partner"}): $it", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    contacts.storePhoneMasked?.takeIf { it.isNotBlank() }?.let {
+                        Text("Store (${contacts.storeName ?: "Outlet"}): $it", style = MaterialTheme.typography.bodyMedium)
+                    }
+                    contacts.supportPhone?.takeIf { it.isNotBlank() }?.let {
+                        Text("Support: $it", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                    }
+                    if (contacts.riderPhoneMasked.isNullOrBlank() && contacts.storePhoneMasked.isNullOrBlank() && contacts.supportPhone.isNullOrBlank()) {
+                        Text("No masked contacts available right now.", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { onClearContacts?.invoke() }) { Text("Done") }
+            }
+        )
+    }
+
+    if (showRefundDialog && onRequestRefund != null && order != null) {
+        var reason by remember { mutableStateOf("") }
+        var amountText by remember { mutableStateOf(order.total.toString()) }
+        AlertDialog(
+            onDismissRequest = { showRefundDialog = false },
+            title = { Text("Request Refund") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text("Amount (₹, max ${order.total})") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it.take(300) },
+                        label = { Text("Reason for refund") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth().testTag("refund_reason_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val amt = amountText.toLongOrNull()?.coerceIn(1L, order.total.coerceAtLeast(1L)) ?: order.total
+                        onRequestRefund(order.id, amt, reason.trim())
+                        showRefundDialog = false
+                    },
+                    enabled = reason.trim().length >= 5,
+                    modifier = Modifier.testTag("refund_submit_btn")
+                ) { Text("Submit") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRefundDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookingTrackingScreen(
     booking: Booking?,
@@ -876,9 +1100,22 @@ fun BookingTrackingScreen(
     nowMs: Long,
     onBack: () -> Unit,
     onCancelBooking: (Booking) -> Unit,
-    onRateBooking: (Booking) -> Unit
+    onRateBooking: (Booking) -> Unit,
+    warrantyClaims: List<WarrantyClaimDto> = emptyList(),
+    onReschedule: ((bookingId: String, dateKey: String, slotLabel: String, onSuccess: () -> Unit) -> Unit)? = null,
+    onRespondExtra: ((bookingId: String, extraId: String, approve: Boolean) -> Unit)? = null,
+    onLoadWarrantyClaims: ((bookingId: String) -> Unit)? = null,
+    onSubmitWarrantyClaim: ((bookingId: String, reason: String, description: String?, onSuccess: () -> Unit) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
+    var showRescheduleDialog by remember { mutableStateOf(false) }
+    var showWarrantyDialog by remember { mutableStateOf(false) }
+    LaunchedEffect(booking?.id) {
+        val bid = booking?.id
+        if (!bid.isNullOrBlank()) {
+            onLoadWarrantyClaims?.invoke(bid)
+        }
+    }
     Column(modifier = Modifier.fillMaxSize().background(accent.background)) {
         TopBar(title = "Booking Details", onBack = onBack, showBottomDivider = true)
         if (booking == null) {
@@ -945,16 +1182,6 @@ fun BookingTrackingScreen(
                         Text(status.label, style = MaterialTheme.typography.headlineSmall, color = if (status == BookingStatus.CANCELLED) accent.error else GroceryPrimary)
                         Text("${booking.serviceTypeLabel} • ${booking.dateLabel} at ${booking.slot}", style = MaterialTheme.typography.bodyMedium)
                         Text("Address: ${booking.addressText}", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
-                        if (nextInSec != null) {
-                            Surface(color = GroceryPrimary.copy(alpha = 0.1f), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                Text(
-                                    text = "Demo mode: next booking status in ${nextInSec}s",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = GroceryPrimary,
-                                    modifier = Modifier.padding(10.dp)
-                                )
-                            }
-                        }
                         if (status.active) {
                             Surface(color = accent.offerTint, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                                 Row(
@@ -1026,28 +1253,231 @@ fun BookingTrackingScreen(
                 }
             }
 
-            item {
-                if (status == BookingStatus.REQUESTED || status == BookingStatus.CONFIRMED) {
-                    OutlinedButton(
-                        onClick = { onCancelBooking(booking) },
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, accent.error),
-                        modifier = Modifier.fillMaxWidth().height(50.dp).testTag("cancel_booking_button")
+            val pendingExtras = booking.extras.filter { it.status.equals("PENDING", true) }
+            if (pendingExtras.isNotEmpty() && onRespondExtra != null) {
+                items(pendingExtras, key = { "extra_${it.id}" }) { extra ->
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
+                        border = BorderStroke(1.dp, OfferGold.copy(alpha = 0.5f)),
+                        elevation = CardDefaults.cardElevation(0.dp)
                     ) {
-                        Text("Cancel Booking & Release Slot", color = accent.error, fontWeight = FontWeight.Bold)
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.Build, contentDescription = null, tint = Color(0xFF9A6700))
+                                Text("Additional Work Quote • ${formatRupees(extra.amount)}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                            }
+                            Text(extra.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            extra.description?.takeIf { it.isNotBlank() }?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onRespondExtra(booking.id, extra.id, false) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f).testTag("extra_reject_${extra.id}")
+                                ) { Text("Decline", color = accent.error) }
+                                Button(
+                                    onClick = { onRespondExtra(booking.id, extra.id, true) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = GroceryPrimary),
+                                    modifier = Modifier.weight(1f).testTag("extra_approve_${extra.id}")
+                                ) { Text("Approve") }
+                            }
+                        }
                     }
-                } else if (status == BookingStatus.COMPLETED && !booking.reviewed) {
-                    Button(
-                        onClick = { onRateBooking(booking) },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = GroceryPrimary),
-                        modifier = Modifier.fillMaxWidth().height(50.dp)
+                }
+            }
+
+            if (warrantyClaims.isNotEmpty()) {
+                item(key = "warranty_claims_card") {
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        border = BorderStroke(1.dp, accent.border),
+                        elevation = CardDefaults.cardElevation(0.dp)
                     ) {
-                        Text("Rate & Review ${booking.providerName}")
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
+                                Text("Warranty Claims", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                            }
+                            warrantyClaims.forEach { claim ->
+                                Surface(color = Color(0xFFF6F7F9), shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(claim.reason, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                            claim.description?.takeIf { it.isNotBlank() }?.let {
+                                                Text(it, style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                                            }
+                                        }
+                                        Text(claim.status.uppercase(), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = GroceryPrimary)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (status == BookingStatus.REQUESTED || status == BookingStatus.CONFIRMED) {
+                        if (onReschedule != null) {
+                            OutlinedButton(
+                                onClick = { showRescheduleDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, GroceryPrimary),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("reschedule_booking_button")
+                            ) {
+                                Icon(Icons.Filled.Schedule, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Reschedule Slot", color = GroceryPrimary, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { onCancelBooking(booking) },
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, accent.error),
+                            modifier = Modifier.fillMaxWidth().height(50.dp).testTag("cancel_booking_button")
+                        ) {
+                            Text("Cancel Booking & Release Slot", color = accent.error, fontWeight = FontWeight.Bold)
+                        }
+                    } else if (status == BookingStatus.COMPLETED) {
+                        if (!booking.reviewed) {
+                            Button(
+                                onClick = { onRateBooking(booking) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = GroceryPrimary),
+                                modifier = Modifier.fillMaxWidth().height(50.dp)
+                            ) {
+                                Text("Rate & Review ${booking.providerName}")
+                            }
+                        }
+                        if (onSubmitWarrantyClaim != null) {
+                            OutlinedButton(
+                                onClick = { showWarrantyDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, accent.border),
+                                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("warranty_claim_button")
+                            ) {
+                                Icon(Icons.Filled.VerifiedUser, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("File Warranty Claim", color = accent.textPrimary, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (showRescheduleDialog && onReschedule != null && booking != null) {
+        val dateOptions = remember {
+            val keyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val labelFmt = SimpleDateFormat("EEE, d MMM", Locale.US)
+            (0..6).map { offset ->
+                val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, offset) }
+                keyFmt.format(cal.time) to if (offset == 0) "Today" else labelFmt.format(cal.time)
+            }
+        }
+        var pickedDateKey by remember { mutableStateOf(dateOptions.first().first) }
+        var pickedSlot by remember { mutableStateOf(booking.slot.ifBlank { DEFAULT_SERVICE_SLOTS.first() }) }
+        AlertDialog(
+            onDismissRequest = { showRescheduleDialog = false },
+            title = { Text("Reschedule Booking") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Select Date", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(dateOptions) { (key, label) ->
+                            FilterChip(
+                                selected = pickedDateKey == key,
+                                onClick = { pickedDateKey = key },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    Text("Select Time Slot", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(DEFAULT_SERVICE_SLOTS) { slot ->
+                            FilterChip(
+                                selected = pickedSlot == slot,
+                                onClick = { pickedSlot = slot },
+                                label = { Text(slot) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onReschedule(booking.id, pickedDateKey, pickedSlot) {
+                            showRescheduleDialog = false
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_reschedule_btn")
+                ) { Text("Confirm") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRescheduleDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showWarrantyDialog && onSubmitWarrantyClaim != null && booking != null) {
+        var reason by remember { mutableStateOf("") }
+        var details by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showWarrantyDialog = false },
+            title = { Text("File Warranty Claim") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = reason,
+                        onValueChange = { reason = it.take(120) },
+                        label = { Text("Issue summary") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().testTag("warranty_reason_input")
+                    )
+                    OutlinedTextField(
+                        value = details,
+                        onValueChange = { details = it.take(400) },
+                        label = { Text("Details (optional)") },
+                        minLines = 2,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSubmitWarrantyClaim(booking.id, reason.trim(), details.trim().ifBlank { null }) {
+                            showWarrantyDialog = false
+                        }
+                    },
+                    enabled = reason.trim().length >= 3,
+                    modifier = Modifier.testTag("submit_warranty_btn")
+                ) { Text("Submit") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWarrantyDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 

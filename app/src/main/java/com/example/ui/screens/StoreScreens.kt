@@ -88,6 +88,7 @@ import com.example.core.formatTimestampShort
 import com.example.data.model.AppConfig
 import com.example.data.model.CartState
 import com.example.data.model.ItemAddOn
+import com.example.data.model.ItemVariant
 import com.example.data.model.Review
 import com.example.data.model.Store
 import com.example.data.model.StoreItem
@@ -1284,15 +1285,26 @@ fun ItemDetailAndAddOnSheet(
     isFav: Boolean,
     onToggleFav: () -> Unit,
     onDismiss: () -> Unit,
-    onAddToCart: (List<ItemAddOn>, Int) -> Unit
+    onAddToCart: (List<ItemAddOn>, Int) -> Unit,
+    onAddVariantToCart: ((ItemVariant?, List<ItemAddOn>, Int) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val selectedAddOns = remember { mutableStateListOf<ItemAddOn>() }
+    var selectedVariant by remember(item.id) {
+        mutableStateOf(
+            item.variants.firstOrNull { it.id == item.defaultVariantId } ?: item.variants.firstOrNull()
+        )
+    }
     var quantity by remember { mutableIntStateOf(1) }
     val heroPhoto = photoDrawableForKey(item.imageKey)
 
-    val unitTotal = item.price.toInt() + selectedAddOns.sumOf { it.price.toInt() }
+    val effectivePrice = selectedVariant?.price ?: item.price
+    val effectiveMrp = selectedVariant?.mrp ?: item.mrp
+    val effectiveStock = selectedVariant?.stock ?: item.stock
+    val effectiveLabel = selectedVariant?.name?.takeIf { it.isNotBlank() } ?: item.unitLabel
+
+    val unitTotal = effectivePrice.toInt() + selectedAddOns.sumOf { it.price.toInt() }
     val lineTotal = unitTotal * quantity
 
     ModalBottomSheet(
@@ -1472,16 +1484,16 @@ fun ItemDetailAndAddOnSheet(
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                                 color = accent.textPrimary
                             )
-                            if (!item.unitLabel.isNullOrBlank()) {
+                            if (!effectiveLabel.isNullOrBlank()) {
                                 Text(
-                                    text = "• ${item.unitLabel}",
+                                    text = "• $effectiveLabel",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = accent.textMuted
                                 )
                             }
-                            if (item.stock in 1L..5L) {
+                            if (effectiveStock in 1L..5L) {
                                 Text(
-                                    text = "• Only ${item.stock} left",
+                                    text = "• Only $effectiveStock left",
                                     style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = accent.danger
                                 )
@@ -1493,13 +1505,13 @@ fun ItemDetailAndAddOnSheet(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = formatRupees(item.price),
+                                text = formatRupees(effectivePrice),
                                 style = PriceTextStyle.copy(fontSize = 22.sp, fontWeight = FontWeight.ExtraBold),
                                 color = accent.textPrimary
                             )
-                            if (item.mrp > item.price) {
+                            if (effectiveMrp > effectivePrice) {
                                 Text(
-                                    text = formatRupees(item.mrp),
+                                    text = formatRupees(effectiveMrp),
                                     style = MaterialTheme.typography.bodyMedium.copy(
                                         textDecoration = TextDecoration.LineThrough
                                     ),
@@ -1514,6 +1526,57 @@ fun ItemDetailAndAddOnSheet(
                                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
                                 color = accent.textMuted
                             )
+                        }
+
+                        if (item.variants.size > 1) {
+                            Spacer(Modifier.height(16.dp))
+                            HorizontalDivider(color = accent.divider)
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = "Choose option / pack size",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textPrimary
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(item.variants, key = { it.id }) { variant ->
+                                    val isSelected = selectedVariant?.id == variant.id
+                                    Surface(
+                                        onClick = {
+                                            selectedVariant = variant
+                                            val maxAllowed = variant.stock.toInt().coerceAtLeast(1)
+                                            if (quantity > maxAllowed) quantity = maxAllowed
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (isSelected) accent.tint else accent.surfaceSoft,
+                                        border = BorderStroke(
+                                            if (isSelected) 1.5.dp else 1.dp,
+                                            if (isSelected) accent.primary else accent.divider
+                                        ),
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("variant_chip_${variant.id}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = variant.name,
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                                ),
+                                                color = if (isSelected) accent.primary else accent.textPrimary
+                                            )
+                                            Text(
+                                                text = formatRupees(variant.price),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = accent.textMuted
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         if (item.addOns.isNotEmpty()) {
@@ -1597,9 +1660,9 @@ fun ItemDetailAndAddOnSheet(
                         ) {
                             QtyStepper(
                                 quantity = quantity,
-                                maxQuantity = item.stock.toInt().coerceAtLeast(1),
+                                maxQuantity = effectiveStock.toInt().coerceAtLeast(1),
                                 onDecrement = { if (quantity > 1) quantity-- },
-                                onIncrement = { if (quantity < item.stock) quantity++ },
+                                onIncrement = { if (quantity < effectiveStock) quantity++ },
                                 testTagPrefix = "sheet_qty"
                             )
                         }
@@ -1620,9 +1683,15 @@ fun ItemDetailAndAddOnSheet(
                         .padding(horizontal = 20.dp, vertical = 12.dp)
                 ) {
                     PrimaryButton(
-                        text = if (item.stock > 0L) "Add to Cart • ${formatRupees(lineTotal)}" else "Out of Stock",
-                        enabled = item.stock > 0L,
-                        onClick = { onAddToCart(selectedAddOns.toList(), quantity) },
+                        text = if (effectiveStock > 0L) "Add to Cart • ${formatRupees(lineTotal)}" else "Out of Stock",
+                        enabled = effectiveStock > 0L,
+                        onClick = {
+                            if (onAddVariantToCart != null) {
+                                onAddVariantToCart(selectedVariant, selectedAddOns.toList(), quantity)
+                            } else {
+                                onAddToCart(selectedAddOns.toList(), quantity)
+                            }
+                        },
                         testTag = "sheet_add_to_cart"
                     )
                 }

@@ -102,10 +102,12 @@ import com.example.ui.screens.CheckoutScreen
 import com.example.ui.screens.DealsAndOffersScreen
 import com.example.ui.screens.FavouritesScreen
 import com.example.ui.screens.GroceryStoreScreen
+import com.example.ui.screens.HelpAndSupportScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InfoPageScreen
 import com.example.ui.screens.MobileOtpSignInScreen
 import com.example.ui.screens.NotificationsScreen
+import com.example.ui.screens.PrivacyAndConsentScreen
 import com.example.ui.screens.WalletScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.OrderSuccessScreen
@@ -302,12 +304,24 @@ private fun AuthenticatedQuickiApp(
     val providersState by vm.providersState.collectAsStateWithLifecycle()
     val servicePackages by vm.servicePackagesState.collectAsStateWithLifecycle()
     val bannersState by vm.bannersState.collectAsStateWithLifecycle()
+    val categoriesState by vm.categoriesState.collectAsStateWithLifecycle()
     val couponsState by vm.couponsState.collectAsStateWithLifecycle()
     val ordersState by vm.ordersState.collectAsStateWithLifecycle()
     val bookingsState by vm.bookingsState.collectAsStateWithLifecycle()
     val notificationsState by vm.notificationsState.collectAsStateWithLifecycle()
     val coinTransactionsState by vm.coinTransactionsState.collectAsStateWithLifecycle()
     val walletTransactionsState by vm.walletTransactionsState.collectAsStateWithLifecycle()
+    val referralsSummaryState by vm.referralsSummaryState.collectAsStateWithLifecycle()
+    val activeQuoteState by vm.activeQuoteState.collectAsStateWithLifecycle()
+    val quoteLoading by vm.quoteLoading.collectAsStateWithLifecycle()
+    val selectedOrderInvoice by vm.selectedOrderInvoice.collectAsStateWithLifecycle()
+    val selectedOrderContacts by vm.selectedOrderContacts.collectAsStateWithLifecycle()
+    val bookingWarrantyClaims by vm.bookingWarrantyClaims.collectAsStateWithLifecycle()
+    val ticketsState by vm.ticketsState.collectAsStateWithLifecycle()
+    val selectedTicketDetail by vm.selectedTicketDetail.collectAsStateWithLifecycle()
+    val refundsState by vm.refundsState.collectAsStateWithLifecycle()
+    val consentsState by vm.consentsState.collectAsStateWithLifecycle()
+    val privacyRequestsState by vm.privacyRequestsState.collectAsStateWithLifecycle()
     val recentSearches by vm.recentSearches.collectAsStateWithLifecycle()
     val selectedStoreItems by vm.selectedStoreItems.collectAsStateWithLifecycle()
     val targetReviews by vm.targetReviews.collectAsStateWithLifecycle()
@@ -716,7 +730,34 @@ private fun AuthenticatedQuickiApp(
                                 onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                                 onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
                                 onSeedDemo = { vm.seedDemoData() },
-                                onRetry = { vm.refreshCatalog(force = true) }
+                                onRetry = { vm.refreshCatalog(force = true) },
+                                categories = categoriesState,
+                                onOpenBanner = { banner ->
+                                    val action = banner.actionType?.uppercase().orEmpty()
+                                    val value = banner.actionValue?.trim().orEmpty()
+                                    when {
+                                        action == "STORE" && value.isNotBlank() -> {
+                                            navController.navigate("store/$value")
+                                        }
+                                        action == "CATEGORY" && value.isNotBlank() -> {
+                                            val vert = safeEnum(banner.vertical, activeVertical)
+                                            vm.setVertical(vert)
+                                            navController.navigate("subcategory/${vert.name}/${Uri.encode(value)}")
+                                        }
+                                        action == "VERTICAL" && value.isNotBlank() -> {
+                                            val vert = safeEnum(value, activeVertical)
+                                            vm.setVertical(vert)
+                                            if (vert == Vertical.SERVICES) navController.navigate(Routes.SERVICES)
+                                        }
+                                        action == "COUPON" || action == "DEALS" || !banner.couponCode.isNullOrBlank() -> {
+                                            navController.navigate(Routes.DEALS)
+                                        }
+                                        else -> navController.navigate(Routes.DEALS)
+                                    }
+                                },
+                                onAddItemWithVariant = { store, item, addOns, qty, variant ->
+                                    vm.addToCart(store, item, addOns, qty, selectedVariant = variant)
+                                }
                             )
                             StickyCartBar(
                                 cart = cart,
@@ -785,11 +826,13 @@ private fun AuthenticatedQuickiApp(
                     }
 
                     composable(Routes.PROFILE) {
+                        val totalOrdersCount = ((ordersState as? UiState.Success)?.data?.size ?: 0) +
+                            ((bookingsState as? UiState.Success)?.data?.size ?: 0)
                         ProfileScreen(
                             profile = profile,
                             config = config,
                             unreadNotifications = unreadNotifs,
-                            isSeeding = isSeeding,
+                            isSeeding = isRefreshing,
                             isCloudAccount = vm.isCloudAccount,
                             onUpdateProfile = { name, phone ->
                                 vm.updateProfileBasic(name, phone) {}
@@ -822,7 +865,7 @@ private fun AuthenticatedQuickiApp(
                                     }
                                 }
                             },
-                            onSeedDemo = { vm.seedDemoData() },
+                            onSeedDemo = { vm.refreshCatalog(force = true) },
                             onDeleteAccount = {
                                 vm.deleteAccount {
                                     performSafeSignOut(scope, onSignedOut)
@@ -830,7 +873,8 @@ private fun AuthenticatedQuickiApp(
                             },
                             onLogout = {
                                 performSafeSignOut(scope, onSignedOut)
-                            }
+                            },
+                            ordersCount = totalOrdersCount
                         )
                     }
 
@@ -1017,6 +1061,36 @@ private fun AuthenticatedQuickiApp(
                     }
 
                     composable(Routes.CHECKOUT) {
+                        val handlePlaceOrder: (String, PaymentMethod, Int) -> Unit = { addr, payment, tipRupees ->
+                            if (payment == PaymentMethod.RAZORPAY) {
+                                val activity = context.findActivity()
+                                if (activity == null) {
+                                    vm.emitMessage("Unable to open Razorpay checkout from this screen.")
+                                } else {
+                                    vm.prepareOrderRazorpay(addr, tipRupees = tipRupees) { pending ->
+                                        pendingRazorpay = PendingRazorpayAction.OrderAction(pending)
+                                        val amountRupees = (pending.paymentCreate.amountPaise / 100L).toInt().coerceAtLeast(1)
+                                        RazorpayCoordinator.startCheckout(
+                                            activity = activity,
+                                            amountRupees = amountRupees,
+                                            customerName = profile?.name.orEmpty(),
+                                            customerEmail = profile?.email.orEmpty(),
+                                            customerPhone = profile?.phone.orEmpty().ifBlank { verifiedPhone },
+                                            description = "Quiki Order • ${cart.storeName}",
+                                            keyIdOverride = pending.paymentCreate.razorpayKeyId,
+                                            razorpayOrderId = pending.paymentCreate.razorpayOrderId,
+                                            amountPaiseOverride = pending.paymentCreate.amountPaise
+                                        )
+                                    }
+                                }
+                            } else {
+                                vm.placeOrder(addr, payment, tipRupees = tipRupees) { orderId ->
+                                    navController.navigate("order_success/$orderId") {
+                                        popUpTo(Routes.HOME) { inclusive = false }
+                                    }
+                                }
+                            }
+                        }
                         CheckoutScreen(
                             cart = cart,
                             config = config,
@@ -1028,36 +1102,11 @@ private fun AuthenticatedQuickiApp(
                             onBack = { navController.popBackStack() },
                             onAddAddress = { navController.navigate(Routes.ADDRESSES) },
                             onToggleRedeemCoins = { vm.toggleRedeemCoins() },
-                            onPlaceOrder = { addr, payment ->
-                                if (payment == PaymentMethod.RAZORPAY) {
-                                    val activity = context.findActivity()
-                                    if (activity == null) {
-                                        vm.emitMessage("Unable to open Razorpay checkout from this screen.")
-                                    } else {
-                                        vm.prepareOrderRazorpay(addr) { pending ->
-                                            pendingRazorpay = PendingRazorpayAction.OrderAction(pending)
-                                            val amountRupees = (pending.paymentCreate.amountPaise / 100L).toInt().coerceAtLeast(1)
-                                            RazorpayCoordinator.startCheckout(
-                                                activity = activity,
-                                                amountRupees = amountRupees,
-                                                customerName = profile?.name.orEmpty(),
-                                                customerEmail = profile?.email.orEmpty(),
-                                                customerPhone = profile?.phone.orEmpty().ifBlank { verifiedPhone },
-                                                description = "Quiki Order • ${cart.storeName}",
-                                                keyIdOverride = pending.paymentCreate.razorpayKeyId,
-                                                razorpayOrderId = pending.paymentCreate.razorpayOrderId,
-                                                amountPaiseOverride = pending.paymentCreate.amountPaise
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    vm.placeOrder(addr, payment) { orderId ->
-                                        navController.navigate("order_success/$orderId") {
-                                            popUpTo(Routes.HOME) { inclusive = false }
-                                        }
-                                    }
-                                }
-                            }
+                            onPlaceOrder = { addr, payment -> handlePlaceOrder(addr, payment, 0) },
+                            serverQuote = activeQuoteState,
+                            quoteLoading = quoteLoading,
+                            onRefreshQuote = { addr, tip -> vm.fetchOrderQuote(addr, tip) },
+                            onPlaceOrderWithTip = handlePlaceOrder
                         )
                     }
 
@@ -1110,7 +1159,11 @@ private fun AuthenticatedQuickiApp(
                         val nowMs by vm.nowMs.collectAsStateWithLifecycle()
                         DisposableEffect(orderId) {
                             if (orderId.isNotBlank()) vm.connectOrderTracking(orderId)
-                            onDispose { vm.disconnectOrderTracking() }
+                            onDispose {
+                                vm.disconnectOrderTracking()
+                                vm.clearOrderInvoice()
+                                vm.clearOrderContacts()
+                            }
                         }
                         OrderTrackingScreen(
                             order = order,
@@ -1123,6 +1176,18 @@ private fun AuthenticatedQuickiApp(
                             },
                             onReorder = {
                                 vm.reorderFromOrder(it) { navController.navigate(Routes.CART) }
+                            },
+                            invoice = selectedOrderInvoice,
+                            contacts = selectedOrderContacts,
+                            onLoadInvoice = { vm.loadOrderInvoice(it) },
+                            onClearInvoice = { vm.clearOrderInvoice() },
+                            onLoadContacts = { vm.loadOrderContacts(it) },
+                            onClearContacts = { vm.clearOrderContacts() },
+                            onRespondSubstitution = { oid, itemId, accept ->
+                                vm.respondOrderSubstitution(oid, itemId, accept)
+                            },
+                            onRequestRefund = { oid, amt, reason ->
+                                vm.submitRefundRequest("order", oid, amt, reason)
                             }
                         )
                     }
@@ -1146,6 +1211,17 @@ private fun AuthenticatedQuickiApp(
                             onCancelBooking = { vm.cancelBooking(it) },
                             onRateBooking = {
                                 navController.navigate("review/BOOKING/${it.id}/${it.providerId}/${Uri.encode(it.providerName)}")
+                            },
+                            warrantyClaims = bookingWarrantyClaims[bookingId].orEmpty(),
+                            onReschedule = { bid, dateKey, slotLabel, onSuccess ->
+                                vm.rescheduleBooking(bid, dateKey, slotLabel, onSuccess)
+                            },
+                            onRespondExtra = { bid, extraId, approve ->
+                                vm.respondBookingExtra(bid, extraId, approve)
+                            },
+                            onLoadWarrantyClaims = { bid -> vm.loadWarrantyClaims(bid) },
+                            onSubmitWarrantyClaim = { bid, reason, desc, onSuccess ->
+                                vm.submitWarrantyClaim(bid, reason, desc, onSuccess)
                             }
                         )
                     }
@@ -1304,7 +1380,8 @@ private fun AuthenticatedQuickiApp(
                             notificationsState = notificationsState,
                             onBack = { navController.popBackStack() },
                             onMarkRead = { vm.markNotificationRead(it) },
-                            onRetry = { vm.refreshCatalog(force = true) }
+                            onRetry = { vm.refreshCatalog(force = true) },
+                            onMarkAllRead = { vm.markAllNotificationsRead() }
                         )
                     }
 
@@ -1316,7 +1393,9 @@ private fun AuthenticatedQuickiApp(
                             onClaimDailyCheckIn = { vm.claimDailyCheckIn() },
                             onApplyReferralCode = { code, onDone -> vm.applyReferralCode(code, onDone) },
                             onShowMessage = { vm.emitMessage(it) },
-                            onRetry = { vm.refreshCatalog(force = true) }
+                            onRetry = { vm.refreshCatalog(force = true) },
+                            config = config,
+                            referralsSummary = referralsSummaryState
                         )
                     }
 
@@ -1361,28 +1440,38 @@ private fun AuthenticatedQuickiApp(
                     }
 
                     composable(Routes.HELP) {
-                        InfoPageScreen(
-                            title = "Help & Support",
-                            sections = listOf(
-                                "How do I cancel an order?" to "Food and grocery orders can be cancelled only while status is Placed. Cancelling restores item stock immediately.",
-                                "What is the delivery OTP?" to "Every order and service booking generates a unique 6-digit OTP. Share it with your rider or service pro at arrival.",
-                                "How do Quiki Coins & Referrals work?" to "Earn 5% Coins on orders, +25 Coins on bookings, +20 daily check-in, and +50 per friend who applies your referral code. Redeem up to ₹50 per order!",
-                                "Payment methods" to "Quiki supports Cash on Delivery, UPI on Delivery, and online UPI/Card payments powered by Razorpay."
-                            ),
-                            onBack = { navController.popBackStack() }
+                        HelpAndSupportScreen(
+                            config = config,
+                            tickets = ticketsState,
+                            refunds = refundsState,
+                            selectedTicket = selectedTicketDetail,
+                            onBack = {
+                                vm.clearSelectedTicket()
+                                navController.popBackStack()
+                            },
+                            onRefresh = { vm.refreshSupportAndPrivacy() },
+                            onCreateTicket = { cat, subject, desc, oid, bid, onCreated ->
+                                vm.createSupportTicket(cat, subject, desc, oid, bid) { onCreated() }
+                            },
+                            onOpenTicket = { vm.loadTicketDetail(it) },
+                            onCloseTicketSheet = { vm.clearSelectedTicket() },
+                            onSendTicketMessage = { tid, msg, onSent -> vm.sendTicketMessage(tid, msg, onSent) },
+                            onUpdateTicketStatus = { tid, st -> vm.updateTicketStatus(tid, st) }
                         )
                     }
 
                     composable(Routes.PRIVACY) {
-                        InfoPageScreen(
-                            title = "Privacy Policy",
-                            sections = listOf(
-                                "Data We Store" to "Quiki stores only your customer profile, saved addresses, favourites, orders, bookings, reviews, and notifications securely under your verified mobile account.",
-                                "Zero Cross-User Access" to "Security rules isolate every order, booking, address, and notification to your signed-in mobile account. Other customers cannot read your data.",
-                                "Slot Locking Privacy" to "Service slot locks verify availability without exposing other customers' personal information.",
-                                "Deleting Your Data" to "Use Delete Account in Profile at any time to permanently erase your profile, addresses, orders, bookings, reviews, and notifications."
-                            ),
-                            onBack = { navController.popBackStack() }
+                        PrivacyAndConsentScreen(
+                            profile = profile,
+                            consents = consentsState,
+                            privacyRequests = privacyRequestsState,
+                            onBack = { navController.popBackStack() },
+                            onRefresh = { vm.refreshSupportAndPrivacy() },
+                            onUpdateNotificationPrefs = { vm.updateNotificationPrefs(it) },
+                            onSetConsent = { purpose, granted -> vm.setConsent(purpose, granted) },
+                            onSubmitPrivacyRequest = { type, details, onSuccess ->
+                                vm.submitPrivacyRequest(type, details, onSuccess)
+                            }
                         )
                     }
                 }

@@ -98,7 +98,11 @@ data class ServicePackage(
     val description: String,
     val price: Int,
     val mrp: Int,
-    val durationMins: Int
+    val durationMins: Int,
+    val visitingFee: Int = 99,
+    val categoryId: String? = null,
+    val imageUrl: String? = null,
+    val providerIds: List<String> = emptyList()
 )
 
 object QuickiSeedData {

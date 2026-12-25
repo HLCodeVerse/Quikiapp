@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.formatRupees
 import com.example.data.model.CartState
+import com.example.data.model.CategoryItem
 import com.example.data.model.ItemAddOn
 import com.example.data.model.Store
 import com.example.data.model.StoreItem
@@ -88,7 +89,8 @@ fun GroceryAppHome(
     onDecrementItem: (String) -> Unit,
     onToggleFavoriteStore: (String) -> Unit,
     onSeedDemo: () -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    categories: List<CategoryItem> = emptyList()
 ) {
     val accent = LocalQuickiAccent.current
     val storesList = (storesState as? UiState.Success)?.data.orEmpty()
@@ -235,45 +237,81 @@ fun GroceryAppHome(
                 }
             }
 
-            val aisles = QuickiSeedData.grocerySubcategories
-            val row1 = aisles.take(4)
-            val row2 = aisles.drop(4).take(3)
-            Column(
-                modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+            val liveGroceryCats = remember(categories) {
+                categories.filter { it.vertical.equals(Vertical.GROCERY.name, ignoreCase = true) }
+            }
+            if (liveGroceryCats.isNotEmpty()) {
+                val liveRows = liveGroceryCats.take(7).chunked(4)
+                Column(
+                    modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    row1.forEach { sub ->
-                        GroceryAisleCard(
-                            label = sub.label,
-                            imageKey = sub.imageKey,
-                            onClick = { onOpenSubcategory(Vertical.GROCERY, sub.label) },
-                            modifier = Modifier.weight(1f).testTag("home_subcat_${sub.id}")
-                        )
+                    liveRows.forEachIndexed { idx, rowCats ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowCats.forEach { cat ->
+                                GroceryAisleCard(
+                                    label = cat.name,
+                                    imageKey = cat.imageKey ?: "groc_veg",
+                                    onClick = { onOpenSubcategory(Vertical.GROCERY, cat.name) },
+                                    modifier = Modifier.weight(1f).testTag("home_subcat_${cat.id}")
+                                )
+                            }
+                            if (idx == liveRows.lastIndex) {
+                                GroceryAisleCard(
+                                    label = "Deals",
+                                    imageKey = null,
+                                    isDeals = true,
+                                    onClick = onOpenDeals,
+                                    modifier = Modifier.weight(1f).testTag("grocery_aisle_deals")
+                                )
+                            }
+                        }
                     }
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+            } else {
+                val aisles = QuickiSeedData.grocerySubcategories
+                val row1 = aisles.take(4)
+                val row2 = aisles.drop(4).take(3)
+                Column(
+                    modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    row2.forEach { sub ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        row1.forEach { sub ->
+                            GroceryAisleCard(
+                                label = sub.label,
+                                imageKey = sub.imageKey,
+                                onClick = { onOpenSubcategory(Vertical.GROCERY, sub.label) },
+                                modifier = Modifier.weight(1f).testTag("home_subcat_${sub.id}")
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        row2.forEach { sub ->
+                            GroceryAisleCard(
+                                label = sub.label,
+                                imageKey = sub.imageKey,
+                                onClick = { onOpenSubcategory(Vertical.GROCERY, sub.label) },
+                                modifier = Modifier.weight(1f).testTag("home_subcat_${sub.id}")
+                            )
+                        }
                         GroceryAisleCard(
-                            label = sub.label,
-                            imageKey = sub.imageKey,
-                            onClick = { onOpenSubcategory(Vertical.GROCERY, sub.label) },
-                            modifier = Modifier.weight(1f).testTag("home_subcat_${sub.id}")
+                            label = "Deals",
+                            imageKey = null,
+                            isDeals = true,
+                            onClick = onOpenDeals,
+                            modifier = Modifier.weight(1f).testTag("grocery_aisle_deals")
                         )
                     }
-                    GroceryAisleCard(
-                        label = "Deals",
-                        imageKey = null,
-                        isDeals = true,
-                        onClick = onOpenDeals,
-                        modifier = Modifier.weight(1f).testTag("grocery_aisle_deals")
-                    )
                 }
             }
         }

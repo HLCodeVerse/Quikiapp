@@ -15,21 +15,33 @@ import com.example.data.model.Booking
 import com.example.data.model.BookingStatus
 import com.example.data.model.CartItem
 import com.example.data.model.CartState
+import com.example.data.model.CategoryItem
 import com.example.data.model.CoinTransaction
+import com.example.data.model.ConsentRecord
 import com.example.data.model.Coupon
 import com.example.data.model.ItemAddOn
+import com.example.data.model.ItemVariant
+import com.example.data.model.NotificationPrefs
 import com.example.data.model.Order
+import com.example.data.model.OrderContactsDto
+import com.example.data.model.OrderInvoiceDto
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PrivacyRequestDto
+import com.example.data.model.ReferralsSummaryDto
+import com.example.data.model.RefundRecord
 import com.example.data.model.Review
 import com.example.data.model.ServiceProvider
 import com.example.data.model.Store
 import com.example.data.model.StoreItem
+import com.example.data.model.SupportTicket
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
 import com.example.data.model.WalletTransaction
+import com.example.data.model.WarrantyClaimDto
 import com.example.data.remote.QuickiApiException
+import com.example.data.remote.QuoteResult
 import com.example.data.repository.LocalQuickiStore
 import com.example.data.repository.PendingOnlinePayment
 import com.example.data.repository.QuickiRepository
@@ -63,7 +75,8 @@ data class PendingCartAdd(
     val store: Store,
     val item: StoreItem,
     val addOns: List<ItemAddOn>,
-    val quantity: Int
+    val quantity: Int,
+    val selectedVariant: ItemVariant? = null
 )
 
 class QuickiViewModel(
@@ -168,8 +181,56 @@ class QuickiViewModel(
     val bannersState: StateFlow<UiState<List<Banner>>> =
         _retrySeed.flatMapLatest { repository.observeBanners() }.asUiState("Could not load banners.")
 
+    val categoriesState: StateFlow<List<CategoryItem>> =
+        _retrySeed.flatMapLatest { repository.observeCategories() }
+            .catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
     val couponsState: StateFlow<UiState<List<Coupon>>> =
         _retrySeed.flatMapLatest { repository.observeCoupons() }.asUiState("Could not load coupons.")
+
+    val referralsSummaryState: StateFlow<ReferralsSummaryDto?> =
+        repository.observeReferralsSummary()
+            .catch { emit(null) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), null)
+
+    val ticketsState: StateFlow<List<SupportTicket>> =
+        repository.observeTickets()
+            .catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val refundsState: StateFlow<List<RefundRecord>> =
+        repository.observeRefunds()
+            .catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val consentsState: StateFlow<List<ConsentRecord>> =
+        repository.observeConsents()
+            .catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    val privacyRequestsState: StateFlow<List<PrivacyRequestDto>> =
+        repository.observePrivacyRequests()
+            .catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val _activeQuoteState = MutableStateFlow<QuoteResult?>(null)
+    val activeQuoteState: StateFlow<QuoteResult?> = _activeQuoteState.asStateFlow()
+
+    private val _quoteLoading = MutableStateFlow(false)
+    val quoteLoading: StateFlow<Boolean> = _quoteLoading.asStateFlow()
+
+    private val _selectedOrderInvoice = MutableStateFlow<OrderInvoiceDto?>(null)
+    val selectedOrderInvoice: StateFlow<OrderInvoiceDto?> = _selectedOrderInvoice.asStateFlow()
+
+    private val _selectedOrderContacts = MutableStateFlow<OrderContactsDto?>(null)
+    val selectedOrderContacts: StateFlow<OrderContactsDto?> = _selectedOrderContacts.asStateFlow()
+
+    private val _bookingWarrantyClaims = MutableStateFlow<Map<String, List<WarrantyClaimDto>>>(emptyMap())
+    val bookingWarrantyClaims: StateFlow<Map<String, List<WarrantyClaimDto>>> = _bookingWarrantyClaims.asStateFlow()
+
+    private val _selectedTicketDetail = MutableStateFlow<SupportTicket?>(null)
+    val selectedTicketDetail: StateFlow<SupportTicket?> = _selectedTicketDetail.asStateFlow()
 
     val servicePackagesState: StateFlow<List<ServicePackage>> = (
         repository.observePackages() ?: flowOf(QuickiSeedData.servicePackages)
@@ -353,14 +414,6 @@ class QuickiViewModel(
             prefs.lastVertical.collect { _activeVertical.value = it }
         }
         if (!repository.isApiMode) {
-            viewModelScope.launch {
-                storesState.collect { state ->
-                    if (!autoSeedAttempted && state is UiState.Success && state.data.isEmpty() && config.value.demoMode) {
-                        autoSeedAttempted = true
-                        seedDemoData()
-                    }
-                }
-            }
             startDemoModeAutoAdvancer()
         }
         checkForUpdates(manual = false)
@@ -557,24 +610,26 @@ class QuickiViewModel(
         store: Store,
         item: StoreItem,
         selectedAddOns: List<ItemAddOn> = emptyList(),
-        quantity: Int = 1
+        quantity: Int = 1,
+        selectedVariant: ItemVariant? = null
     ) {
-        if (item.stock <= 0L) {
+        val effectiveStock = selectedVariant?.stock ?: item.stock
+        if (effectiveStock <= 0L) {
             emitMessage("${item.name} is currently out of stock.")
             return
         }
         val current = _cart.value
         if (current.storeId != null && current.storeId != store.id && current.items.isNotEmpty()) {
-            _pendingCartAdd.value = PendingCartAdd(store, item, selectedAddOns, quantity)
+            _pendingCartAdd.value = PendingCartAdd(store, item, selectedAddOns, quantity, selectedVariant)
             return
         }
-        applyAddToCart(store, item, selectedAddOns, quantity, clearFirst = false)
+        applyAddToCart(store, item, selectedAddOns, quantity, selectedVariant, clearFirst = false)
     }
 
     fun confirmReplaceCartStore() {
         val pending = _pendingCartAdd.value ?: return
         _pendingCartAdd.value = null
-        applyAddToCart(pending.store, pending.item, pending.addOns, pending.quantity, clearFirst = true)
+        applyAddToCart(pending.store, pending.item, pending.addOns, pending.quantity, pending.selectedVariant, clearFirst = true)
     }
 
     fun dismissReplaceCartStore() {
@@ -586,17 +641,22 @@ class QuickiViewModel(
         item: StoreItem,
         selectedAddOns: List<ItemAddOn>,
         quantity: Int,
+        selectedVariant: ItemVariant?,
         clearFirst: Boolean
     ) {
+        val resolvedVariant = selectedVariant ?: item.variants.firstOrNull { it.id == item.defaultVariantId } ?: item.variants.firstOrNull()
+        val variantId = resolvedVariant?.id ?: item.defaultVariantId
+        val variantLabel = resolvedVariant?.name?.takeIf { it.isNotBlank() }
+        val unitPrice = (resolvedVariant?.price ?: item.price).toInt()
+        val maxStock = (resolvedVariant?.stock ?: item.stock).toInt().coerceAtLeast(1)
         val addOnNames = selectedAddOns.map { it.name }.sorted()
         val addOnTotal = selectedAddOns.sumOf { it.price.toInt() }
-        val cartKey = "${item.id}|${addOnNames.joinToString(",")}"
+        val cartKey = listOf(item.id, variantId.orEmpty(), addOnNames.joinToString(",")).joinToString("|")
         val vertical = safeEnum(store.vertical, Vertical.FOOD)
-        val maxStock = item.stock.toInt()
 
         _cart.update { state ->
             val baseItems = if (clearFirst || state.storeId != store.id) emptyList() else state.items
-            val existingTotalForItem = baseItems.filter { it.itemId == item.id }.sumOf { it.quantity }
+            val existingTotalForItem = baseItems.filter { it.itemId == item.id && it.variantId == variantId }.sumOf { it.quantity }
             val allowedToAdd = (maxStock - existingTotalForItem).coerceAtLeast(0)
             if (allowedToAdd <= 0) {
                 emitMessage("Max stock ($maxStock) reached for ${item.name}.")
@@ -613,14 +673,14 @@ class QuickiViewModel(
                     key = cartKey,
                     itemId = item.id,
                     name = item.name,
-                    unitPrice = item.price.toInt(),
+                    unitPrice = unitPrice,
                     addOnTotal = addOnTotal,
                     selectedAddOns = addOnNames,
                     quantity = qtyToAdd,
                     maxStock = maxStock,
                     veg = item.veg,
-                    unitLabel = item.unitLabel.orEmpty(),
-                    variantId = item.defaultVariantId,
+                    unitLabel = variantLabel ?: item.unitLabel.orEmpty(),
+                    variantId = variantId,
                     addonIds = selectedAddOns.map { it.id }.filter { it.isNotBlank() }
                 )
             }
@@ -757,7 +817,7 @@ class QuickiViewModel(
     fun reorderFromOrder(order: Order, onReady: () -> Unit) {
         val cartItems = order.items.mapIndexed { idx, line ->
             CartItem(
-                key = "${line.itemId}|${line.addOnNames.sorted().joinToString(",")}|$idx",
+                key = "${line.itemId}|${line.variantId.orEmpty()}|${line.addOnNames.sorted().joinToString(",")}|$idx",
                 itemId = line.itemId,
                 name = line.name,
                 unitPrice = line.unitPrice.toInt(),
@@ -766,7 +826,8 @@ class QuickiViewModel(
                 quantity = line.quantity.toInt().coerceAtLeast(1),
                 maxStock = 50,
                 veg = line.veg,
-                unitLabel = line.unitLabel
+                unitLabel = line.unitLabel,
+                variantId = line.variantId
             )
         }
         _cart.value = CartState(
@@ -776,16 +837,38 @@ class QuickiViewModel(
             items = cartItems
         )
         persistCartAsync()
+        if (repository.isApiMode) {
+            viewModelScope.launch {
+                runCatching { repository.reorderOrder(order.id) }
+            }
+        }
         onReady()
     }
 
     // --- Mutations ---
+
+    fun fetchOrderQuote(addressText: String, tipRupees: Int = 0) {
+        val currentCart = _cart.value
+        if (!repository.isApiMode || currentCart.empty || currentCart.storeId.isNullOrBlank()) {
+            _activeQuoteState.value = null
+            _quoteLoading.value = false
+            return
+        }
+        viewModelScope.launch {
+            _quoteLoading.value = true
+            repository.createOrderQuote(currentCart, addressText, tipRupees)
+                .onSuccess { _activeQuoteState.value = it }
+                .onFailure { _activeQuoteState.value = null }
+            _quoteLoading.value = false
+        }
+    }
 
     fun placeOrder(
         addressText: String,
         paymentMethod: PaymentMethod,
         paymentStatus: String = "PENDING",
         paymentId: String? = null,
+        tipRupees: Int = 0,
         onSuccess: (String) -> Unit
     ) {
         if (_isPlacingOrder.value) return
@@ -802,10 +885,12 @@ class QuickiViewModel(
                 paymentMethod = paymentMethod,
                 config = config.value,
                 paymentStatus = paymentStatus,
-                paymentId = paymentId
+                paymentId = paymentId,
+                tipRupees = tipRupees
             )
                 .onSuccess { orderId ->
                     _cart.value = CartState()
+                    _activeQuoteState.value = null
                     persistCartAsync()
                     _isPlacingOrder.value = false
                     onSystemNotify?.invoke(
@@ -825,6 +910,7 @@ class QuickiViewModel(
 
     fun prepareOrderRazorpay(
         addressText: String,
+        tipRupees: Int = 0,
         onReady: (PendingOnlinePayment) -> Unit
     ) {
         if (_isPlacingOrder.value) return
@@ -835,9 +921,10 @@ class QuickiViewModel(
         }
         _isPlacingOrder.value = true
         viewModelScope.launch {
-            repository.prepareOrderRazorpay(currentCart, addressText)
+            repository.prepareOrderRazorpay(currentCart, addressText, tipRupees)
                 .onSuccess { pending ->
                     _cart.value = CartState()
+                    _activeQuoteState.value = null
                     persistCartAsync()
                     _isPlacingOrder.value = false
                     onReady(pending)
@@ -1079,6 +1166,201 @@ class QuickiViewModel(
         viewModelScope.launch { repository.markNotificationRead(id) }
     }
 
+    fun markAllNotificationsRead() {
+        viewModelScope.launch {
+            repository.markAllNotificationsRead()
+                .onSuccess { emitMessage("All notifications marked as read.") }
+                .onFailure { emitMessage(friendlyError(it, "Could not mark notifications read.")) }
+        }
+    }
+
+    fun loadOrderInvoice(orderId: String) {
+        viewModelScope.launch {
+            repository.getOrderInvoice(orderId)
+                .onSuccess { _selectedOrderInvoice.value = it }
+                .onFailure { emitMessage(friendlyError(it, "Invoice is not ready yet for this order.")) }
+        }
+    }
+
+    fun clearOrderInvoice() {
+        _selectedOrderInvoice.value = null
+    }
+
+    fun loadOrderContacts(orderId: String) {
+        viewModelScope.launch {
+            repository.getOrderContacts(orderId)
+                .onSuccess { _selectedOrderContacts.value = it }
+                .onFailure { emitMessage(friendlyError(it, "Could not load masked contact numbers.")) }
+        }
+    }
+
+    fun clearOrderContacts() {
+        _selectedOrderContacts.value = null
+    }
+
+    fun respondOrderSubstitution(orderId: String, orderItemId: String, accept: Boolean) {
+        viewModelScope.launch {
+            repository.respondOrderSubstitution(orderId, orderItemId, accept)
+                .onSuccess {
+                    emitMessage(if (accept) "Substitution accepted." else "Substitution declined. Item will be removed.")
+                }
+                .onFailure { emitMessage(friendlyError(it, "Could not update substitution preference.")) }
+        }
+    }
+
+    fun submitRefundRequest(
+        entityType: String,
+        entityId: String,
+        amountRupees: Long,
+        reason: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.createRefund(entityType, entityId, amountRupees, reason)
+                .onSuccess {
+                    emitMessage("Refund request submitted.")
+                    onSuccess()
+                }
+                .onFailure { emitMessage(friendlyError(it, "Could not submit refund request.")) }
+        }
+    }
+
+    fun rescheduleBooking(
+        bookingId: String,
+        dateKey: String,
+        slotLabel: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.rescheduleBooking(bookingId, dateKey, slotLabel)
+                .onSuccess {
+                    emitMessage("Booking rescheduled to $dateKey • $slotLabel.")
+                    onSuccess()
+                }
+                .onFailure { emitMessage(friendlyError(it, "Could not reschedule booking.")) }
+        }
+    }
+
+    fun respondBookingExtra(bookingId: String, extraId: String, approve: Boolean) {
+        viewModelScope.launch {
+            repository.respondBookingExtra(bookingId, extraId, approve)
+                .onSuccess {
+                    emitMessage(if (approve) "Extra charge approved." else "Extra charge declined.")
+                }
+                .onFailure { emitMessage(friendlyError(it, "Could not respond to extra charge.")) }
+        }
+    }
+
+    fun loadWarrantyClaims(bookingId: String) {
+        viewModelScope.launch {
+            repository.getWarrantyClaims(bookingId)
+                .onSuccess { list ->
+                    _bookingWarrantyClaims.update { it + (bookingId to list) }
+                }
+        }
+    }
+
+    fun submitWarrantyClaim(
+        bookingId: String,
+        reason: String,
+        description: String?,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.createWarrantyClaim(bookingId, reason, description)
+                .onSuccess {
+                    emitMessage("Warranty claim submitted.")
+                    loadWarrantyClaims(bookingId)
+                    onSuccess()
+                }
+                .onFailure { emitMessage(friendlyError(it, "Could not submit warranty claim.")) }
+        }
+    }
+
+    fun refreshSupportAndPrivacy() {
+        viewModelScope.launch { repository.refreshSupportAndPrivacy() }
+    }
+
+    fun createSupportTicket(
+        category: String,
+        subject: String,
+        description: String,
+        orderId: String? = null,
+        bookingId: String? = null,
+        onCreated: (SupportTicket) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.createTicket(category, subject, description, orderId, bookingId)
+                .onSuccess { ticket ->
+                    emitMessage("Support ticket created.")
+                    _selectedTicketDetail.value = ticket
+                    onCreated(ticket)
+                }
+                .onFailure { emitMessage(friendlyError(it, "Could not create support ticket.")) }
+        }
+    }
+
+    fun loadTicketDetail(ticketId: String) {
+        viewModelScope.launch {
+            repository.getTicketDetail(ticketId)
+                .onSuccess { _selectedTicketDetail.value = it }
+                .onFailure { emitMessage(friendlyError(it, "Could not load ticket conversation.")) }
+        }
+    }
+
+    fun clearSelectedTicket() {
+        _selectedTicketDetail.value = null
+    }
+
+    fun sendTicketMessage(ticketId: String, message: String, onSent: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.postTicketMessage(ticketId, message)
+                .onSuccess {
+                    loadTicketDetail(ticketId)
+                    onSent()
+                }
+                .onFailure { emitMessage(friendlyError(it, "Could not send message.")) }
+        }
+    }
+
+    fun updateTicketStatus(ticketId: String, status: String) {
+        viewModelScope.launch {
+            repository.updateTicketStatus(ticketId, status)
+                .onSuccess {
+                    _selectedTicketDetail.value = it
+                    emitMessage("Ticket status updated to ${it.status}.")
+                }
+                .onFailure { emitMessage(friendlyError(it, "Could not update ticket status.")) }
+        }
+    }
+
+    fun updateNotificationPrefs(prefsToSave: NotificationPrefs) {
+        viewModelScope.launch {
+            repository.updateNotificationPrefs(prefsToSave)
+                .onSuccess { emitMessage("Notification preferences saved.") }
+                .onFailure { emitMessage(friendlyError(it, "Could not save notification preferences.")) }
+        }
+    }
+
+    fun setConsent(purpose: String, granted: Boolean) {
+        viewModelScope.launch {
+            repository.recordConsent(purpose, granted)
+                .onSuccess { emitMessage("Privacy preference updated.") }
+                .onFailure { emitMessage(friendlyError(it, "Could not update consent.")) }
+        }
+    }
+
+    fun submitPrivacyRequest(requestType: String, details: String, onSuccess: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.createPrivacyRequest(requestType, details)
+                .onSuccess {
+                    emitMessage("Privacy request submitted.")
+                    onSuccess()
+                }
+                .onFailure { emitMessage(friendlyError(it, "Could not submit privacy request.")) }
+        }
+    }
+
     fun connectOrderTracking(orderId: String) {
         repository.startOrderTracking(orderId)
     }
@@ -1096,22 +1378,7 @@ class QuickiViewModel(
     }
 
     fun seedDemoData() {
-        if (_isSeeding.value) return
-        _isSeeding.value = true
-        viewModelScope.launch {
-            repository.seedDemoData()
-                .onSuccess {
-                    if (repository.isApiMode) {
-                        emitMessage("Live catalog refreshed from Quiki server!")
-                    } else {
-                        emitMessage("Demo catalog loaded: 5 restaurants, 3 grocery stores & 12 pros!")
-                    }
-                }
-                .onFailure {
-                    emitMessage(friendlyError(it, "Could not refresh catalog."))
-                }
-            _isSeeding.value = false
-        }
+        refreshCatalog(force = true)
     }
 
     // --- Quicki Wallet Operations ---

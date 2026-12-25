@@ -871,6 +871,9 @@ fun BillSummary(
     modifier: Modifier = Modifier,
     couponDiscount: Int = 0,
     coinDiscount: Int = 0,
+    packingFee: Int = 0,
+    taxAmount: Int = 0,
+    tipAmount: Int = 0,
     title: String? = null
 ) {
     val accent = LocalQuickiAccent.current
@@ -886,12 +889,21 @@ fun BillSummary(
             )
         }
         BillLine("Item Total", formatRupees(itemTotal))
+        if (packingFee > 0) {
+            BillLine("Packing Fee", formatRupees(packingFee))
+        }
         BillLine(
             "Delivery Fee",
             if (deliveryFee == 0) "FREE" else formatRupees(deliveryFee),
             valueColor = if (deliveryFee == 0) accent.success else accent.textPrimary
         )
         BillLine("Platform Fee", formatRupees(platformFee))
+        if (taxAmount > 0) {
+            BillLine("Taxes & GST", formatRupees(taxAmount))
+        }
+        if (tipAmount > 0) {
+            BillLine("Delivery Partner Tip", formatRupees(tipAmount))
+        }
         if (couponDiscount > 0) {
             BillLine("Coupon Discount", "-${formatRupees(couponDiscount)}", valueColor = accent.success)
         }
