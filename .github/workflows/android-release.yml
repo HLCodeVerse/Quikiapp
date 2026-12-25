@@ -140,12 +140,20 @@ jobs:
           echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
 
+      - name: Restore cached signing keystore (zero-secret fallback)
+        id: keystore_cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.quicki-signing/debug.keystore
+          key: quicki-persistent-debug-keystore-v1
+
       - name: Configure signing keystore
         id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           if [[ -n "${KEYSTORE_BASE64:-}" && -n "${STORE_PASSWORD:-}" && -n "${KEY_PASSWORD:-}" ]]; then
@@ -160,6 +168,21 @@ jobs:
             echo "build_task=assembleRelease" >> "$GITHUB_OUTPUT"
             echo "apk_path=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
             echo "build_variant=release (persistent upload key)" >> "$GITHUB_OUTPUT"
+          elif [[ -n "${KEYSTORE_BASE64:-}" ]]; then
+            echo "::error::KEYSTORE_BASE64 is set, but STORE_PASSWORD or KEY_PASSWORD is missing. Add all three secrets for a release build, or use DEBUG_KEYSTORE_BASE64 for the project debug keystore."
+            exit 1
+          elif [[ -n "${DEBUG_KEYSTORE_BASE64:-}" ]]; then
+            echo "Using DEBUG_KEYSTORE_BASE64 secret so GitHub releases share the exact same certificate as local/AI Studio APKs."
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
+            if [[ ! -s "${GITHUB_WORKSPACE}/debug.keystore" ]]; then
+              echo "::error::Decoded debug.keystore is empty. Verify DEBUG_KEYSTORE_BASE64 secret."
+              exit 1
+            fi
+            CERT_FP=$(keytool -list -v -keystore "${GITHUB_WORKSPACE}/debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null | grep -E "SHA1:|SHA256:" | head -n2 || true)
+            echo "Debug Keystore Fingerprint: $CERT_FP"
+            echo "build_task=assembleDebug" >> "$GITHUB_OUTPUT"
+            echo "apk_path=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "build_variant=debug-signed (DEBUG_KEYSTORE_BASE64 secret)" >> "$GITHUB_OUTPUT"
           elif [[ -f "debug.keystore.base64" ]]; then
             echo "Using committed debug.keystore.base64 so GitHub releases share the exact same certificate as local/AI Studio APKs."
             tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
@@ -173,8 +196,36 @@ jobs:
             echo "apk_path=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
             echo "build_variant=debug-signed (persistent project keystore)" >> "$GITHUB_OUTPUT"
           else
-            echo "::error::Neither KEYSTORE_BASE64 secrets nor debug.keystore.base64 exist! Generating a random keystore would break in-app updates with 'App not installed'. Commit debug.keystore.base64 or add KEYSTORE_BASE64."
-            exit 1
+            CACHE_KEYSTORE="$HOME/.quicki-signing/debug.keystore"
+            mkdir -p "$HOME/.quicki-signing"
+            if [[ -s "$CACHE_KEYSTORE" ]]; then
+              echo "Reusing cached persistent debug.keystore so updates install cleanly over previous GitHub APKs."
+              VARIANT="debug-signed (cached persistent keystore)"
+            else
+              echo "::warning::No keystore secret found; generating a reusable debug.keystore and caching it for subsequent builds."
+              keytool -genkeypair -v \
+                -keystore "$CACHE_KEYSTORE" \
+                -storepass android -alias androiddebugkey -keypass android \
+                -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+              VARIANT="debug-signed (newly cached persistent keystore)"
+              {
+                echo "### :information_source: Using Zero-Secret Cached Debug Keystore"
+                echo "This build created a reusable \`debug.keystore\` cached in GitHub Actions so subsequent GitHub releases keep the same certificate for in-place updates."
+                echo ""
+                echo "*Note:* GitHub Actions caches expire after 7 days of inactivity. For permanent signing that also matches AI Studio APKs, add \`DEBUG_KEYSTORE_BASE64\` (or \`KEYSTORE_BASE64\` + \`STORE_PASSWORD\` + \`KEY_PASSWORD\`) in **Settings → Secrets and variables → Actions**."
+              } >> "$GITHUB_STEP_SUMMARY"
+            fi
+            cp "$CACHE_KEYSTORE" "${GITHUB_WORKSPACE}/debug.keystore"
+            if [[ ! -s "${GITHUB_WORKSPACE}/debug.keystore" ]]; then
+              echo "::error::Failed to prepare debug.keystore."
+              exit 1
+            fi
+            CERT_FP=$(keytool -list -v -keystore "${GITHUB_WORKSPACE}/debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null | grep -E "SHA1:|SHA256:" | head -n2 || true)
+            echo "Debug Keystore Fingerprint: $CERT_FP"
+            echo "build_task=assembleDebug" >> "$GITHUB_OUTPUT"
+            echo "apk_path=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "build_variant=${VARIANT}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Restore & validate google-services.json
