@@ -9,17 +9,28 @@ import com.example.data.model.AppNotification
 import com.example.data.model.Banner
 import com.example.data.model.Booking
 import com.example.data.model.CartItem
+import com.example.data.model.CategoryItem
 import com.example.data.model.CoinTransaction
+import com.example.data.model.ConsentRecord
 import com.example.data.model.Coupon
+import com.example.data.model.NotificationPrefs
 import com.example.data.model.Order
+import com.example.data.model.OrderContactsDto
+import com.example.data.model.OrderInvoiceDto
 import com.example.data.model.PaymentMethod
+import com.example.data.model.PrivacyRequestDto
+import com.example.data.model.ReferralsSummaryDto
+import com.example.data.model.RefundRecord
 import com.example.data.model.Review
 import com.example.data.model.ServiceProvider
 import com.example.data.model.Store
 import com.example.data.model.StoreItem
+import com.example.data.model.SupportTicket
+import com.example.data.model.TicketMessage
 import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
 import com.example.data.model.WalletTransaction
+import com.example.data.model.WarrantyClaimDto
 import com.example.data.remote.ApiJsonMapper.optDoubleOrNull
 import com.example.data.remote.ApiJsonMapper.optLongCompat
 import com.example.data.remote.ApiJsonMapper.optStringOrNull
@@ -143,10 +154,25 @@ class QuickiApiClient(
         return ApiJsonMapper.parseUserProfile(data)
     }
 
-    suspend fun updateMe(fullName: String? = null, avatarUrl: String? = null): UserProfile {
+    suspend fun updateMe(
+        fullName: String? = null,
+        avatarUrl: String? = null,
+        notificationPrefs: NotificationPrefs? = null
+    ): UserProfile {
         val body = JSONObject().apply {
             if (!fullName.isNullOrBlank()) put("full_name", fullName.trim())
             if (!avatarUrl.isNullOrBlank()) put("avatar_url", avatarUrl.trim())
+            if (notificationPrefs != null) {
+                put(
+                    "notification_prefs",
+                    JSONObject().apply {
+                        put("order_updates", notificationPrefs.orderUpdates)
+                        put("promotional", notificationPrefs.promotional)
+                        put("sms", notificationPrefs.sms)
+                        put("push", notificationPrefs.push)
+                    }
+                )
+            }
         }
         val data = requestObject("PATCH", "/v1/me", body = body, requireAuth = true)
         return ApiJsonMapper.parseUserProfile(data, fallbackName = fullName.orEmpty())
@@ -159,11 +185,14 @@ class QuickiApiClient(
         return earned to msg
     }
 
-    suspend fun getReferralSummary(): Pair<String, Long> {
+    suspend fun getReferralsSummary(): ReferralsSummaryDto {
         val data = requestObject("GET", "/v1/referrals", requireAuth = true)
-        val code = data.optStringOrNull("referral_code", "code").orEmpty()
-        val count = data.optLongCompat("referral_count", "total_referrals", default = 0L)
-        return code to count
+        return ApiJsonMapper.parseReferralsSummary(data)
+    }
+
+    suspend fun getReferralSummary(): Pair<String, Long> {
+        val summary = getReferralsSummary()
+        return summary.referralCode to summary.referralCount
     }
 
     suspend fun applyReferralCode(code: String) {
@@ -172,6 +201,42 @@ class QuickiApiClient(
             put("code", code.trim().uppercase())
         }
         requestAny("POST", "/v1/referrals/apply", body = body, requireAuth = true)
+    }
+
+    // ---------- DPDP Consent & Privacy Requests ----------
+
+    suspend fun getConsents(): List<ConsentRecord> {
+        val data = requestAny("GET", "/v1/consents", requireAuth = true)
+        return extractArray(data, "consents", "items").mapObjects(ApiJsonMapper::parseConsentRecord)
+    }
+
+    suspend fun recordConsent(purpose: String, granted: Boolean): ConsentRecord {
+        val body = JSONObject().apply {
+            put("purpose", purpose.trim())
+            put("granted", granted)
+        }
+        val data = requestObject("POST", "/v1/consents", body = body, requireAuth = true)
+        val obj = data.optJSONObject("consent") ?: data
+        return ApiJsonMapper.parseConsentRecord(obj)
+    }
+
+    suspend fun getPrivacyRequests(): List<PrivacyRequestDto> {
+        val data = requestAny("GET", "/v1/privacy-requests", requireAuth = true)
+        return extractArray(data, "requests", "privacy_requests", "items").mapObjects(ApiJsonMapper::parsePrivacyRequest)
+    }
+
+    suspend fun createPrivacyRequest(requestType: String, details: String): PrivacyRequestDto {
+        val body = JSONObject().apply {
+            put("request_type", requestType.trim().lowercase())
+            put("type", requestType.trim().lowercase())
+            if (details.isNotBlank()) {
+                put("details", details.trim())
+                put("reason", details.trim())
+            }
+        }
+        val data = requestObject("POST", "/v1/privacy-requests", body = body, requireAuth = true)
+        val obj = data.optJSONObject("request") ?: data.optJSONObject("privacy_request") ?: data
+        return ApiJsonMapper.parsePrivacyRequest(obj)
     }
 
     // ---------- Addresses ----------
@@ -235,6 +300,7 @@ class QuickiApiClient(
         val hasToken = prefs.getAuthSessionSnapshot().isAuthenticated
         val data = requestObject("GET", "/v1/home", query = query, requireAuth = hasToken && !addressId.isNullOrBlank())
         val banners = extractArray(data, "banners").mapObjectsWithIndex(ApiJsonMapper::parseBanner)
+        val categories = extractArray(data, "categories").mapObjectsWithIndex(ApiJsonMapper::parseCategory)
 
         val foodObj = data.optJSONObject("food")
         val groceryObj = data.optJSONObject("grocery")
@@ -259,6 +325,7 @@ class QuickiApiClient(
         val reason = svcObj?.optStringOrNull("reason", "message")
         return HomeResponseDto(
             banners = banners,
+            categories = categories,
             stores = allStores,
             items = allItems,
             providers = providers,
@@ -336,7 +403,8 @@ class QuickiApiClient(
         val items = extractArray(data, "items", "products").mapObjects { ApiJsonMapper.parseStoreItem(it) }
         val providers = extractArray(data, "providers").mapObjects(ApiJsonMapper::parseProvider)
         val packages = extractArray(data, "packages").mapObjects(ApiJsonMapper::parseServicePackage)
-        return SearchResponseDto(stores, items, providers, packages)
+        val coupons = extractArray(data, "coupons").mapObjects(ApiJsonMapper::parseCoupon)
+        return SearchResponseDto(stores, items, providers, packages, coupons)
     }
 
     suspend fun getReviews(targetType: String, targetId: String): List<Review> {
@@ -463,7 +531,8 @@ class QuickiApiClient(
         lat: Double?,
         lng: Double?,
         couponCode: String?,
-        redeemCoins: Boolean
+        redeemCoins: Boolean,
+        tipPaise: Long = 0L
     ): QuoteResult {
         val body = JSONObject().apply {
             put("store_id", storeId)
@@ -475,6 +544,7 @@ class QuickiApiClient(
             }
             if (!couponCode.isNullOrBlank()) put("coupon_code", couponCode.trim().uppercase())
             put("redeem_coins", redeemCoins)
+            if (tipPaise > 0L) put("tip_paise", tipPaise)
             put(
                 "items",
                 JSONArray().apply {
@@ -501,7 +571,13 @@ class QuickiApiClient(
             discountRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("discount_paise", default = 0L)),
             coinDiscountRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("coin_discount_paise", default = 0L)),
             totalRupees = ApiJsonMapper.paiseToRupees(totalPaise),
-            totalPaise = totalPaise
+            totalPaise = totalPaise,
+            packingFeeRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("packing_fee_paise", default = 0L)),
+            taxRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("tax_paise", default = 0L)),
+            tipRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("tip_paise", default = tipPaise)),
+            coinEarnEstimate = data.optLongCompat("coin_earn_estimate", "coins_to_earn", default = 0L),
+            couponCode = data.optStringOrNull("coupon_code", "couponCode"),
+            expiresAt = data.optStringOrNull("expires_at", "expiresAt")
         )
     }
 
@@ -528,7 +604,8 @@ class QuickiApiClient(
         paymentMethod: PaymentMethod,
         couponCode: String?,
         redeemCoins: Boolean,
-        quoteId: String? = null
+        quoteId: String? = null,
+        tipPaise: Long = 0L
     ): Pair<Order, Long> {
         val body = JSONObject().apply {
             put("store_id", storeId)
@@ -560,6 +637,7 @@ class QuickiApiClient(
             put("payment_method", ApiJsonMapper.toBackendPaymentMethod(paymentMethod))
             if (!couponCode.isNullOrBlank()) put("coupon_code", couponCode.trim().uppercase())
             put("redeem_coins", redeemCoins)
+            if (tipPaise > 0L) put("tip_paise", tipPaise)
             put(
                 "items",
                 JSONArray().apply {
@@ -600,6 +678,36 @@ class QuickiApiClient(
     suspend fun getOrderTracking(orderId: String): TrackingSnapshotDto {
         val data = requestObject("GET", "/v1/orders/$orderId/tracking", requireAuth = true)
         return parseTrackingSnapshot(orderId, data)
+    }
+
+    suspend fun getOrderInvoice(orderId: String): OrderInvoiceDto {
+        val data = requestObject("GET", "/v1/orders/$orderId/invoice", requireAuth = true)
+        return ApiJsonMapper.parseOrderInvoice(data, orderIdFallback = orderId)
+    }
+
+    suspend fun getOrderContacts(orderId: String): OrderContactsDto {
+        val data = requestObject("GET", "/v1/orders/$orderId/contacts", requireAuth = true)
+        return ApiJsonMapper.parseOrderContacts(data, orderIdFallback = orderId)
+    }
+
+    suspend fun reorderOrder(orderId: String): String? {
+        val data = requestObject("POST", "/v1/orders/$orderId/reorder", body = JSONObject(), requireAuth = true)
+        return data.optStringOrNull("cart_id", "cartId", "id")
+            ?: data.optJSONObject("cart")?.optStringOrNull("id")
+    }
+
+    suspend fun respondOrderSubstitution(orderId: String, orderItemId: String, accept: Boolean) {
+        val body = JSONObject().apply {
+            put("decision", if (accept) "accept" else "reject")
+            put("action", if (accept) "accept" else "reject")
+            put("accept", accept)
+        }
+        requestAny(
+            "POST",
+            "/v1/orders/$orderId/items/$orderItemId/substitution",
+            body = body,
+            requireAuth = true
+        )
     }
 
     // ---------- Bookings ----------
@@ -679,17 +787,64 @@ class QuickiApiClient(
         )
     }
 
-    suspend fun getCoupons(): List<Coupon> {
-        val data = requestAny("GET", "/v1/coupons", requireAuth = false)
+    suspend fun rescheduleBooking(
+        bookingId: String,
+        dateKey: String,
+        slotLabel: String,
+        slotStartIso: String? = null
+    ): Booking {
+        val body = JSONObject().apply {
+            put("date_key", dateKey)
+            put("slot", slotLabel)
+            put("slot_label", slotLabel)
+            if (!slotStartIso.isNullOrBlank()) put("slot_start", slotStartIso)
+        }
+        val data = requestObject(
+            "POST",
+            "/v1/bookings/$bookingId/reschedule",
+            body = body,
+            requireAuth = true
+        )
+        val obj = data.optJSONObject("booking") ?: data
+        return ApiJsonMapper.parseBooking(obj)
+    }
+
+    suspend fun respondBookingExtra(bookingId: String, extraId: String, approve: Boolean) {
+        val body = JSONObject().apply {
+            put("decision", if (approve) "approve" else "reject")
+            put("action", if (approve) "approve" else "reject")
+            put("approve", approve)
+        }
+        requestAny(
+            "POST",
+            "/v1/bookings/$bookingId/extras/$extraId/respond",
+            body = body,
+            requireAuth = true
+        )
+    }
+
+    suspend fun getCoupons(
+        lat: Double? = null,
+        lng: Double? = null,
+        addressId: String? = null
+    ): List<Coupon> {
+        val query = buildLocationQuery(lat, lng, addressId)
+        val hasToken = prefs.getAuthSessionSnapshot().isAuthenticated
+        val data = requestAny("GET", "/v1/coupons", query = query, requireAuth = hasToken && !addressId.isNullOrBlank())
         return extractArray(data, "coupons", "items").mapObjects(ApiJsonMapper::parseCoupon)
     }
 
-    suspend fun getCategories(vertical: Vertical? = null): JSONArray {
-        val query = buildMap<String, String> {
-            if (vertical != null) put("vertical", ApiJsonMapper.toBackendVertical(vertical))
-        }
-        val data = requestAny("GET", "/v1/categories", query = query, requireAuth = false)
-        return extractArray(data, "categories", "items")
+    suspend fun getCategories(
+        lat: Double? = null,
+        lng: Double? = null,
+        addressId: String? = null,
+        vertical: Vertical? = null
+    ): List<CategoryItem> {
+        val query = buildLocationQuery(lat, lng, addressId).toMutableMap()
+        if (vertical != null) query["vertical"] = ApiJsonMapper.toBackendVertical(vertical)
+        val hasToken = prefs.getAuthSessionSnapshot().isAuthenticated
+        val data = requestAny("GET", "/v1/categories", query = query, requireAuth = hasToken && !addressId.isNullOrBlank())
+        return extractArray(data, "categories", "items").mapObjectsWithIndex(ApiJsonMapper::parseCategory)
     }
 
     suspend fun getBookingTracking(bookingId: String): TrackingSnapshotDto {
@@ -701,26 +856,31 @@ class QuickiApiClient(
         bookingId: String,
         reason: String,
         details: String? = null
-    ): JSONObject {
+    ): WarrantyClaimDto {
         val body = JSONObject().apply {
             put("reason", reason.trim())
-            if (!details.isNullOrBlank()) put("details", details.trim())
+            if (!details.isNullOrBlank()) {
+                put("details", details.trim())
+                put("description", details.trim())
+            }
         }
-        return requestObject(
+        val data = requestObject(
             "POST",
             "/v1/bookings/$bookingId/warranty-claims",
             body = body,
             requireAuth = true
         )
+        val obj = data.optJSONObject("claim") ?: data.optJSONObject("warranty_claim") ?: data
+        return ApiJsonMapper.parseWarrantyClaim(obj)
     }
 
-    suspend fun getWarrantyClaims(bookingId: String): JSONArray {
+    suspend fun getWarrantyClaims(bookingId: String): List<WarrantyClaimDto> {
         val data = requestAny(
             "GET",
             "/v1/bookings/$bookingId/warranty-claims",
             requireAuth = true
         )
-        return extractArray(data, "claims", "items")
+        return extractArray(data, "claims", "warranty_claims", "items").mapObjects(ApiJsonMapper::parseWarrantyClaim)
     }
 
     // ---------- Payments & Wallet ----------
@@ -818,6 +978,91 @@ class QuickiApiClient(
         val id = data.optStringOrNull("topup_intent_id", "id", "reference_id").orEmpty()
         val finalPaise = data.optLongCompat("amount_paise", default = amountPaise)
         return id to finalPaise
+    }
+
+    // ---------- Refunds & Support Tickets ----------
+
+    suspend fun getRefunds(): List<RefundRecord> {
+        val data = requestAny("GET", "/v1/refunds", requireAuth = true)
+        return extractArray(data, "refunds", "items").mapObjects(ApiJsonMapper::parseRefundRecord)
+    }
+
+    suspend fun createRefund(
+        entityType: String,
+        entityId: String,
+        amountPaise: Long,
+        reason: String
+    ): RefundRecord {
+        val body = JSONObject().apply {
+            put("entity_type", entityType.trim().lowercase())
+            put("reference_type", entityType.trim().lowercase())
+            put("entity_id", entityId.trim())
+            put("reference_id", entityId.trim())
+            put("amount_paise", amountPaise)
+            put("reason", reason.trim())
+        }
+        val data = requestObject(
+            "POST",
+            "/v1/refunds",
+            body = body,
+            requireAuth = true,
+            idempotencyKey = UUID.randomUUID().toString()
+        )
+        val obj = data.optJSONObject("refund") ?: data
+        return ApiJsonMapper.parseRefundRecord(obj)
+    }
+
+    suspend fun getTickets(): List<SupportTicket> {
+        val data = requestAny("GET", "/v1/tickets", requireAuth = true)
+        return extractArray(data, "tickets", "items").mapObjects(ApiJsonMapper::parseSupportTicket)
+    }
+
+    suspend fun getTicketDetail(ticketId: String): SupportTicket {
+        val data = requestObject("GET", "/v1/tickets/$ticketId", requireAuth = true)
+        val ticketObj = data.optJSONObject("ticket") ?: data
+        val parsed = ApiJsonMapper.parseSupportTicket(ticketObj)
+        if (parsed.messages.isEmpty() && data.has("messages")) {
+            val msgs = extractArray(data, "messages").mapObjects(ApiJsonMapper::parseTicketMessage)
+            return parsed.copy(messages = msgs)
+        }
+        return parsed
+    }
+
+    suspend fun createTicket(
+        category: String,
+        subject: String,
+        description: String,
+        orderId: String? = null,
+        bookingId: String? = null
+    ): SupportTicket {
+        val body = JSONObject().apply {
+            put("category", category.trim().lowercase())
+            put("subject", subject.trim())
+            put("description", description.trim())
+            put("message", description.trim())
+            if (!orderId.isNullOrBlank()) put("order_id", orderId.trim())
+            if (!bookingId.isNullOrBlank()) put("booking_id", bookingId.trim())
+        }
+        val data = requestObject("POST", "/v1/tickets", body = body, requireAuth = true)
+        val obj = data.optJSONObject("ticket") ?: data
+        return ApiJsonMapper.parseSupportTicket(obj)
+    }
+
+    suspend fun postTicketMessage(ticketId: String, message: String): TicketMessage {
+        val body = JSONObject().apply {
+            put("message", message.trim())
+            put("body", message.trim())
+        }
+        val data = requestObject("POST", "/v1/tickets/$ticketId/messages", body = body, requireAuth = true)
+        val obj = data.optJSONObject("message") ?: data
+        return ApiJsonMapper.parseTicketMessage(obj)
+    }
+
+    suspend fun updateTicketStatus(ticketId: String, status: String): SupportTicket {
+        val body = JSONObject().put("status", status.trim().lowercase())
+        val data = requestObject("POST", "/v1/tickets/$ticketId/status", body = body, requireAuth = true)
+        val obj = data.optJSONObject("ticket") ?: data
+        return ApiJsonMapper.parseSupportTicket(obj)
     }
 
     // ---------- Notifications ----------

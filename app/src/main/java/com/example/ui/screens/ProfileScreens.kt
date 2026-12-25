@@ -344,7 +344,7 @@ fun ProfileScreen(
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Text(
-                                        text = "Code: ${profile?.referralCode}",
+                                        text = "Code: ${profile.referralCode}",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                         color = OfferGold,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
