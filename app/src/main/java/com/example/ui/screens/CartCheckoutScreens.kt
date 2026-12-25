@@ -49,12 +49,16 @@ import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
@@ -145,6 +149,7 @@ fun CartScreen(
     onIncrement: (String) -> Unit,
     onDecrement: (String) -> Unit,
     onApplyCoupon: (Coupon) -> Unit,
+    onValidatePromoCode: ((String, () -> Unit) -> Unit)? = null,
     onRemoveCoupon: () -> Unit,
     onToggleRedeemCoins: () -> Unit = {},
     onClearCart: () -> Unit,
@@ -570,12 +575,54 @@ fun CartScreen(
                     style = MaterialTheme.typography.titleLarge,
                     color = accent.textPrimary
                 )
+                if (onValidatePromoCode != null) {
+                    var promoInput by remember { mutableStateOf("") }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = promoInput,
+                            onValueChange = { promoInput = it.uppercase() },
+                            placeholder = { Text("Enter promo code") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(QuickiRadius.input),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = accent.primary,
+                                unfocusedBorderColor = accent.border
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("cart_promo_input")
+                        )
+                        Button(
+                            onClick = {
+                                onValidatePromoCode(promoInput) {
+                                    promoInput = ""
+                                    showCouponSheet = false
+                                }
+                            },
+                            enabled = promoInput.isNotBlank(),
+                            shape = RoundedCornerShape(QuickiRadius.input),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accent.primary,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .height(52.dp)
+                                .testTag("cart_promo_apply")
+                        ) {
+                            Text("Apply", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
                 if (coupons.isEmpty()) {
                     Text(
-                        text = "No coupons available right now. Check back soon!",
+                        text = if (onValidatePromoCode != null) "Enter a promo code above or check back soon for listed offers!" else "No coupons available right now. Check back soon!",
                         style = MaterialTheme.typography.bodyMedium,
                         color = accent.textMuted,
-                        modifier = Modifier.padding(vertical = 20.dp)
+                        modifier = Modifier.padding(vertical = 12.dp)
                     )
                 } else {
                     coupons.forEach { coupon ->

@@ -1,0 +1,931 @@
+package com.example.data.repository
+
+import android.annotation.SuppressLint
+import com.example.core.OsmRoutingService
+import com.example.core.QuickiPrefsDataStore
+import com.example.core.inferStateFromCityOrPin
+import com.example.data.model.Address
+import com.example.data.model.AppConfig
+import com.example.data.model.AppNotification
+import com.example.data.model.Banner
+import com.example.data.model.Booking
+import com.example.data.model.BookingStatus
+import com.example.data.model.CartState
+import com.example.data.model.CoinTransaction
+import com.example.data.model.Coupon
+import com.example.data.model.DEFAULT_SERVICE_SLOTS
+import com.example.data.model.Order
+import com.example.data.model.PaymentMethod
+import com.example.data.model.Review
+import com.example.data.model.ServiceProvider
+import com.example.data.model.Store
+import com.example.data.model.StoreItem
+import com.example.data.model.UserProfile
+import com.example.data.model.Vertical
+import com.example.data.model.WalletTransaction
+import com.example.data.remote.ApiJsonMapper
+import com.example.data.remote.ApiJsonMapper.optDoubleOrNull
+import com.example.data.remote.ApiJsonMapper.optLongCompat
+import com.example.data.remote.ApiJsonMapper.optStringOrNull
+import com.example.data.remote.PaymentCreateResult
+import com.example.data.remote.QuickiApiClient
+import com.example.data.remote.QuickiApiException
+import com.example.data.remote.QuickiWebSocketClient
+import com.example.data.remote.ServiceSlotOption
+import com.example.data.remote.TrackingSnapshotDto
+import com.example.data.seed.ServicePackage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+data class PendingOnlinePayment(
+    val purpose: String, // "order", "booking", "wallet_topup"
+    val referenceId: String,
+    val paymentCreate: PaymentCreateResult
+)
+
+class ApiQuickiStore(
+    val api: QuickiApiClient,
+    private val wsClient: QuickiWebSocketClient,
+    private val prefs: QuickiPrefsDataStore,
+    private val initialUserId: String,
+    private val initialPhone: String,
+    private val initialName: String,
+    private val initialEmail: String
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _config = MutableStateFlow(AppConfig(demoMode = false))
+    private val _profile = MutableStateFlow<UserProfile?>(
+        UserProfile(
+            id = initialUserId,
+            uid = initialUserId,
+            name = initialName.ifBlank { "Quiki Customer" },
+            email = initialEmail,
+            phone = initialPhone,
+            profileComplete = true
+        )
+    )
+    private val _addresses = MutableStateFlow<List<Address>>(emptyList())
+    private val _stores = MutableStateFlow<List<Store>>(emptyList())
+    private val _storeItemsByStore = MutableStateFlow<Map<String, List<StoreItem>>>(emptyMap())
+    private val _providers = MutableStateFlow<List<ServiceProvider>>(emptyList())
+    private val _packages = MutableStateFlow<List<ServicePackage>>(emptyList())
+    private val _banners = MutableStateFlow<List<Banner>>(emptyList())
+    private val _coupons = MutableStateFlow<List<Coupon>>(emptyList())
+    private val _orders = MutableStateFlow<List<Order>>(emptyList())
+    private val _bookings = MutableStateFlow<List<Booking>>(emptyList())
+    private val _notifications = MutableStateFlow<List<AppNotification>>(emptyList())
+    private val _coinTxs = MutableStateFlow<List<CoinTransaction>>(emptyList())
+    private val _walletTxs = MutableStateFlow<List<WalletTransaction>>(emptyList())
+    private val _reviewsByTarget = MutableStateFlow<Map<String, List<Review>>>(emptyMap())
+    private val _slotOptionsByKey = MutableStateFlow<Map<String, List<ServiceSlotOption>>>(emptyMap())
+    private val _serviceabilityWarning = MutableStateFlow<String?>(null)
+
+    val packages: StateFlow<List<ServicePackage>> = _packages.asStateFlow()
+    val serviceabilityWarning: StateFlow<String?> = _serviceabilityWarning.asStateFlow()
+
+    private var activeCartId: String? = null
+    private var orderTrackingJob: Job? = null
+    private var bookingTrackingJob: Job? = null
+    private var notifWsJob: Job? = null
+
+    fun observeConfig(): Flow<AppConfig> = _config.asStateFlow()
+    fun observeUserProfile(): Flow<UserProfile?> = _profile.asStateFlow()
+    fun observeAddresses(): Flow<List<Address>> = _addresses.asStateFlow()
+    fun observeStores(): Flow<List<Store>> = _stores.asStateFlow()
+    fun observeStoreItems(storeId: String): Flow<List<StoreItem>> =
+        _storeItemsByStore.map { it[storeId].orEmpty() }
+    fun observeAllStoreItems(): Flow<List<StoreItem>> =
+        _storeItemsByStore.map { map -> map.values.flatten() }
+    fun observeProviders(): Flow<List<ServiceProvider>> = _providers.asStateFlow()
+    fun observeBanners(): Flow<List<Banner>> = _banners.asStateFlow()
+    fun observeCoupons(): Flow<List<Coupon>> = _coupons.asStateFlow()
+    fun observeOrders(): Flow<List<Order>> = _orders.asStateFlow()
+    fun observeOrder(orderId: String): Flow<Order?> = _orders.map { list -> list.find { it.id == orderId } }
+    fun observeBookings(): Flow<List<Booking>> = _bookings.asStateFlow()
+    fun observeBooking(bookingId: String): Flow<Booking?> = _bookings.map { list -> list.find { it.id == bookingId } }
+    fun observeReviewsForTarget(targetId: String): Flow<List<Review>> =
+        _reviewsByTarget.map { it[targetId].orEmpty() }
+    fun observeNotifications(): Flow<List<AppNotification>> = _notifications.asStateFlow()
+    fun observeCoinTransactions(): Flow<List<CoinTransaction>> = _coinTxs.asStateFlow()
+    fun observeWalletTransactions(): Flow<List<WalletTransaction>> = _walletTxs.asStateFlow()
+
+    suspend fun bootstrap(): Result<Unit> = runApiCall {
+        val cfgJob = scope.async { runCatching { api.getConfig() }.getOrNull() }
+        val meJob = scope.async { runCatching { api.getMe() }.getOrNull() }
+        val addrJob = scope.async { runCatching { api.getAddresses() }.getOrNull() }
+        val favJob = scope.async { runCatching { api.getFavorites() }.getOrNull() }
+        val walletJob = scope.async { runCatching { api.getWalletBalances() }.getOrNull() }
+        val ledgerJob = scope.async { runCatching { api.getWalletLedger() }.getOrNull() }
+        val refJob = scope.async { runCatching { api.getReferralSummary() }.getOrNull() }
+        val ordersJob = scope.async { runCatching { api.getOrders() }.getOrNull() }
+        val bookingsJob = scope.async { runCatching { api.getBookings() }.getOrNull() }
+        val notifsJob = scope.async { runCatching { api.getNotifications() }.getOrNull() }
+
+        cfgJob.await()?.let { _config.value = it }
+
+        val addrs = addrJob.await()
+        if (addrs != null) {
+            _addresses.value = addrs
+            val loc = prefs.getActiveLocationSnapshot()
+            if ((loc.lat == null || loc.lng == null) && loc.addressId.isNullOrBlank()) {
+                val def = addrs.firstOrNull { it.defaultAddress } ?: addrs.firstOrNull()
+                if (def != null) {
+                    prefs.saveActiveLocation(def.lat, def.lng, def.id, def.label.ifBlank { def.city })
+                }
+            }
+        }
+
+        val favs = favJob.await()
+        val wallet = walletJob.await()
+        val ref = refJob.await()
+        val me = meJob.await()
+        val defaultAddr = _addresses.value.firstOrNull { it.defaultAddress } ?: _addresses.value.firstOrNull()
+
+        if (me != null || wallet != null || favs != null || ref != null) {
+            _profile.update { current ->
+                val base = me ?: current ?: UserProfile(id = initialUserId, uid = initialUserId)
+                base.copy(
+                    favoriteStoreIds = favs?.first ?: base.favoriteStoreIds,
+                    favoriteItemKeys = favs?.second ?: base.favoriteItemKeys,
+                    walletBalance = wallet?.first ?: base.walletBalance,
+                    coinsBalance = wallet?.second ?: base.coinsBalance,
+                    referralCode = ref?.first?.takeIf { it.isNotBlank() } ?: base.referralCode,
+                    referralCount = ref?.second ?: base.referralCount,
+                    defaultAddressId = base.defaultAddressId ?: defaultAddr?.id,
+                    defaultAddressText = base.defaultAddressText ?: defaultAddr?.formattedLine
+                )
+            }
+        }
+
+        ledgerJob.await()?.let { (wTxs, cTxs) ->
+            _walletTxs.value = wTxs
+            _coinTxs.value = cTxs
+        }
+        ordersJob.await()?.let { _orders.value = it }
+        bookingsJob.await()?.let { _bookings.value = it }
+        notifsJob.await()?.let { _notifications.value = it }
+
+        refreshDiscovery().getOrThrow()
+        syncDeviceTokenIfAvailable()
+        startNotificationsRealtime()
+    }
+
+    suspend fun refreshDiscovery(): Result<Unit> = runApiCall {
+        val loc = prefs.getActiveLocationSnapshot()
+        val defAddr = _addresses.value.firstOrNull { it.defaultAddress } ?: _addresses.value.firstOrNull()
+        val lat = loc.lat ?: defAddr?.lat
+        val lng = loc.lng ?: defAddr?.lng
+        val addressId = loc.addressId ?: defAddr?.id?.takeIf { it.isNotBlank() }
+
+        coroutineScope {
+            val homeJob = async { runCatching { api.getHome(lat, lng, addressId) }.getOrNull() }
+            val storesJob = async { runCatching { api.getStores(lat, lng, addressId) }.getOrNull() }
+            val provJob = async { runCatching { api.getProviders(lat, lng, addressId) }.getOrNull() }
+            val pkgJob = async { runCatching { api.getPackages(lat, lng, addressId) }.getOrNull() }
+            val bannerJob = async { runCatching { api.getBanners(lat, lng, addressId) }.getOrNull() }
+
+            val home = homeJob.await()
+            val stores = (storesJob.await().orEmpty().ifEmpty { home?.stores.orEmpty() }).distinctBy { it.id }
+            val providers = (provJob.await().orEmpty().ifEmpty { home?.providers.orEmpty() }).distinctBy { it.id }
+            val packages = (pkgJob.await().orEmpty().ifEmpty { home?.packages.orEmpty() }).distinctBy { it.id }
+            val banners = (bannerJob.await().orEmpty().ifEmpty { home?.banners.orEmpty() }).sortedBy { it.sortOrder }
+
+            if (stores.isNotEmpty() || home != null) {
+                _stores.value = stores
+            }
+            if (home != null && home.items.isNotEmpty()) {
+                _storeItemsByStore.update { existing ->
+                    existing + home.items.groupBy { it.storeId }
+                }
+            }
+            if (providers.isNotEmpty() || home != null) {
+                _providers.value = providers
+            }
+            if (packages.isNotEmpty() || home != null) {
+                _packages.value = packages
+            }
+            if (banners.isNotEmpty() || home != null) {
+                _banners.value = banners
+            }
+            _serviceabilityWarning.value = if (home?.serviceable == false) {
+                home.serviceabilityReason ?: "Limited serviceability at this location."
+            } else {
+                null
+            }
+        }
+    }
+
+    suspend fun refreshAccountOrdersAndWallet() {
+        coroutineScope {
+            val ordersJob = async { runCatching { api.getOrders() }.getOrNull() }
+            val bookingsJob = async { runCatching { api.getBookings() }.getOrNull() }
+            val walletJob = async { runCatching { api.getWalletBalances() }.getOrNull() }
+            val ledgerJob = async { runCatching { api.getWalletLedger() }.getOrNull() }
+            val notifsJob = async { runCatching { api.getNotifications() }.getOrNull() }
+            val meJob = async { runCatching { api.getMe() }.getOrNull() }
+
+            ordersJob.await()?.let { _orders.value = it }
+            bookingsJob.await()?.let { _bookings.value = it }
+            notifsJob.await()?.let { _notifications.value = it }
+            ledgerJob.await()?.let { (wTxs, cTxs) ->
+                _walletTxs.value = wTxs
+                _coinTxs.value = cTxs
+            }
+            val wallet = walletJob.await()
+            val me = meJob.await()
+            if (me != null || wallet != null) {
+                _profile.update { curr ->
+                    val base = me ?: curr ?: UserProfile(id = initialUserId, uid = initialUserId)
+                    base.copy(
+                        walletBalance = wallet?.first ?: base.walletBalance,
+                        coinsBalance = wallet?.second ?: base.coinsBalance,
+                        favoriteStoreIds = curr?.favoriteStoreIds ?: base.favoriteStoreIds,
+                        favoriteItemKeys = curr?.favoriteItemKeys ?: base.favoriteItemKeys,
+                        referralCode = base.referralCode.ifBlank { curr?.referralCode.orEmpty() },
+                        defaultAddressId = base.defaultAddressId ?: curr?.defaultAddressId,
+                        defaultAddressText = base.defaultAddressText ?: curr?.defaultAddressText
+                    )
+                }
+            }
+        }
+    }
+
+    suspend fun loadStoreMenu(storeId: String): Result<List<StoreItem>> = runApiCall {
+        val store = _stores.value.find { it.id == storeId }
+        val vertical = ApiJsonMapper.mapVertical(store?.vertical)
+        val items = api.getStoreMenu(storeId, vertical)
+        _storeItemsByStore.update { it + (storeId to items) }
+        items
+    }
+
+    suspend fun loadReviewsForTarget(targetId: String, targetType: String = "store"): Result<List<Review>> = runApiCall {
+        val reviews = api.getReviews(targetType, targetId)
+        _reviewsByTarget.update { it + (targetId to reviews) }
+        reviews
+    }
+
+    suspend fun searchLive(query: String): Result<Unit> = runApiCall {
+        val clean = query.trim()
+        if (clean.length < 2) return@runApiCall
+        val loc = prefs.getActiveLocationSnapshot()
+        val defAddr = _addresses.value.firstOrNull { it.defaultAddress } ?: _addresses.value.firstOrNull()
+        val res = api.search(
+            queryText = clean,
+            lat = loc.lat ?: defAddr?.lat,
+            lng = loc.lng ?: defAddr?.lng,
+            addressId = loc.addressId ?: defAddr?.id
+        )
+        if (res.stores.isNotEmpty()) {
+            _stores.update { existing -> (existing + res.stores).distinctBy { it.id } }
+        }
+        if (res.items.isNotEmpty()) {
+            _storeItemsByStore.update { existing ->
+                val merged = existing.toMutableMap()
+                res.items.groupBy { it.storeId }.forEach { (sid, list) ->
+                    val prev = merged[sid].orEmpty()
+                    merged[sid] = (prev + list).distinctBy { it.id }
+                }
+                merged
+            }
+        }
+        if (res.providers.isNotEmpty()) {
+            _providers.update { existing -> (existing + res.providers).distinctBy { it.id } }
+        }
+        if (res.packages.isNotEmpty()) {
+            _packages.update { existing -> (existing + res.packages).distinctBy { it.id } }
+        }
+    }
+
+    suspend fun fetchLockedSlots(providerId: String, dateKey: String): Result<Set<String>> = runApiCall {
+        val slots = api.getProviderSlots(providerId, packageId = null, dateKey = dateKey)
+        if (slots.isNotEmpty()) {
+            _slotOptionsByKey.update { it + ("${providerId}_$dateKey" to slots) }
+            val availableLabels = slots.filter { it.available }.map { it.label }.toSet()
+            if (availableLabels.isNotEmpty()) {
+                return@runApiCall (DEFAULT_SERVICE_SLOTS.toSet() - availableLabels)
+            }
+        }
+        emptySet()
+    }
+
+    suspend fun validateCouponCode(
+        code: String,
+        subtotalRupees: Int,
+        storeId: String?,
+        vertical: Vertical
+    ): Result<Coupon> = runApiCall {
+        val coupon = api.validateCoupon(
+            code = code,
+            subtotalPaise = ApiJsonMapper.rupeesToPaise(subtotalRupees.toLong()),
+            storeId = storeId,
+            vertical = vertical
+        )
+        _coupons.update { list -> (list.filterNot { it.code.equals(coupon.code, ignoreCase = true) } + coupon) }
+        coupon
+    }
+
+    suspend fun claimDailyCheckIn(): Result<Long> = runApiCall {
+        val (earned, _) = api.dailyCheckIn()
+        refreshAccountOrdersAndWallet()
+        earned
+    }
+
+    suspend fun applyReferralCode(rawCode: String): Result<Long> = runApiCall {
+        api.applyReferralCode(rawCode)
+        refreshAccountOrdersAndWallet()
+        100L
+    }
+
+    suspend fun updateProfileBasic(name: String, phone: String): Result<Unit> = runApiCall {
+        val updated = api.updateMe(fullName = name)
+        _profile.update { curr ->
+            (curr ?: updated).copy(
+                name = updated.name.ifBlank { name.trim() },
+                phone = updated.phone.ifBlank { phone.filter { it.isDigit() }.takeLast(10) },
+                profileComplete = true
+            )
+        }
+    }
+
+    suspend fun completeProfileSetup(
+        name: String,
+        phone: String,
+        addressLabel: String,
+        fullAddress: String,
+        landmark: String,
+        city: String,
+        pincode: String
+    ): Result<Unit> = runApiCall {
+        updateProfileBasic(name, phone).getOrThrow()
+        saveAddress(null, addressLabel, fullAddress, landmark, city, pincode, makeDefault = true).getOrThrow()
+    }
+
+    suspend fun saveAddress(
+        addressId: String?,
+        label: String,
+        fullAddress: String,
+        landmark: String,
+        city: String,
+        pincode: String,
+        makeDefault: Boolean,
+        lat: Double? = null,
+        lng: Double? = null,
+        state: String = ""
+    ): Result<Unit> = runApiCall {
+        val cleanAddr = fullAddress.trim()
+        val cleanCity = city.trim()
+        val cleanPin = pincode.filter(Char::isDigit).take(6)
+        require(cleanAddr.length >= 3) { "Enter at least 3 characters for street / flat address." }
+        require(cleanCity.length >= 2) { "Enter a valid city or town." }
+        require(Regex("^[1-9][0-9]{5}$").matches(cleanPin)) { "Enter a valid 6-digit Indian PIN code." }
+
+        val cleanState = state.trim().ifBlank { inferStateFromCityOrPin(cleanCity, cleanPin) }
+        val loc = prefs.getActiveLocationSnapshot()
+        var resolvedLat = lat
+        var resolvedLng = lng
+        if (resolvedLat == null || resolvedLng == null) {
+            val geocoded = runCatching {
+                OsmRoutingService.searchPlacesNominatim("$cleanAddr, $cleanCity, $cleanPin", limit = 1)
+                    .firstOrNull()
+                    ?: OsmRoutingService.searchPlacesNominatim("$cleanCity $cleanPin", limit = 1)
+                        .firstOrNull()
+            }.getOrNull()
+            if (geocoded != null) {
+                resolvedLat = geocoded.latitude
+                resolvedLng = geocoded.longitude
+            }
+        }
+        val finalLat = resolvedLat ?: loc.lat ?: 12.9716
+        val finalLng = resolvedLng ?: loc.lng ?: 77.5946
+
+        val draft = Address(
+            id = addressId.orEmpty(),
+            label = label.ifBlank { "Home" },
+            fullAddress = cleanAddr,
+            landmark = landmark.trim().takeIf { it.isNotBlank() },
+            city = cleanCity,
+            state = cleanState,
+            pincode = cleanPin,
+            defaultAddress = makeDefault,
+            lat = finalLat,
+            lng = finalLng
+        )
+        val saved = if (addressId.isNullOrBlank()) {
+            api.createAddress(draft)
+        } else {
+            api.updateAddress(draft)
+        }
+        val refreshed = runCatching { api.getAddresses() }.getOrElse {
+            (_addresses.value.filterNot { it.id == saved.id } + saved)
+        }
+        _addresses.value = refreshed
+        if (makeDefault || saved.defaultAddress || refreshed.size == 1) {
+            prefs.saveActiveLocation(saved.lat ?: finalLat, saved.lng ?: finalLng, saved.id, saved.label)
+            _profile.update {
+                it?.copy(
+                    defaultAddressId = saved.id,
+                    defaultAddressText = saved.formattedLine
+                )
+            }
+            refreshDiscovery()
+        }
+    }
+
+    suspend fun deleteAddress(addressId: String): Result<Unit> = runApiCall {
+        api.deleteAddress(addressId)
+        val refreshed = api.getAddresses()
+        _addresses.value = refreshed
+        val def = refreshed.firstOrNull { it.defaultAddress } ?: refreshed.firstOrNull()
+        _profile.update {
+            it?.copy(
+                defaultAddressId = def?.id,
+                defaultAddressText = def?.formattedLine
+            )
+        }
+    }
+
+    suspend fun setDefaultAddress(address: Address): Result<Unit> =
+        saveAddress(
+            addressId = address.id,
+            label = address.label,
+            fullAddress = address.fullAddress,
+            landmark = address.landmark.orEmpty(),
+            city = address.city,
+            pincode = address.pincode,
+            makeDefault = true,
+            lat = address.lat,
+            lng = address.lng,
+            state = address.state
+        )
+
+    suspend fun updateActiveLocation(lat: Double?, lng: Double?, label: String, addressId: String? = null): Result<Unit> {
+        prefs.saveActiveLocation(lat, lng, addressId, label)
+        return refreshDiscovery()
+    }
+
+    suspend fun toggleFavoriteStore(storeId: String, currentList: List<String>): Result<Unit> = runApiCall {
+        if (storeId in currentList) {
+            api.removeFavorite("store", storeId)
+        } else {
+            api.addFavorite("store", storeId)
+        }
+        _profile.update { curr ->
+            val updated = if (storeId in currentList) currentList - storeId else (currentList + storeId)
+            curr?.copy(favoriteStoreIds = updated)
+        }
+    }
+
+    suspend fun toggleFavoriteItem(itemKey: String, currentList: List<String>): Result<Unit> = runApiCall {
+        val itemId = itemKey.substringAfterLast(':')
+        if (itemKey in currentList) {
+            api.removeFavorite("item", itemId)
+        } else {
+            api.addFavorite("item", itemId)
+        }
+        _profile.update { curr ->
+            val updated = if (itemKey in currentList) currentList - itemKey else (currentList + itemKey)
+            curr?.copy(favoriteItemKeys = updated)
+        }
+    }
+
+    suspend fun markNotificationRead(notificationId: String): Result<Unit> = runApiCall {
+        api.markNotificationRead(notificationId)
+        _notifications.update { list ->
+            list.map { if (it.id == notificationId) it.copy(read = true) else it }
+        }
+    }
+
+    suspend fun placeOrder(
+        cart: CartState,
+        addressText: String,
+        paymentMethod: PaymentMethod
+    ): Result<String> = runApiCall {
+        val storeId = cart.storeId ?: throw IllegalArgumentException("Your cart is empty.")
+        require(cart.items.isNotEmpty()) { "Add at least one item to place an order." }
+        val activeAddress = resolveActiveAddress(addressText)
+        val loc = prefs.getActiveLocationSnapshot()
+        val lat = activeAddress?.lat ?: loc.lat
+        val lng = activeAddress?.lng ?: loc.lng
+        val serverCartId = runCatching { api.syncServerCart(storeId, cart.items) }.getOrNull() ?: activeCartId
+        activeCartId = serverCartId
+        val quoteId = runCatching {
+            api.createQuote(
+                storeId = storeId,
+                cartId = serverCartId,
+                items = cart.items,
+                address = activeAddress,
+                lat = lat,
+                lng = lng,
+                couponCode = cart.appliedCoupon?.code,
+                redeemCoins = cart.redeemCoins
+            ).quoteId
+        }.getOrNull()
+
+        val (order, _) = api.placeOrder(
+            storeId = storeId,
+            cartId = serverCartId,
+            items = cart.items,
+            address = activeAddress,
+            lat = lat,
+            lng = lng,
+            paymentMethod = paymentMethod,
+            couponCode = cart.appliedCoupon?.code,
+            redeemCoins = cart.redeemCoins,
+            quoteId = quoteId
+        )
+        activeCartId = null
+        _orders.update { list -> listOf(order) + list.filterNot { it.id == order.id } }
+        scope.launch { refreshAccountOrdersAndWallet() }
+        order.id
+    }
+
+    suspend fun prepareOrderRazorpay(
+        cart: CartState,
+        addressText: String
+    ): Result<PendingOnlinePayment> = runApiCall {
+        val storeId = cart.storeId ?: throw IllegalArgumentException("Your cart is empty.")
+        require(cart.items.isNotEmpty()) { "Add at least one item to place an order." }
+        val activeAddress = resolveActiveAddress(addressText)
+        val loc = prefs.getActiveLocationSnapshot()
+        val lat = activeAddress?.lat ?: loc.lat
+        val lng = activeAddress?.lng ?: loc.lng
+        val serverCartId = runCatching { api.syncServerCart(storeId, cart.items) }.getOrNull() ?: activeCartId
+        val (order, totalPaise) = api.placeOrder(
+            storeId = storeId,
+            cartId = serverCartId,
+            items = cart.items,
+            address = activeAddress,
+            lat = lat,
+            lng = lng,
+            paymentMethod = PaymentMethod.RAZORPAY,
+            couponCode = cart.appliedCoupon?.code,
+            redeemCoins = cart.redeemCoins
+        )
+        _orders.update { list -> listOf(order) + list.filterNot { it.id == order.id } }
+        val create = api.createPaymentIntent("order", order.id, totalPaise.coerceAtLeast(100L))
+        PendingOnlinePayment("order", order.id, create)
+    }
+
+    suspend fun cancelOrder(order: Order): Result<Unit> = runApiCall {
+        api.cancelOrder(order.id)
+        refreshAccountOrdersAndWallet()
+    }
+
+    suspend fun createBooking(
+        provider: ServiceProvider,
+        dateKey: String,
+        slot: String,
+        addressText: String,
+        notes: String,
+        paymentMethod: PaymentMethod,
+        packageId: String? = null
+    ): Result<String> = runApiCall {
+        val resolvedPkgId = resolvePackageId(provider, packageId)
+        val slotStart = resolveSlotStartIso(provider.id, dateKey, slot)
+        val activeAddress = resolveActiveAddress(addressText)
+        val loc = prefs.getActiveLocationSnapshot()
+        val (booking, _) = api.createBooking(
+            providerId = provider.id,
+            packageId = resolvedPkgId,
+            slotStartIso = slotStart,
+            dateKey = dateKey,
+            slotLabel = slot,
+            address = activeAddress,
+            lat = activeAddress?.lat ?: loc.lat,
+            lng = activeAddress?.lng ?: loc.lng,
+            notes = notes,
+            paymentMethod = paymentMethod,
+            redeemCoins = false
+        )
+        _bookings.update { list -> listOf(booking) + list.filterNot { it.id == booking.id } }
+        scope.launch { refreshAccountOrdersAndWallet() }
+        booking.id
+    }
+
+    suspend fun prepareBookingRazorpay(
+        provider: ServiceProvider,
+        dateKey: String,
+        slot: String,
+        addressText: String,
+        notes: String,
+        packageId: String? = null
+    ): Result<PendingOnlinePayment> = runApiCall {
+        val resolvedPkgId = resolvePackageId(provider, packageId)
+        val slotStart = resolveSlotStartIso(provider.id, dateKey, slot)
+        val activeAddress = resolveActiveAddress(addressText)
+        val loc = prefs.getActiveLocationSnapshot()
+        val (booking, totalPaise) = api.createBooking(
+            providerId = provider.id,
+            packageId = resolvedPkgId,
+            slotStartIso = slotStart,
+            dateKey = dateKey,
+            slotLabel = slot,
+            address = activeAddress,
+            lat = activeAddress?.lat ?: loc.lat,
+            lng = activeAddress?.lng ?: loc.lng,
+            notes = notes,
+            paymentMethod = PaymentMethod.RAZORPAY,
+            redeemCoins = false
+        )
+        _bookings.update { list -> listOf(booking) + list.filterNot { it.id == booking.id } }
+        val create = api.createPaymentIntent("booking", booking.id, totalPaise.coerceAtLeast(100L))
+        PendingOnlinePayment("booking", booking.id, create)
+    }
+
+    suspend fun cancelBooking(booking: Booking): Result<Unit> = runApiCall {
+        api.cancelBooking(booking.id)
+        refreshAccountOrdersAndWallet()
+    }
+
+    suspend fun prepareWalletTopupRazorpay(amountRupees: Long): Result<PendingOnlinePayment> = runApiCall {
+        require(amountRupees in 10L..10_000L) { "Enter a valid amount between ₹10 and ₹10,000." }
+        val paise = ApiJsonMapper.rupeesToPaise(amountRupees)
+        val (topupId, finalPaise) = api.createWalletTopup(paise)
+        val create = api.createPaymentIntent("wallet_topup", topupId, finalPaise)
+        PendingOnlinePayment("wallet_topup", topupId, create)
+    }
+
+    suspend fun verifyRazorpayPayment(
+        pending: PendingOnlinePayment,
+        razorpayPaymentId: String,
+        razorpayOrderId: String?,
+        razorpaySignature: String?
+    ): Result<Unit> = runApiCall {
+        val rzpOrder = razorpayOrderId?.takeIf { it.isNotBlank() } ?: pending.paymentCreate.razorpayOrderId
+        if (!razorpaySignature.isNullOrBlank()) {
+            api.verifyPayment(
+                razorpayOrderId = rzpOrder,
+                razorpayPaymentId = razorpayPaymentId,
+                razorpaySignature = razorpaySignature,
+                paymentId = pending.paymentCreate.paymentId
+            )
+        } else if (pending.paymentCreate.paymentId.isNotBlank()) {
+            api.syncPayment(pending.paymentCreate.paymentId)
+        }
+        refreshAccountOrdersAndWallet()
+    }
+
+    suspend fun submitReview(
+        targetId: String,
+        targetType: String,
+        sourceId: String,
+        rating: Int,
+        comment: String
+    ): Result<Unit> = runApiCall {
+        val normalizedType = if (targetType.equals("BOOKING", ignoreCase = true)) "provider" else "store"
+        api.postReview(
+            targetType = normalizedType,
+            targetId = targetId,
+            orderId = if (targetType.equals("ORDER", ignoreCase = true)) sourceId else null,
+            bookingId = if (targetType.equals("BOOKING", ignoreCase = true)) sourceId else null,
+            rating = rating,
+            comment = comment
+        )
+        refreshAccountOrdersAndWallet()
+    }
+
+    fun startOrderTracking(orderId: String) {
+        orderTrackingJob?.cancel()
+        orderTrackingJob = scope.launch {
+            val token = prefs.getAuthSessionSnapshot().accessToken
+            val snapshot = runCatching { api.getOrderTracking(orderId) }.getOrNull()
+            if (snapshot != null) {
+                applyOrderTrackingSnapshot(orderId, snapshot)
+            }
+            val detail = runCatching { api.getOrderDetail(orderId) }.getOrNull()
+            if (detail != null) {
+                _orders.update { list ->
+                    val existing = list.find { it.id == orderId }
+                    val merged = if (existing != null) mergeOrderWithTracking(detail, existing) else detail
+                    listOf(merged) + list.filterNot { it.id == orderId }
+                }
+            }
+
+            if (token.isNotBlank()) {
+                val orderChannel = snapshot?.trackingChannel ?: "order:$orderId"
+                launch {
+                    wsClient.observeChannel(token, orderChannel).collect { ev ->
+                        val statusRaw = ev.payload.optStringOrNull("status")
+                        val eta = ev.payload.optLongCompat("eta_minutes", default = -1L).takeIf { it > 0L }
+                        val riderName = ev.payload.optStringOrNull("rider_name")
+                        val riderPhone = ev.payload.optStringOrNull("rider_phone")
+                        _orders.update { list ->
+                            list.map { o ->
+                                if (o.id != orderId) o
+                                else o.copy(
+                                    status = statusRaw?.let { ApiJsonMapper.mapOrderStatus(it).name } ?: o.status,
+                                    etaMinutes = eta ?: o.etaMinutes,
+                                    riderName = riderName ?: o.riderName,
+                                    riderPhone = riderPhone ?: o.riderPhone
+                                )
+                            }
+                        }
+                    }
+                }
+                val riderChannel = snapshot?.riderChannel ?: "rider_location:$orderId"
+                launch {
+                    wsClient.observeChannel(token, riderChannel).collect { ev ->
+                        val lat = ev.payload.optDoubleOrNull("lat", "latitude")
+                        val lng = ev.payload.optDoubleOrNull("lng", "longitude")
+                        if (lat != null && lng != null) {
+                            _orders.update { list ->
+                                list.map { o ->
+                                    if (o.id == orderId) o.copy(riderLat = lat, riderLng = lng) else o
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Gentle fallback poll while tracking screen stays open for active orders
+            while (isActive) {
+                delay(10_000L)
+                val current = _orders.value.find { it.id == orderId } ?: break
+                val st = ApiJsonMapper.mapOrderStatus(current.status)
+                if (!st.active) break
+                runCatching { api.getOrderTracking(orderId) }.getOrNull()?.let {
+                    applyOrderTrackingSnapshot(orderId, it)
+                }
+            }
+        }
+    }
+
+    fun stopOrderTracking() {
+        orderTrackingJob?.cancel()
+        orderTrackingJob = null
+    }
+
+    fun startBookingTracking(bookingId: String) {
+        bookingTrackingJob?.cancel()
+        bookingTrackingJob = scope.launch {
+            val token = prefs.getAuthSessionSnapshot().accessToken
+            val snapshot = runCatching { api.getBookingTracking(bookingId) }.getOrNull()
+            if (snapshot != null) {
+                applyBookingTrackingSnapshot(bookingId, snapshot)
+            }
+            val detail = runCatching { api.getBookingDetail(bookingId) }.getOrNull()
+            if (detail != null) {
+                _bookings.update { list -> listOf(detail) + list.filterNot { it.id == bookingId } }
+            }
+            if (token.isNotBlank()) {
+                val channel = snapshot?.trackingChannel ?: "booking:$bookingId"
+                launch {
+                    wsClient.observeChannel(token, channel).collect { ev ->
+                        val statusRaw = ev.payload.optStringOrNull("status")
+                        val lat = ev.payload.optDoubleOrNull("lat", "latitude", "provider_lat")
+                        val lng = ev.payload.optDoubleOrNull("lng", "longitude", "provider_lng")
+                        _bookings.update { list ->
+                            list.map { b ->
+                                if (b.id != bookingId) b
+                                else b.copy(
+                                    status = statusRaw?.let { ApiJsonMapper.mapBookingStatus(it).name } ?: b.status,
+                                    providerLat = lat ?: b.providerLat,
+                                    providerLng = lng ?: b.providerLng
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            while (isActive) {
+                delay(12_000L)
+                val current = _bookings.value.find { it.id == bookingId } ?: break
+                val st = ApiJsonMapper.mapBookingStatus(current.status)
+                if (!st.active) break
+                runCatching { api.getBookingTracking(bookingId) }.getOrNull()?.let {
+                    applyBookingTrackingSnapshot(bookingId, it)
+                }
+            }
+        }
+    }
+
+    fun stopBookingTracking() {
+        bookingTrackingJob?.cancel()
+        bookingTrackingJob = null
+    }
+
+    @SuppressLint("HardwareIds")
+    suspend fun syncDeviceTokenIfAvailable() {
+        val fcm = prefs.getFcmTokenSnapshot()
+        if (fcm.isBlank()) return
+        val session = prefs.getAuthSessionSnapshot()
+        if (!session.isAuthenticated) return
+        val deviceId = "android_${session.userId.take(16)}"
+        runCatching { api.registerDeviceToken(fcm, deviceId) }
+    }
+
+    private fun startNotificationsRealtime() {
+        notifWsJob?.cancel()
+        notifWsJob = scope.launch {
+            val session = prefs.getAuthSessionSnapshot()
+            if (!session.isAuthenticated) return@launch
+            wsClient.observeChannel(session.accessToken, "notifications:${session.userId}").collect { ev ->
+                val notif = ApiJsonMapper.parseNotification(ev.payload)
+                if (notif.id.isNotBlank() || notif.title.isNotBlank()) {
+                    _notifications.update { list ->
+                        listOf(notif) + list.filterNot { it.id.isNotBlank() && it.id == notif.id }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun applyOrderTrackingSnapshot(orderId: String, snap: TrackingSnapshotDto) {
+        _orders.update { list ->
+            list.map { o ->
+                if (o.id != orderId) o
+                else o.copy(
+                    status = snap.status.takeIf { it.isNotBlank() }?.let { ApiJsonMapper.mapOrderStatus(it).name } ?: o.status,
+                    etaMinutes = snap.etaMinutes ?: o.etaMinutes,
+                    riderName = snap.riderName ?: o.riderName,
+                    riderPhone = snap.riderPhone ?: o.riderPhone,
+                    riderLat = snap.riderLat ?: o.riderLat,
+                    riderLng = snap.riderLng ?: o.riderLng,
+                    pickupLat = snap.pickupLat ?: o.pickupLat,
+                    pickupLng = snap.pickupLng ?: o.pickupLng,
+                    dropLat = snap.dropLat ?: o.dropLat,
+                    dropLng = snap.dropLng ?: o.dropLng,
+                    trackingChannel = snap.trackingChannel ?: o.trackingChannel,
+                    riderChannel = snap.riderChannel ?: o.riderChannel
+                )
+            }
+        }
+    }
+
+    private fun applyBookingTrackingSnapshot(bookingId: String, snap: TrackingSnapshotDto) {
+        _bookings.update { list ->
+            list.map { b ->
+                if (b.id != bookingId) b
+                else b.copy(
+                    status = snap.status.takeIf { it.isNotBlank() }?.let { ApiJsonMapper.mapBookingStatus(it).name } ?: b.status,
+                    providerLat = snap.riderLat ?: b.providerLat,
+                    providerLng = snap.riderLng ?: b.providerLng,
+                    dropLat = snap.dropLat ?: b.dropLat,
+                    dropLng = snap.dropLng ?: b.dropLng,
+                    trackingChannel = snap.trackingChannel ?: b.trackingChannel
+                )
+            }
+        }
+    }
+
+    private fun mergeOrderWithTracking(fresh: Order, old: Order): Order = fresh.copy(
+        riderName = fresh.riderName ?: old.riderName,
+        riderPhone = fresh.riderPhone ?: old.riderPhone,
+        riderLat = fresh.riderLat ?: old.riderLat,
+        riderLng = fresh.riderLng ?: old.riderLng,
+        pickupLat = fresh.pickupLat ?: old.pickupLat,
+        pickupLng = fresh.pickupLng ?: old.pickupLng,
+        dropLat = fresh.dropLat ?: old.dropLat,
+        dropLng = fresh.dropLng ?: old.dropLng
+    )
+
+    private fun resolveActiveAddress(addressText: String): Address? {
+        val clean = addressText.trim()
+        return _addresses.value.firstOrNull {
+            it.formattedLine.equals(clean, ignoreCase = true) ||
+                it.fullAddress.equals(clean, ignoreCase = true)
+        } ?: _addresses.value.firstOrNull { it.defaultAddress }
+            ?: _addresses.value.firstOrNull()
+    }
+
+    private fun resolvePackageId(provider: ServiceProvider, explicitPackageId: String?): String {
+        if (!explicitPackageId.isNullOrBlank()) return explicitPackageId
+        val matching = _packages.value.firstOrNull {
+            it.serviceType.name.equals(provider.serviceType, ignoreCase = true)
+        } ?: _packages.value.firstOrNull()
+        return matching?.id ?: throw QuickiApiException(
+            422,
+            "VALIDATION_ERROR",
+            "Please select a service package for ${provider.name} to complete this booking."
+        )
+    }
+
+    private fun resolveSlotStartIso(providerId: String, dateKey: String, slotLabel: String): String? {
+        val options = _slotOptionsByKey.value["${providerId}_$dateKey"].orEmpty()
+        return options.firstOrNull { it.label.equals(slotLabel, ignoreCase = true) }?.startIso
+    }
+
+    private suspend fun <T> runApiCall(block: suspend () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (t: Throwable) {
+        Result.failure(t)
+    }
+}

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -19,6 +20,25 @@ import org.json.JSONObject
 
 private val Context.quickiDataStore: DataStore<Preferences> by preferencesDataStore(name = "quicki_prefs")
 
+data class PersistedAuthSession(
+    val accessToken: String = "",
+    val refreshToken: String = "",
+    val userId: String = "",
+    val userPhone: String = "",
+    val userName: String = "",
+    val userEmail: String = ""
+) {
+    val isAuthenticated: Boolean
+        get() = accessToken.isNotBlank() && userId.isNotBlank()
+}
+
+data class ActiveLocationPref(
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val addressId: String? = null,
+    val label: String = ""
+)
+
 class QuickiPrefsDataStore(context: Context) {
     private val dataStore = context.applicationContext.quickiDataStore
 
@@ -29,6 +49,19 @@ class QuickiPrefsDataStore(context: Context) {
         val VERIFIED_PHONE = stringPreferencesKey("verified_phone")
         val PENDING_SIGNUP_NAME = stringPreferencesKey("pending_signup_name")
         val MOBILE_SESSION_ACTIVE = booleanPreferencesKey("mobile_session_active")
+
+        val ACCESS_TOKEN = stringPreferencesKey("api_access_token")
+        val REFRESH_TOKEN = stringPreferencesKey("api_refresh_token")
+        val USER_ID = stringPreferencesKey("api_user_id")
+        val USER_EMAIL = stringPreferencesKey("api_user_email")
+
+        val ACTIVE_LAT = doublePreferencesKey("active_lat")
+        val ACTIVE_LNG = doublePreferencesKey("active_lng")
+        val ACTIVE_ADDRESS_ID = stringPreferencesKey("active_address_id")
+        val ACTIVE_LOCATION_LABEL = stringPreferencesKey("active_location_label")
+
+        val FCM_TOKEN = stringPreferencesKey("fcm_token")
+
         fun cartKey(uid: String) = stringPreferencesKey("cart_json_${uid.replace(Regex("[^a-zA-Z0-9_-]"), "_")}")
     }
 
@@ -60,6 +93,36 @@ class QuickiPrefsDataStore(context: Context) {
         prefs[Keys.MOBILE_SESSION_ACTIVE] ?: false
     }
 
+    val authSession: Flow<PersistedAuthSession> = dataStore.data.map { prefs ->
+        PersistedAuthSession(
+            accessToken = prefs[Keys.ACCESS_TOKEN].orEmpty(),
+            refreshToken = prefs[Keys.REFRESH_TOKEN].orEmpty(),
+            userId = prefs[Keys.USER_ID].orEmpty(),
+            userPhone = prefs[Keys.VERIFIED_PHONE].orEmpty(),
+            userName = prefs[Keys.PENDING_SIGNUP_NAME].orEmpty(),
+            userEmail = prefs[Keys.USER_EMAIL].orEmpty()
+        )
+    }
+
+    val activeLocation: Flow<ActiveLocationPref> = dataStore.data.map { prefs ->
+        ActiveLocationPref(
+            lat = prefs[Keys.ACTIVE_LAT],
+            lng = prefs[Keys.ACTIVE_LNG],
+            addressId = prefs[Keys.ACTIVE_ADDRESS_ID]?.takeIf { it.isNotBlank() },
+            label = prefs[Keys.ACTIVE_LOCATION_LABEL].orEmpty()
+        )
+    }
+
+    val fcmToken: Flow<String> = dataStore.data.map { prefs ->
+        prefs[Keys.FCM_TOKEN].orEmpty()
+    }
+
+    suspend fun getAuthSessionSnapshot(): PersistedAuthSession = authSession.first()
+
+    suspend fun getActiveLocationSnapshot(): ActiveLocationPref = activeLocation.first()
+
+    suspend fun getFcmTokenSnapshot(): String = fcmToken.first()
+
     suspend fun setOnboardingDone(done: Boolean) {
         dataStore.edit { it[Keys.ONBOARDING_DONE] = done }
     }
@@ -68,8 +131,50 @@ class QuickiPrefsDataStore(context: Context) {
         dataStore.edit { it[Keys.LAST_VERTICAL] = vertical.name }
     }
 
+    suspend fun saveAuthSession(
+        accessToken: String,
+        refreshToken: String,
+        userId: String,
+        phone: String,
+        name: String,
+        email: String = ""
+    ) {
+        val cleanPhone = phone.filter { it.isDigit() }.takeLast(10)
+        val cleanName = name.trim().take(80)
+        dataStore.edit { prefs ->
+            prefs[Keys.ACCESS_TOKEN] = accessToken
+            prefs[Keys.REFRESH_TOKEN] = refreshToken
+            prefs[Keys.USER_ID] = userId
+            if (cleanPhone.isNotBlank()) prefs[Keys.VERIFIED_PHONE] = cleanPhone
+            if (cleanName.isNotBlank()) prefs[Keys.PENDING_SIGNUP_NAME] = cleanName
+            if (email.isNotBlank()) prefs[Keys.USER_EMAIL] = email.trim()
+            prefs[Keys.MOBILE_SESSION_ACTIVE] = true
+        }
+    }
+
+    suspend fun updateTokens(accessToken: String, refreshToken: String) {
+        dataStore.edit { prefs ->
+            prefs[Keys.ACCESS_TOKEN] = accessToken
+            if (refreshToken.isNotBlank()) {
+                prefs[Keys.REFRESH_TOKEN] = refreshToken
+            }
+        }
+    }
+
+    suspend fun clearAuthSession() {
+        dataStore.edit { prefs ->
+            prefs.remove(Keys.ACCESS_TOKEN)
+            prefs.remove(Keys.REFRESH_TOKEN)
+            prefs.remove(Keys.USER_ID)
+            prefs.remove(Keys.USER_EMAIL)
+            prefs.remove(Keys.VERIFIED_PHONE)
+            prefs.remove(Keys.PENDING_SIGNUP_NAME)
+            prefs[Keys.MOBILE_SESSION_ACTIVE] = false
+        }
+    }
+
     suspend fun startMobileSession(phone: String, name: String) {
-        val cleanPhone = phone.filter { it.isDigit() }.take(10)
+        val cleanPhone = phone.filter { it.isDigit() }.takeLast(10)
         val cleanName = name.trim().take(80)
         dataStore.edit { prefs ->
             prefs[Keys.VERIFIED_PHONE] = cleanPhone
@@ -81,11 +186,35 @@ class QuickiPrefsDataStore(context: Context) {
     }
 
     suspend fun clearVerifiedMobile() {
+        clearAuthSession()
+    }
+
+    suspend fun saveActiveLocation(
+        lat: Double?,
+        lng: Double?,
+        addressId: String? = null,
+        label: String = ""
+    ) {
         dataStore.edit { prefs ->
-            prefs.remove(Keys.VERIFIED_PHONE)
-            prefs.remove(Keys.PENDING_SIGNUP_NAME)
-            prefs[Keys.MOBILE_SESSION_ACTIVE] = false
+            if (lat != null && lng != null) {
+                prefs[Keys.ACTIVE_LAT] = lat
+                prefs[Keys.ACTIVE_LNG] = lng
+            }
+            if (!addressId.isNullOrBlank()) {
+                prefs[Keys.ACTIVE_ADDRESS_ID] = addressId
+            } else {
+                prefs.remove(Keys.ACTIVE_ADDRESS_ID)
+            }
+            if (label.isNotBlank()) {
+                prefs[Keys.ACTIVE_LOCATION_LABEL] = label
+            }
         }
+    }
+
+    suspend fun setFcmToken(token: String) {
+        val clean = token.trim()
+        if (clean.isBlank()) return
+        dataStore.edit { it[Keys.FCM_TOKEN] = clean }
     }
 
     suspend fun addRecentSearch(query: String) {
@@ -141,6 +270,8 @@ class QuickiPrefsDataStore(context: Context) {
                         put("maxStock", item.maxStock)
                         put("veg", item.veg)
                         put("unitLabel", item.unitLabel)
+                        put("variantId", item.variantId ?: "")
+                        put("addonIds", JSONArray(item.addonIds))
                     }
                 )
             }
@@ -177,6 +308,8 @@ class QuickiPrefsDataStore(context: Context) {
                 val o = itemsArr.getJSONObject(i)
                 val addOnArr = o.optJSONArray("selectedAddOns") ?: JSONArray()
                 val addOns = List(addOnArr.length()) { idx -> addOnArr.optString(idx) }
+                val addonIdArr = o.optJSONArray("addonIds") ?: JSONArray()
+                val addonIds = List(addonIdArr.length()) { idx -> addonIdArr.optString(idx) }.filter { it.isNotBlank() }
                 add(
                     CartItem(
                         key = o.getString("key"),
@@ -188,7 +321,9 @@ class QuickiPrefsDataStore(context: Context) {
                         quantity = o.optInt("quantity", 1),
                         maxStock = o.optInt("maxStock", 50),
                         veg = o.optBoolean("veg", true),
-                        unitLabel = o.optString("unitLabel", "")
+                        unitLabel = o.optString("unitLabel", ""),
+                        variantId = o.optString("variantId").takeIf { it.isNotBlank() },
+                        addonIds = addonIds
                     )
                 )
             }

@@ -1,0 +1,25 @@
+package com.example.data.remote
+
+class QuickiApiException(
+    val httpStatus: Int,
+    val code: String,
+    override val message: String,
+    val requestId: String? = null
+) : Exception(message) {
+
+    fun toUserFriendlyMessage(): String = when (code.uppercase()) {
+        "STORE_CLOSED" -> "This store is currently closed or outside operating hours."
+        "ITEM_NOT_SERVED_NOW" -> "One or more items in your cart are outside their serving window right now."
+        "ADDON_SELECTION_INVALID" -> "Please review required add-ons or selection limits for your item."
+        "NOT_SERVICEABLE", "OUT_OF_RANGE" -> "Selected location is outside the 2 km store delivery or provider service radius."
+        "INSUFFICIENT_STOCK" -> "Some items went out of stock. Please update item quantities and try again."
+        "INSUFFICIENT_BALANCE" -> "Insufficient Quiki Wallet balance for this order."
+        "SLOT_TAKEN" -> "That time slot was just booked. Please pick another slot."
+        "OTP_LOCKED" -> "Too many incorrect OTP attempts. Please wait a few minutes and request a new OTP."
+        "RATE_LIMITED" -> "Too many attempts. Please wait a moment and try again."
+        "UNAUTHENTICATED" -> "Your session has expired. Please sign in again."
+        "MAINTENANCE", "SERVICE_PAUSED" -> message.ifBlank { "Quiki is briefly paused for maintenance. Please try again shortly." }
+        "GATEWAY_NOT_CONFIGURED" -> "Online payment gateway is currently unavailable. Please choose Wallet or Pay on Delivery."
+        else -> message.ifBlank { "Something went wrong (HTTP $httpStatus). Please try again." }
+    }
+}

@@ -95,6 +95,7 @@ import com.example.ui.theme.ServicesTint
 
 @Composable
 fun ServicesTypesScreen(
+    servicePackages: List<com.example.data.seed.ServicePackage> = emptyList(),
     onBack: () -> Unit,
     onSelectType: (ServiceType) -> Unit
 ) {
@@ -108,7 +109,8 @@ fun ServicesTypesScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             items(ServiceType.entries) { type ->
-                val pkgs = QuickiSeedData.packagesForService(type)
+                val pkgs = servicePackages.filter { it.serviceType == type }
+                    .ifEmpty { QuickiSeedData.packagesForService(type) }
                 val minPrice = pkgs.minOfOrNull { it.price } ?: 199
                 Card(
                     shape = RoundedCornerShape(QuickiRadius.card),
@@ -171,6 +173,7 @@ fun ServicesTypesScreen(
 fun ProvidersListScreen(
     serviceType: ServiceType,
     providersState: UiState<List<ServiceProvider>>,
+    servicePackages: List<com.example.data.seed.ServicePackage> = emptyList(),
     onBack: () -> Unit,
     onOpenPackages: () -> Unit,
     onSelectProvider: (ServiceProvider) -> Unit,
@@ -184,7 +187,8 @@ fun ProvidersListScreen(
             is UiState.Error -> ErrorStateView(providersState.message, onRetry)
             is UiState.Success -> {
                 val filtered = providersState.data.filter { it.serviceType.equals(serviceType.name, ignoreCase = true) }
-                val pkgs = QuickiSeedData.packagesForService(serviceType)
+                val pkgs = servicePackages.filter { it.serviceType == serviceType }
+                    .ifEmpty { QuickiSeedData.packagesForService(serviceType) }
                 if (filtered.isEmpty()) {
                     EmptyStateView(
                         icon = Icons.Filled.HomeRepairService,
@@ -261,14 +265,18 @@ fun ProviderDetailAndBookingScreen(
     reviewsState: UiState<List<Review>>,
     isCreatingBooking: Boolean,
     initialPackageId: String? = null,
+    servicePackages: List<com.example.data.seed.ServicePackage> = emptyList(),
     onBack: () -> Unit,
     onAddAddress: () -> Unit = {},
     onDateChanged: (String) -> Unit,
-    onBookSlot: (dateKey: String, dateLabel: String, slot: String, notes: String, paymentMethod: PaymentMethod, overrideServicePrice: Long?) -> Unit
+    onBookSlot: (dateKey: String, dateLabel: String, slot: String, notes: String, paymentMethod: PaymentMethod, overrideServicePrice: Long?, packageId: String?) -> Unit
 ) {
     val accent = LocalQuickiAccent.current
     val serviceEnum = remember(provider.serviceType) { safeEnum(provider.serviceType, ServiceType.ELECTRICIAN) }
-    val packages = remember(serviceEnum) { QuickiSeedData.packagesForService(serviceEnum) }
+    val packages = remember(serviceEnum, servicePackages) {
+        servicePackages.filter { it.serviceType == serviceEnum }
+            .ifEmpty { QuickiSeedData.packagesForService(serviceEnum) }
+    }
     var selectedPackage by remember(initialPackageId, packages) {
         mutableStateOf(packages.find { it.id == initialPackageId })
     }
@@ -648,7 +656,7 @@ fun ProviderDetailAndBookingScreen(
                     loading = isCreatingBooking,
                     onClick = {
                         val slot = selectedSlot ?: return@PrimaryButton
-                        onBookSlot(selectedDate.dateKey, selectedDate.fullLabel, slot, notes, paymentMethod, selectedPackage?.price?.toLong())
+                        onBookSlot(selectedDate.dateKey, selectedDate.fullLabel, slot, notes, paymentMethod, selectedPackage?.price?.toLong(), selectedPackage?.id)
                     },
                     testTag = "confirm_booking_button",
                     modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp)

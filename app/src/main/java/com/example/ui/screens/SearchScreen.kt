@@ -150,6 +150,7 @@ fun SearchScreen(
     onToggleFavoriteStore: (String) -> Unit,
     onToggleFavoriteItem: (String) -> Unit,
     onRetry: () -> Unit,
+    onQueryChanged: (String) -> Unit = {},
     onBack: (() -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
@@ -166,6 +167,10 @@ fun SearchScreen(
     var detailPair by remember { mutableStateOf<Pair<Store, StoreItem>?>(null) }
     var headerVisible by remember { mutableStateOf(false) }
     var placeholderIdx by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(query) {
+        onQueryChanged(query)
+    }
 
     LaunchedEffect(Unit) {
         headerVisible = true
@@ -607,6 +612,7 @@ fun SearchScreen(
                                             price = item.price,
                                             veg = item.veg,
                                             imageKey = item.imageKey ?: store?.imageKey,
+                                            imageUrl = item.imageUrl ?: store?.imageUrl,
                                             description = store?.name ?: item.category,
                                             quantity = qty,
                                             inStock = item.stock > 0L,
@@ -641,6 +647,7 @@ fun SearchScreen(
                                         RestaurantCard(
                                             name = store.name,
                                             imageKey = store.imageKey,
+                                            imageUrl = store.imageUrl,
                                             rating = store.rating,
                                             ratingCountLabel = ratingCountStr,
                                             etaLabel = "${store.etaMinutes} min",

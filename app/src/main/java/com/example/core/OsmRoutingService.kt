@@ -37,6 +37,7 @@ data class NominatimPlace(
     val subtitle: String,
     val streetLine: String,
     val city: String,
+    val state: String = "",
     val pincode: String,
     val latitude: Double,
     val longitude: Double
@@ -156,6 +157,9 @@ object OsmRoutingService {
                             }
                         }
                     }.orEmpty()
+                    val state = addr?.let {
+                        it.optString("state").ifBlank { it.optString("state_district") }
+                    }.orEmpty()
                     val pincode = addr?.optString("postcode").orEmpty().filter(Char::isDigit).take(6)
                     val road = addr?.let {
                         listOf(
@@ -176,6 +180,7 @@ object OsmRoutingService {
                             subtitle = displayName.ifBlank { listOf(road, city, pincode).filter { it.isNotBlank() }.joinToString(", ") },
                             streetLine = road.ifBlank { title },
                             city = city,
+                            state = state,
                             pincode = pincode,
                             latitude = lat,
                             longitude = lon
@@ -208,6 +213,9 @@ object OsmRoutingService {
                     }
                 }
             }.orEmpty()
+            val state = addr?.let {
+                it.optString("state").ifBlank { it.optString("state_district") }
+            }.orEmpty()
             val pincode = addr?.optString("postcode").orEmpty().filter(Char::isDigit).take(6)
             val road = addr?.let {
                 listOf(
@@ -230,6 +238,7 @@ object OsmRoutingService {
                 subtitle = displayName.ifBlank { listOf(road, city, pincode).filter { it.isNotBlank() }.joinToString(", ") },
                 streetLine = road.ifBlank { title },
                 city = city,
+                state = state,
                 pincode = pincode,
                 latitude = lat,
                 longitude = lon

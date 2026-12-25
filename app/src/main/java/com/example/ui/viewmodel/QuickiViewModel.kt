@@ -29,8 +29,12 @@ import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
 import com.example.data.model.WalletTransaction
+import com.example.data.remote.QuickiApiException
 import com.example.data.repository.LocalQuickiStore
+import com.example.data.repository.PendingOnlinePayment
 import com.example.data.repository.QuickiRepository
+import com.example.data.seed.QuickiSeedData
+import com.example.data.seed.ServicePackage
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -106,6 +110,16 @@ class QuickiViewModel(
     private val _nowMs = MutableStateFlow(System.currentTimeMillis())
     val nowMs: StateFlow<Long> = _nowMs.asStateFlow()
 
+    val isApiMode: Boolean get() = repository.isApiMode
+
+    private fun friendlyError(error: Throwable, fallback: String): String {
+        val apiErr = generateSequence(error) { it.cause }
+            .filterIsInstance<QuickiApiException>()
+            .firstOrNull()
+        if (apiErr != null) return apiErr.toUserFriendlyMessage()
+        return friendlyFirestoreMessage(error, fallback)
+    }
+
     private val _retrySeed = MutableStateFlow(0)
     private val _snackbar = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val snackbar: SharedFlow<String> = _snackbar.asSharedFlow()
@@ -113,6 +127,7 @@ class QuickiViewModel(
     private val advancingOrderIds = mutableSetOf<String>()
     private val advancingBookingIds = mutableSetOf<String>()
     private var autoSeedAttempted = false
+    private var liveSearchJob: kotlinx.coroutines.Job? = null
 
     private fun <T> Flow<T>.asUiState(fallback: String): StateFlow<UiState<T>> =
         map<T, UiState<T>> { UiState.Success(it) }
@@ -122,7 +137,7 @@ class QuickiViewModel(
                     .firstOrNull()
                 if (fsError == null && error is CancellationException) throw error
                 val root = fsError ?: error
-                emit(UiState.Error(friendlyFirestoreMessage(root, fallback)))
+                emit(UiState.Error(friendlyError(root, fallback)))
             }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), UiState.Loading)
 
@@ -156,6 +171,10 @@ class QuickiViewModel(
     val couponsState: StateFlow<UiState<List<Coupon>>> =
         _retrySeed.flatMapLatest { repository.observeCoupons() }.asUiState("Could not load coupons.")
 
+    val servicePackagesState: StateFlow<List<ServicePackage>> = (
+        repository.observePackages() ?: flowOf(QuickiSeedData.servicePackages)
+        ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
     /**
      * Gentle swipe-to-refresh: keeps existing content visible, avoids spamming
      * network requests with a 3-second cooldown, and settles smoothly (~550ms).
@@ -175,17 +194,22 @@ class QuickiViewModel(
         viewModelScope.launch {
             _isRefreshing.value = true
             try {
-                val hasError = storesState.value is UiState.Error ||
-                    providersState.value is UiState.Error ||
-                    bannersState.value is UiState.Error
-                if (hasError || force) {
-                    _retrySeed.update { it + 1 }
+                if (repository.isApiMode) {
+                    repository.refreshApiDiscovery()
+                        .onFailure { emitMessage(friendlyError(it, "Could not refresh catalog.")) }
+                } else {
+                    val hasError = storesState.value is UiState.Error ||
+                        providersState.value is UiState.Error ||
+                        bannersState.value is UiState.Error
+                    if (hasError || force) {
+                        _retrySeed.update { it + 1 }
+                    }
+                    val emptyStores = (storesState.value as? UiState.Success)?.data.isNullOrEmpty()
+                    if (emptyStores) {
+                        repository.seedIfCatalogEmpty()
+                    }
                 }
-                val emptyStores = (storesState.value as? UiState.Success)?.data.isNullOrEmpty()
-                if (emptyStores) {
-                    repository.seedIfCatalogEmpty()
-                }
-                delay(550L)
+                delay(450L)
             } catch (_: Exception) {
                 // Keep current UI intact on transient refresh hiccups
             } finally {
@@ -274,48 +298,53 @@ class QuickiViewModel(
             }
         }
         viewModelScope.launch {
-            val savedPhone = runCatching { prefs.verifiedPhone.first() }.getOrDefault("")
-            val savedName = runCatching { prefs.pendingSignUpName.first() }.getOrDefault("")
-            val effectiveName = savedName.ifBlank { userDisplayName }.ifBlank { "Quiki User" }
-            val localToMigrate = pendingLocalStore
-            if (isCloudAccount && localToMigrate != null) {
-                repository.migrateLocalToFirestore(
-                    sourceStore = localToMigrate,
-                    googleName = effectiveName,
-                    googleEmail = userEmail,
-                    googlePhotoUrl = userPhotoUrl
-                ).onSuccess { count ->
-                    localToMigrate.clearAllUserData()
-                    onLocalMigrated?.invoke()
-                    if (count > 0) {
-                        emitMessage("Synced your profile, addresses & orders to Cloud Firestore!")
+            if (repository.isApiMode) {
+                repository.bootstrapApi()
+                    .onFailure { err -> emitMessage(friendlyError(err, "Unable to sync live Quiki data.")) }
+            } else {
+                val savedPhone = runCatching { prefs.verifiedPhone.first() }.getOrDefault("")
+                val savedName = runCatching { prefs.pendingSignUpName.first() }.getOrDefault("")
+                val effectiveName = savedName.ifBlank { userDisplayName }.ifBlank { "Quiki User" }
+                val localToMigrate = pendingLocalStore
+                if (isCloudAccount && localToMigrate != null) {
+                    repository.migrateLocalToFirestore(
+                        sourceStore = localToMigrate,
+                        googleName = effectiveName,
+                        googleEmail = userEmail,
+                        googlePhotoUrl = userPhotoUrl
+                    ).onSuccess { count ->
+                        localToMigrate.clearAllUserData()
+                        onLocalMigrated?.invoke()
+                        if (count > 0) {
+                            emitMessage("Synced your profile, addresses & orders to Cloud Firestore!")
+                        }
+                    }.onFailure { err ->
+                        repository.ensureUserProfileExists(
+                            name = effectiveName,
+                            email = userEmail,
+                            photoUrl = userPhotoUrl,
+                            phone = savedPhone
+                        )
+                        emitMessage(friendlyError(err, "Signed in to Google. Could not migrate local items."))
                     }
-                }.onFailure { err ->
+                } else {
                     repository.ensureUserProfileExists(
                         name = effectiveName,
                         email = userEmail,
                         photoUrl = userPhotoUrl,
                         phone = savedPhone
-                    )
-                    emitMessage(friendlyFirestoreMessage(err, "Signed in to Google. Could not migrate local items."))
+                    ).onFailure { err ->
+                        emitMessage(friendlyError(err, "Could not connect to Cloud Firestore profile."))
+                    }
                 }
-            } else {
-                repository.ensureUserProfileExists(
-                    name = effectiveName,
-                    email = userEmail,
-                    photoUrl = userPhotoUrl,
-                    phone = savedPhone
-                ).onFailure { err ->
-                    emitMessage(friendlyFirestoreMessage(err, "Could not connect to Cloud Firestore profile."))
-                }
-            }
-            if (isCloudAccount) {
-                repository.seedIfCatalogEmpty().onFailure { err ->
-                    emitMessage(friendlyFirestoreMessage(err, "Could not sync catalog to Cloud Firestore."))
-                }
-                repository.syncReferralRewards().onSuccess { bonus ->
-                    if (bonus > 0L) {
-                        emitMessage("You earned +$bonus Quiki Coins from friend referrals!")
+                if (isCloudAccount) {
+                    repository.seedIfCatalogEmpty().onFailure { err ->
+                        emitMessage(friendlyError(err, "Could not sync catalog to Cloud Firestore."))
+                    }
+                    repository.syncReferralRewards().onSuccess { bonus ->
+                        if (bonus > 0L) {
+                            emitMessage("You earned +$bonus Quiki Coins from friend referrals!")
+                        }
                     }
                 }
             }
@@ -323,15 +352,17 @@ class QuickiViewModel(
         viewModelScope.launch {
             prefs.lastVertical.collect { _activeVertical.value = it }
         }
-        viewModelScope.launch {
-            storesState.collect { state ->
-                if (!autoSeedAttempted && state is UiState.Success && state.data.isEmpty() && config.value.demoMode) {
-                    autoSeedAttempted = true
-                    seedDemoData()
+        if (!repository.isApiMode) {
+            viewModelScope.launch {
+                storesState.collect { state ->
+                    if (!autoSeedAttempted && state is UiState.Success && state.data.isEmpty() && config.value.demoMode) {
+                        autoSeedAttempted = true
+                        seedDemoData()
+                    }
                 }
             }
+            startDemoModeAutoAdvancer()
         }
-        startDemoModeAutoAdvancer()
         checkForUpdates(manual = false)
     }
 
@@ -442,6 +473,12 @@ class QuickiViewModel(
     fun loadStoreItems(storeId: String) {
         storeItemsJob?.cancel()
         _selectedStoreItems.value = UiState.Loading
+        if (repository.isApiMode) {
+            viewModelScope.launch {
+                repository.loadApiStoreMenu(storeId)
+                    .onFailure { emitMessage(friendlyError(it, "Could not load store menu.")) }
+            }
+        }
         storeItemsJob = viewModelScope.launch {
             repository.observeStoreItems(storeId)
                 .catch { error ->
@@ -450,7 +487,7 @@ class QuickiViewModel(
                         .firstOrNull()
                     if (fsError == null && error is CancellationException) throw error
                     _selectedStoreItems.value = UiState.Error(
-                        friendlyFirestoreMessage(fsError ?: error, "Could not load menu.")
+                        friendlyError(fsError ?: error, "Could not load menu.")
                     )
                 }
                 .collect { items ->
@@ -460,9 +497,14 @@ class QuickiViewModel(
         }
     }
 
-    fun loadReviewsForTarget(targetId: String) {
+    fun loadReviewsForTarget(targetId: String, targetType: String = "store") {
         reviewsJob?.cancel()
         _targetReviews.value = UiState.Loading
+        if (repository.isApiMode) {
+            viewModelScope.launch {
+                repository.loadApiReviews(targetId, targetType)
+            }
+        }
         reviewsJob = viewModelScope.launch {
             repository.observeReviewsForTarget(targetId)
                 .catch { error ->
@@ -471,7 +513,7 @@ class QuickiViewModel(
                         .firstOrNull()
                     if (fsError == null && error is CancellationException) throw error
                     _targetReviews.value = UiState.Error(
-                        friendlyFirestoreMessage(fsError ?: error, "Could not load reviews.")
+                        friendlyError(fsError ?: error, "Could not load reviews.")
                     )
                 }
                 .collect { _targetReviews.value = UiState.Success(it) }
@@ -483,12 +525,23 @@ class QuickiViewModel(
             _loadingSlots.value = true
             repository.fetchLockedSlots(providerId, dateKey)
                 .onSuccess { _lockedSlots.value = it }
-                .onFailure { _snackbar.tryEmit(friendlyFirestoreMessage(it, "Could not check slots.")) }
+                .onFailure { _snackbar.tryEmit(friendlyError(it, "Could not check slots.")) }
             _loadingSlots.value = false
         }
     }
 
     // --- Search ---
+
+    fun searchCatalogLive(query: String) {
+        if (!repository.isApiMode) return
+        liveSearchJob?.cancel()
+        val clean = query.trim()
+        if (clean.length < 2) return
+        liveSearchJob = viewModelScope.launch {
+            delay(320L)
+            repository.searchApi(clean)
+        }
+    }
 
     fun saveRecentSearch(query: String) {
         viewModelScope.launch { prefs.addRecentSearch(query) }
@@ -566,7 +619,9 @@ class QuickiViewModel(
                     quantity = qtyToAdd,
                     maxStock = maxStock,
                     veg = item.veg,
-                    unitLabel = item.unitLabel.orEmpty()
+                    unitLabel = item.unitLabel.orEmpty(),
+                    variantId = item.defaultVariantId,
+                    addonIds = selectedAddOns.map { it.id }.filter { it.isNotBlank() }
                 )
             }
             val baseCoupon = if (clearFirst || state.storeId != store.id) null else state.appliedCoupon
@@ -629,6 +684,42 @@ class QuickiViewModel(
         persistCartAsync()
     }
 
+    fun validateAndApplyCouponCode(code: String, onSuccess: () -> Unit = {}) {
+        val clean = code.trim().uppercase()
+        if (clean.isBlank()) {
+            emitMessage("Enter a promo code.")
+            return
+        }
+        val state = _cart.value
+        if (state.empty) {
+            emitMessage("Add items to your cart first.")
+            return
+        }
+        if (!repository.isApiMode) {
+            val found = (couponsState.value as? UiState.Success)?.data
+                ?.firstOrNull { it.code.equals(clean, ignoreCase = true) }
+            if (found != null) {
+                applyCoupon(found)
+                onSuccess()
+            } else {
+                emitMessage("Coupon $clean not found.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            repository.validateCouponCode(clean, state.subtotal, state.storeId, state.vertical)
+                .onSuccess { coupon ->
+                    _cart.update { it.copy(appliedCoupon = coupon) }
+                    persistCartAsync()
+                    emitMessage("${coupon.code} applied!")
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    emitMessage(friendlyError(err, "Coupon $clean is not valid for this cart."))
+                }
+        }
+    }
+
     fun removeCoupon() {
         _cart.update { it.copy(appliedCoupon = null) }
         persistCartAsync()
@@ -643,7 +734,7 @@ class QuickiViewModel(
         viewModelScope.launch {
             repository.claimDailyCheckIn()
                 .onSuccess { reward -> emitMessage("Claimed +$reward Quiki Coins!") }
-                .onFailure { err -> emitMessage(friendlyFirestoreMessage(err, "Could not claim daily check-in.")) }
+                .onFailure { err -> emitMessage(friendlyError(err, "Could not claim daily check-in.")) }
         }
     }
 
@@ -654,7 +745,7 @@ class QuickiViewModel(
                     emitMessage("Referral applied! +$reward Quiki Coins credited!")
                     onSuccess()
                 }
-                .onFailure { err -> emitMessage(friendlyFirestoreMessage(err, "Could not apply referral code.")) }
+                .onFailure { err -> emitMessage(friendlyError(err, "Could not apply referral code.")) }
         }
     }
 
@@ -727,7 +818,33 @@ class QuickiViewModel(
                 }
                 .onFailure { err ->
                     _isPlacingOrder.value = false
-                    emitMessage(friendlyFirestoreMessage(err, "Could not place order."))
+                    emitMessage(friendlyError(err, "Could not place order."))
+                }
+        }
+    }
+
+    fun prepareOrderRazorpay(
+        addressText: String,
+        onReady: (PendingOnlinePayment) -> Unit
+    ) {
+        if (_isPlacingOrder.value) return
+        val currentCart = _cart.value
+        if (currentCart.empty) {
+            emitMessage("Your cart is empty.")
+            return
+        }
+        _isPlacingOrder.value = true
+        viewModelScope.launch {
+            repository.prepareOrderRazorpay(currentCart, addressText)
+                .onSuccess { pending ->
+                    _cart.value = CartState()
+                    persistCartAsync()
+                    _isPlacingOrder.value = false
+                    onReady(pending)
+                }
+                .onFailure { err ->
+                    _isPlacingOrder.value = false
+                    emitMessage(friendlyError(err, "Could not initiate online payment."))
                 }
         }
     }
@@ -744,7 +861,7 @@ class QuickiViewModel(
                         "order_track/${order.id}"
                     )
                 }
-                .onFailure { err -> emitMessage(friendlyFirestoreMessage(err, "Could not cancel order.")) }
+                .onFailure { err -> emitMessage(friendlyError(err, "Could not cancel order.")) }
         }
     }
 
@@ -759,6 +876,7 @@ class QuickiViewModel(
         overrideServicePrice: Long? = null,
         paymentStatus: String = "PENDING",
         paymentId: String? = null,
+        packageId: String? = null,
         onSuccess: (String) -> Unit
     ) {
         if (_isCreatingBooking.value) return
@@ -775,7 +893,8 @@ class QuickiViewModel(
                 config = config.value,
                 overrideServicePrice = overrideServicePrice,
                 paymentStatus = paymentStatus,
-                paymentId = paymentId
+                paymentId = paymentId,
+                packageId = packageId
             )
                 .onSuccess { bookingId ->
                     _isCreatingBooking.value = false
@@ -791,7 +910,32 @@ class QuickiViewModel(
                 .onFailure { err ->
                     _isCreatingBooking.value = false
                     loadLockedSlots(provider.id, dateKey)
-                    emitMessage(friendlyFirestoreMessage(err, "Could not book slot."))
+                    emitMessage(friendlyError(err, "Could not book slot."))
+                }
+        }
+    }
+
+    fun prepareBookingRazorpay(
+        provider: ServiceProvider,
+        dateKey: String,
+        slot: String,
+        addressText: String,
+        notes: String,
+        packageId: String? = null,
+        onReady: (PendingOnlinePayment) -> Unit
+    ) {
+        if (_isCreatingBooking.value) return
+        _isCreatingBooking.value = true
+        viewModelScope.launch {
+            repository.prepareBookingRazorpay(provider, dateKey, slot, addressText, notes, packageId)
+                .onSuccess { pending ->
+                    _isCreatingBooking.value = false
+                    loadLockedSlots(provider.id, dateKey)
+                    onReady(pending)
+                }
+                .onFailure { err ->
+                    _isCreatingBooking.value = false
+                    emitMessage(friendlyError(err, "Could not initiate booking payment."))
                 }
         }
     }
@@ -808,7 +952,7 @@ class QuickiViewModel(
                         "booking_track/${booking.id}"
                     )
                 }
-                .onFailure { err -> emitMessage(friendlyFirestoreMessage(err, "Could not cancel booking.")) }
+                .onFailure { err -> emitMessage(friendlyError(err, "Could not cancel booking.")) }
         }
     }
 
@@ -836,7 +980,7 @@ class QuickiViewModel(
                     emitMessage("Thanks for your review!")
                     onSuccess()
                 }
-                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not submit review.")) }
+                .onFailure { emitMessage(friendlyError(it, "Could not submit review.")) }
         }
     }
 
@@ -856,7 +1000,7 @@ class QuickiViewModel(
                     emitMessage("Profile saved!")
                     onSuccess()
                 }
-                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not save profile.")) }
+                .onFailure { emitMessage(friendlyError(it, "Could not save profile.")) }
         }
     }
 
@@ -867,7 +1011,7 @@ class QuickiViewModel(
                     emitMessage("Profile updated.")
                     onSuccess()
                 }
-                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not update profile.")) }
+                .onFailure { emitMessage(friendlyError(it, "Could not update profile.")) }
         }
     }
 
@@ -879,29 +1023,39 @@ class QuickiViewModel(
         city: String,
         pincode: String,
         makeDefault: Boolean,
+        lat: Double? = null,
+        lng: Double? = null,
+        state: String = "",
         onSuccess: () -> Unit
     ) {
         viewModelScope.launch {
-            repository.saveAddress(addressId, label, fullAddress, landmark, city, pincode, makeDefault)
+            repository.saveAddress(addressId, label, fullAddress, landmark, city, pincode, makeDefault, lat, lng, state)
                 .onSuccess {
                     emitMessage("Address saved.")
                     onSuccess()
                 }
-                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not save address.")) }
+                .onFailure { emitMessage(friendlyError(it, "Could not save address.")) }
+        }
+    }
+
+    fun updateActiveLocation(lat: Double?, lng: Double?, label: String, addressId: String? = null) {
+        viewModelScope.launch {
+            repository.updateActiveLocation(lat, lng, label, addressId)
+                .onFailure { emitMessage(friendlyError(it, "Could not check serviceability at this location.")) }
         }
     }
 
     fun setDefaultAddress(address: Address) {
         viewModelScope.launch {
             repository.setDefaultAddress(address)
-                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not update default address.")) }
+                .onFailure { emitMessage(friendlyError(it, "Could not update default address.")) }
         }
     }
 
     fun deleteAddress(addressId: String) {
         viewModelScope.launch {
             repository.deleteAddress(addressId)
-                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not remove address.")) }
+                .onFailure { emitMessage(friendlyError(it, "Could not remove address.")) }
         }
     }
 
@@ -909,7 +1063,7 @@ class QuickiViewModel(
         val current = (userProfile.value as? UiState.Success)?.data?.favoriteStoreIds.orEmpty()
         viewModelScope.launch {
             repository.toggleFavoriteStore(storeId, current)
-                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not update favourites.")) }
+                .onFailure { emitMessage(friendlyError(it, "Could not update favourites.")) }
         }
     }
 
@@ -917,12 +1071,28 @@ class QuickiViewModel(
         val current = (userProfile.value as? UiState.Success)?.data?.favoriteItemKeys.orEmpty()
         viewModelScope.launch {
             repository.toggleFavoriteItem(itemKey, current)
-                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not update favourites.")) }
+                .onFailure { emitMessage(friendlyError(it, "Could not update favourites.")) }
         }
     }
 
     fun markNotificationRead(id: String) {
         viewModelScope.launch { repository.markNotificationRead(id) }
+    }
+
+    fun connectOrderTracking(orderId: String) {
+        repository.startOrderTracking(orderId)
+    }
+
+    fun disconnectOrderTracking() {
+        repository.stopOrderTracking()
+    }
+
+    fun connectBookingTracking(bookingId: String) {
+        repository.startBookingTracking(bookingId)
+    }
+
+    fun disconnectBookingTracking() {
+        repository.stopBookingTracking()
     }
 
     fun seedDemoData() {
@@ -931,16 +1101,48 @@ class QuickiViewModel(
         viewModelScope.launch {
             repository.seedDemoData()
                 .onSuccess {
-                    emitMessage("Demo catalog loaded: 5 restaurants, 3 grocery stores & 12 pros!")
+                    if (repository.isApiMode) {
+                        emitMessage("Live catalog refreshed from Quiki server!")
+                    } else {
+                        emitMessage("Demo catalog loaded: 5 restaurants, 3 grocery stores & 12 pros!")
+                    }
                 }
                 .onFailure {
-                    emitMessage(friendlyFirestoreMessage(it, "Could not seed demo data."))
+                    emitMessage(friendlyError(it, "Could not refresh catalog."))
                 }
             _isSeeding.value = false
         }
     }
 
     // --- Quicki Wallet Operations ---
+
+    fun prepareWalletTopupRazorpay(
+        amountRupees: Long,
+        onReady: (PendingOnlinePayment) -> Unit
+    ) {
+        viewModelScope.launch {
+            repository.prepareWalletTopupRazorpay(amountRupees)
+                .onSuccess { onReady(it) }
+                .onFailure { emitMessage(friendlyError(it, "Could not start wallet top-up.")) }
+        }
+    }
+
+    fun verifyRazorpayPayment(
+        pending: PendingOnlinePayment,
+        razorpayPaymentId: String,
+        razorpayOrderId: String?,
+        razorpaySignature: String?,
+        onVerified: () -> Unit
+    ) {
+        viewModelScope.launch {
+            repository.verifyRazorpayPayment(pending, razorpayPaymentId, razorpayOrderId, razorpaySignature)
+                .onSuccess { onVerified() }
+                .onFailure { err ->
+                    emitMessage(friendlyError(err, "Payment verification is pending. Checking status in background."))
+                    onVerified()
+                }
+        }
+    }
 
     fun topUpWallet(
         amount: Long,
@@ -957,7 +1159,7 @@ class QuickiViewModel(
                 emitMessage("₹$amount added to Quiki Wallet!")
                 onComplete(true)
             }.onFailure {
-                emitMessage(friendlyFirestoreMessage(it, "Could not add money to wallet."))
+                emitMessage(friendlyError(it, "Could not add money to wallet."))
                 onComplete(false)
             }
         }
@@ -970,7 +1172,7 @@ class QuickiViewModel(
                     clearCart()
                     onComplete()
                 }
-                .onFailure { emitMessage(friendlyFirestoreMessage(it, "Could not delete account data.")) }
+                .onFailure { emitMessage(friendlyError(it, "Could not delete account data.")) }
         }
     }
 }

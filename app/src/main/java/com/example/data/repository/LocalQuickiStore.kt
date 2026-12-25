@@ -862,8 +862,8 @@ class LocalQuickiStore(
         paymentMethod: String,
         paymentId: String? = null
     ): Result<String> {
-        if (amount <= 0L) return Result.failure(IllegalArgumentException("Enter a valid amount greater than ₹0."))
-        if (amount > 50_000L) return Result.failure(IllegalArgumentException("Maximum single top-up is ₹50,000."))
+        if (amount < 10L) return Result.failure(IllegalArgumentException("Minimum wallet top-up is ₹10."))
+        if (amount > 10_000L) return Result.failure(IllegalArgumentException("Maximum single top-up is ₹10,000."))
         val txId = "wtx_${UUID.randomUUID().toString().take(8)}"
         val resolvedPayId = paymentId?.takeIf { it.isNotBlank() } ?: "topup_$txId"
         _profile.update { p ->

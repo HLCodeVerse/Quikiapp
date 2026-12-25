@@ -74,7 +74,7 @@ data class AppConfig(
     val deliveryFee: Long = 25L,
     val freeDeliveryAbove: Long = 299L,
     val platformFee: Long = 5L,
-    val demoMode: Boolean = true,
+    val demoMode: Boolean = false,
     val latestVersionCode: Long = 1L,
     val minVersionCode: Long = 1L,
     val latestVersionName: String = "1.0",
@@ -82,6 +82,9 @@ data class AppConfig(
     val updateMessage: String = "You're on the latest version of Quiki.",
     val updateUrl: String = "",
     val forceUpdate: Boolean = false,
+    val maintenanceMode: Boolean = false,
+    val maintenanceMessage: String? = null,
+    val pausedVerticals: List<String> = emptyList(),
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -117,8 +120,11 @@ data class Address(
     val fullAddress: String = "",
     val landmark: String? = null,
     val city: String = "",
+    val state: String = "",
     val pincode: String = "",
     val defaultAddress: Boolean = false,
+    val lat: Double? = null,
+    val lng: Double? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -146,9 +152,13 @@ data class Store(
     val vegOnly: Boolean = false,
     val offerBadge: String? = null,
     val imageKey: String = "food_biryani",
+    val imageUrl: String? = null,
     val accentHex: String? = null,
     val address: String? = null,
     val open: Boolean = true,
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val minOrderPaise: Long = 0L,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -156,7 +166,8 @@ data class Store(
 @IgnoreExtraProperties
 data class ItemAddOn(
     val name: String = "",
-    val price: Long = 0L
+    val price: Long = 0L,
+    val id: String = ""
 )
 
 @Keep
@@ -176,6 +187,8 @@ data class StoreItem(
     val stock: Long = 0L,
     val rating: Double = 4.3,
     val imageKey: String? = null,
+    val imageUrl: String? = null,
+    val defaultVariantId: String? = null,
     val addOns: List<ItemAddOn> = emptyList(),
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -199,7 +212,11 @@ data class ServiceProvider(
     val skills: List<String> = emptyList(),
     val verified: Boolean = true,
     val imageKey: String? = null,
+    val imageUrl: String? = null,
     val accentHex: String? = null,
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val serviceRadiusKm: Double? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -244,6 +261,17 @@ data class Order(
     val statusChangedAtMs: Long = 0L,
     val reviewed: Boolean = false,
     val userRating: Long? = null,
+    val orderNo: String? = null,
+    val riderName: String? = null,
+    val riderPhone: String? = null,
+    val riderLat: Double? = null,
+    val riderLng: Double? = null,
+    val pickupLat: Double? = null,
+    val pickupLng: Double? = null,
+    val dropLat: Double? = null,
+    val dropLng: Double? = null,
+    val trackingChannel: String? = null,
+    val riderChannel: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -279,6 +307,13 @@ data class Booking(
     val statusChangedAtMs: Long = 0L,
     val reviewed: Boolean = false,
     val userRating: Long? = null,
+    val bookingNo: String? = null,
+    val providerPhone: String? = null,
+    val providerLat: Double? = null,
+    val providerLng: Double? = null,
+    val dropLat: Double? = null,
+    val dropLng: Double? = null,
+    val trackingChannel: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -332,6 +367,7 @@ data class Banner(
     val vertical: String = Vertical.FOOD.name,
     val badge: String? = null,
     val imageKey: String = "banner_food",
+    val imageUrl: String? = null,
     val accentHex: String? = null,
     val couponCode: String? = null,
     val sortOrder: Long = 0L,
@@ -393,7 +429,9 @@ data class CartItem(
     val quantity: Int,
     val maxStock: Int,
     val veg: Boolean,
-    val unitLabel: String
+    val unitLabel: String,
+    val variantId: String? = null,
+    val addonIds: List<String> = emptyList()
 ) {
     val lineTotal: Int get() = (unitPrice + addOnTotal) * quantity
 }
@@ -465,4 +503,3 @@ data class WalletTransaction(
     val referenceId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
-

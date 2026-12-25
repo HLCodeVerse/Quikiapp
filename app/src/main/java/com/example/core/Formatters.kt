@@ -103,7 +103,7 @@ data class PinRegionInfo(
 
 fun inferRegionFromPin(rawPin: String): PinRegionInfo? {
     val pin = rawPin.filter { it.isDigit() }
-    if (pin.length < 3) return null
+    if (pin.length < 2) return null
     val p3 = pin.take(3)
     val p2 = pin.take(2)
     return when {
@@ -112,14 +112,61 @@ fun inferRegionFromPin(rawPin: String): PinRegionInfo? {
         p3 == "753" -> PinRegionInfo("Cuttack", "Odisha", listOf("cuttack", "odisha"))
         p2 in listOf("75", "76", "77") -> PinRegionInfo("Bhubaneswar", "Odisha", listOf("odisha", "bhubaneswar", "cuttack", "ganjam", "rourkela", "sambalpur", "puri", "balasore", "berhampur"))
         p3 in listOf("560", "561", "562") -> PinRegionInfo("Bengaluru", "Karnataka", listOf("bengaluru", "bangalore", "karnataka"))
+        p2 in listOf("56", "57", "58", "59") -> PinRegionInfo("Bengaluru", "Karnataka", emptyList())
         p3 in listOf("380", "382") -> PinRegionInfo("Ahmedabad", "Gujarat", listOf("ahmedabad", "gandhinagar", "gujarat"))
+        p2 in listOf("36", "37", "38", "39") -> PinRegionInfo("Ahmedabad", "Gujarat", emptyList())
         p3 in listOf("400", "401") -> PinRegionInfo("Mumbai", "Maharashtra", listOf("mumbai", "thane", "navi mumbai", "maharashtra"))
         p3 in listOf("411", "412") -> PinRegionInfo("Pune", "Maharashtra", listOf("pune", "pimpri", "maharashtra"))
+        p3 == "403" -> PinRegionInfo("Panaji", "Goa", emptyList())
+        p2 in listOf("40", "41", "42", "43", "44") -> PinRegionInfo("Mumbai", "Maharashtra", emptyList())
         p3 == "110" -> PinRegionInfo("New Delhi", "Delhi", listOf("delhi", "new delhi"))
+        p2 == "11" -> PinRegionInfo("New Delhi", "Delhi", emptyList())
+        p2 in listOf("12", "13") -> PinRegionInfo("Gurugram", "Haryana", emptyList())
+        p3 == "160" -> PinRegionInfo("Chandigarh", "Chandigarh", emptyList())
+        p2 in listOf("14", "15", "16") -> PinRegionInfo("Ludhiana", "Punjab", emptyList())
+        p2 == "17" -> PinRegionInfo("Shimla", "Himachal Pradesh", emptyList())
+        p2 in listOf("18", "19") -> PinRegionInfo("Srinagar", "Jammu and Kashmir", emptyList())
+        p3 in listOf("248", "249", "263") -> PinRegionInfo("Dehradun", "Uttarakhand", emptyList())
+        p2 in listOf("20", "21", "22", "23", "24", "25", "26", "27", "28") -> PinRegionInfo("Lucknow", "Uttar Pradesh", emptyList())
+        p2 in listOf("30", "31", "32", "33", "34") -> PinRegionInfo("Jaipur", "Rajasthan", emptyList())
+        p2 in listOf("45", "46", "47", "48") -> PinRegionInfo("Bhopal", "Madhya Pradesh", emptyList())
+        p2 == "49" -> PinRegionInfo("Raipur", "Chhattisgarh", emptyList())
         p3 == "500" -> PinRegionInfo("Hyderabad", "Telangana", listOf("hyderabad", "secunderabad", "telangana"))
+        p2 == "50" -> PinRegionInfo("Hyderabad", "Telangana", emptyList())
+        p2 in listOf("51", "52", "53") -> PinRegionInfo("Visakhapatnam", "Andhra Pradesh", emptyList())
         p3 == "600" -> PinRegionInfo("Chennai", "Tamil Nadu", listOf("chennai", "madras", "tamil nadu"))
+        p2 in listOf("60", "61", "62", "63", "64") -> PinRegionInfo("Chennai", "Tamil Nadu", emptyList())
+        p2 in listOf("67", "68", "69") -> PinRegionInfo("Kochi", "Kerala", emptyList())
         p3 == "700" -> PinRegionInfo("Kolkata", "West Bengal", listOf("kolkata", "calcutta", "howrah", "west bengal"))
+        p3 == "737" -> PinRegionInfo("Gangtok", "Sikkim", emptyList())
+        p2 in listOf("70", "71", "72", "73", "74") -> PinRegionInfo("Kolkata", "West Bengal", emptyList())
+        p2 == "78" -> PinRegionInfo("Guwahati", "Assam", emptyList())
+        p2 == "79" -> PinRegionInfo("Shillong", "Meghalaya", emptyList())
+        p2 in listOf("80", "84", "85") -> PinRegionInfo("Patna", "Bihar", emptyList())
+        p2 in listOf("81", "82", "83") -> PinRegionInfo("Ranchi", "Jharkhand", emptyList())
         else -> null
+    }
+}
+
+fun inferStateFromCityOrPin(city: String, pin: String): String {
+    inferRegionFromPin(pin)?.state?.takeIf { it.isNotBlank() }?.let { return it }
+    val c = city.trim().lowercase(Locale.US)
+    return when {
+        c.contains("bengaluru") || c.contains("bangalore") || c.contains("mysuru") -> "Karnataka"
+        c.contains("berhampur") || c.contains("brahmapur") || c.contains("bhubaneswar") || c.contains("cuttack") || c.contains("ganjam") || c.contains("odisha") -> "Odisha"
+        c.contains("mumbai") || c.contains("pune") || c.contains("nagpur") || c.contains("thane") -> "Maharashtra"
+        c.contains("delhi") -> "Delhi"
+        c.contains("hyderabad") || c.contains("secunderabad") -> "Telangana"
+        c.contains("chennai") || c.contains("coimbatore") || c.contains("madurai") -> "Tamil Nadu"
+        c.contains("kolkata") || c.contains("howrah") -> "West Bengal"
+        c.contains("ahmedabad") || c.contains("surat") || c.contains("vadodara") -> "Gujarat"
+        c.contains("jaipur") || c.contains("udaipur") -> "Rajasthan"
+        c.contains("kochi") || c.contains("thiruvananthapuram") -> "Kerala"
+        c.contains("lucknow") || c.contains("noida") || c.contains("kanpur") -> "Uttar Pradesh"
+        c.contains("gurugram") || c.contains("gurgaon") || c.contains("faridabad") -> "Haryana"
+        c.contains("patna") -> "Bihar"
+        c.contains("bhopal") || c.contains("indore") -> "Madhya Pradesh"
+        else -> "India"
     }
 }
 
@@ -129,10 +176,11 @@ fun inferRegionFromPin(rawPin: String): PinRegionInfo? {
  */
 fun validateCityForPin(city: String, pin: String): String? {
     val cleanPin = pin.filter { it.isDigit() }
-    if (cleanPin.length != 6) return "Enter a valid 6-digit PIN code."
+    if (cleanPin.length != 6 || cleanPin.startsWith('0')) return "Enter a valid 6-digit PIN code."
     val cleanCity = city.trim()
-    if (cleanCity.isBlank()) return "Enter your city or town."
+    if (cleanCity.length < 2) return "Enter your city or town."
     val info = inferRegionFromPin(cleanPin) ?: return null
+    if (info.validCityKeywords.isEmpty()) return null
     val cityLower = cleanCity.lowercase(Locale.US)
     val matches = info.validCityKeywords.any { cityLower.contains(it) }
     return if (matches) {
@@ -141,4 +189,3 @@ fun validateCityForPin(city: String, pin: String): String? {
         "PIN $cleanPin belongs to ${info.suggestedCity}, ${info.state} — not $cleanCity."
     }
 }
-

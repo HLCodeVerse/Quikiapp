@@ -2,6 +2,9 @@ package com.example.core
 
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class QuickiMessagingService : FirebaseMessagingService() {
 
@@ -9,6 +12,11 @@ class QuickiMessagingService : FirebaseMessagingService() {
     override fun onNewToken(token: String) {
         QuickiNotificationHelper.ensureChannels(applicationContext)
         QuickiNotificationHelper.subscribeToUpdatesTopic()
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching {
+                QuickiPrefsDataStore(applicationContext).setFcmToken(token)
+            }
+        }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {

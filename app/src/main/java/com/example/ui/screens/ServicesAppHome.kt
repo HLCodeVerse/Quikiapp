@@ -71,6 +71,7 @@ import com.example.ui.theme.ServicesTint
 @Composable
 fun ServicesAppHome(
     providersState: UiState<List<ServiceProvider>>,
+    servicePackages: List<ServicePackage> = emptyList(),
     demoMode: Boolean,
     isSeeding: Boolean,
     onOpenSearch: () -> Unit,
@@ -85,8 +86,12 @@ fun ServicesAppHome(
     val proCountByType = remember(providers) {
         providers.groupBy { it.serviceType }.mapValues { it.value.size }
     }
-    val topPackages = remember {
-        ServiceType.entries.flatMap { QuickiSeedData.packagesForService(it).take(2) }
+    val topPackages = remember(servicePackages) {
+        ServiceType.entries.flatMap { type ->
+            servicePackages.filter { it.serviceType == type }
+                .ifEmpty { QuickiSeedData.packagesForService(type) }
+                .take(2)
+        }
     }
     val avgRating = remember(providers) {
         if (providers.isEmpty()) 4.8 else providers.sumOf { it.rating } / providers.size
@@ -243,7 +248,10 @@ fun ServicesAppHome(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         rowTypes.forEach { type ->
-                            val pkgs = QuickiSeedData.packagesForService(type)
+                            val pkgs = remember(type, servicePackages) {
+                                servicePackages.filter { it.serviceType == type }
+                                    .ifEmpty { QuickiSeedData.packagesForService(type) }
+                            }
                             val minPrice = pkgs.minOfOrNull { it.price } ?: 199
                             val prosCount = proCountByType[type.name] ?: 0
                             Column(

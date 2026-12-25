@@ -11,6 +11,8 @@ import org.json.JSONObject
 data class RazorpayPaymentResult(
     val success: Boolean,
     val paymentId: String? = null,
+    val orderId: String? = null,
+    val signature: String? = null,
     val errorMessage: String? = null
 )
 
@@ -29,19 +31,23 @@ object RazorpayCoordinator {
         customerName: String,
         customerEmail: String,
         customerPhone: String,
-        description: String
+        description: String,
+        keyIdOverride: String? = null,
+        razorpayOrderId: String? = null,
+        amountPaiseOverride: Long? = null
     ) {
-        val keyId = BuildConfig.RAZORPAY_KEY_ID.trim()
+        val keyId = keyIdOverride?.trim()?.takeIf { it.isNotBlank() }
+            ?: BuildConfig.RAZORPAY_KEY_ID.trim()
         if (keyId.isBlank() || keyId == "YOUR_RAZORPAY_KEY_ID") {
             _results.tryEmit(
                 RazorpayPaymentResult(
                     success = false,
-                    errorMessage = "Razorpay Key ID is missing. Add RAZORPAY_KEY_ID in AI Studio Secrets or choose Pay on Delivery."
+                    errorMessage = "Razorpay Key ID is missing. Configure RAZORPAY_KEY_ID on backend/Secrets or choose another payment method."
                 )
             )
             return
         }
-        val paise = (amountRupees.coerceAtLeast(1)) * 100
+        val paise = amountPaiseOverride?.takeIf { it > 0L } ?: ((amountRupees.coerceAtLeast(1)) * 100L)
         try {
             Checkout.preload(activity.applicationContext)
             val checkout = Checkout().apply {
@@ -52,6 +58,9 @@ object RazorpayCoordinator {
                 put("description", description.take(120))
                 put("currency", "INR")
                 put("amount", paise)
+                if (!razorpayOrderId.isNullOrBlank()) {
+                    put("order_id", razorpayOrderId)
+                }
                 put("theme", JSONObject().put("color", "#FF7A0F"))
                 val prefill = JSONObject()
                 if (customerName.isNotBlank()) prefill.put("name", customerName)
@@ -71,11 +80,17 @@ object RazorpayCoordinator {
         }
     }
 
-    fun emitSuccess(paymentId: String?) {
+    fun emitSuccess(
+        paymentId: String?,
+        orderId: String? = null,
+        signature: String? = null
+    ) {
         _results.tryEmit(
             RazorpayPaymentResult(
                 success = true,
-                paymentId = paymentId?.takeIf { it.isNotBlank() } ?: "pay_rzp_${System.currentTimeMillis()}"
+                paymentId = paymentId?.takeIf { it.isNotBlank() } ?: "pay_rzp_${System.currentTimeMillis()}",
+                orderId = orderId?.takeIf { it.isNotBlank() },
+                signature = signature?.takeIf { it.isNotBlank() }
             )
         )
     }

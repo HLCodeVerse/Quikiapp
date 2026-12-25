@@ -92,13 +92,14 @@ private enum class WalletTopUpMethod(val code: String, val title: String, val su
 fun WalletScreen(
     profile: UserProfile?,
     transactionsState: UiState<List<WalletTransaction>>,
+    isApiMode: Boolean = false,
     onBack: () -> Unit,
     onTopUpWallet: (amount: Long, paymentMethod: String, useRazorpay: Boolean, onDone: () -> Unit) -> Unit,
     onRetry: () -> Unit
 ) {
     val accent = LocalQuickiAccent.current
     val balance = profile?.walletBalance ?: 0L
-    val razorpayReady = remember { BuildConfig.RAZORPAY_KEY_ID.isNotBlank() }
+    val razorpayReady = remember(isApiMode) { isApiMode || BuildConfig.RAZORPAY_KEY_ID.isNotBlank() }
     var showAddMoneySheet by remember { mutableStateOf(false) }
     var presetAmount by remember { mutableStateOf("500") }
 
@@ -203,7 +204,7 @@ fun WalletScreen(
                                 color = Color.White,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(46.dp)
+                                    .height(48.dp)
                                     .testTag("wallet_add_money_button")
                             ) {
                                 Row(
@@ -379,7 +380,7 @@ fun WalletScreen(
                 }
             }
 
-            if (!razorpayReady) {
+            if (!isApiMode && !razorpayReady) {
                 item {
                     Surface(
                         color = FoodTint,
@@ -403,6 +404,7 @@ fun WalletScreen(
     if (showAddMoneySheet) {
         AddMoneyBottomSheet(
             initialAmount = presetAmount,
+            isApiMode = isApiMode,
             razorpayReady = razorpayReady,
             onDismiss = { showAddMoneySheet = false },
             onConfirm = { amount, method ->
@@ -502,6 +504,7 @@ private fun WalletTransactionRow(tx: WalletTransaction) {
 @Composable
 private fun AddMoneyBottomSheet(
     initialAmount: String,
+    isApiMode: Boolean,
     razorpayReady: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (Long, WalletTopUpMethod) -> Unit
@@ -509,11 +512,11 @@ private fun AddMoneyBottomSheet(
     val accent = LocalQuickiAccent.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var amountText by remember { mutableStateOf(initialAmount) }
-    var selectedMethod by remember {
-        mutableStateOf(if (razorpayReady) WalletTopUpMethod.RAZORPAY else WalletTopUpMethod.TEST_PAY)
+    var selectedMethod by remember(isApiMode, razorpayReady) {
+        mutableStateOf(if (isApiMode || razorpayReady) WalletTopUpMethod.RAZORPAY else WalletTopUpMethod.TEST_PAY)
     }
     val parsedAmount = amountText.toLongOrNull() ?: 0L
-    val isValid = parsedAmount in 1L..50_000L
+    val isValid = parsedAmount in 10L..10_000L
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -537,7 +540,7 @@ private fun AddMoneyBottomSheet(
             OutlinedTextField(
                 value = amountText,
                 onValueChange = { amountText = it.filter(Char::isDigit).take(5) },
-                label = { Text("Enter amount (₹1 – ₹50,000)") },
+                label = { Text("Enter amount (₹10 – ₹10,000)") },
                 prefix = { Text("₹ ", fontWeight = FontWeight.Bold) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -566,9 +569,12 @@ private fun AddMoneyBottomSheet(
                 }
             }
 
-            val methods = remember(razorpayReady) {
-                if (razorpayReady) WalletTopUpMethod.entries
-                else listOf(WalletTopUpMethod.TEST_PAY)
+            val methods = remember(isApiMode, razorpayReady) {
+                when {
+                    isApiMode -> listOf(WalletTopUpMethod.RAZORPAY)
+                    razorpayReady -> WalletTopUpMethod.entries
+                    else -> listOf(WalletTopUpMethod.TEST_PAY)
+                }
             }
             Text(
                 text = "Payment Source",

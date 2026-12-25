@@ -25,6 +25,7 @@ android {
     versionCode = propVersionCode ?: 1
     versionName = propVersionName ?: "1.0"
     buildConfigField("String", "GITHUB_REPO", "\"$propGithubRepo\"")
+    buildConfigField("String", "API_BASE_URL", "\"https://qback-ft4k.onrender.com\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -132,9 +133,9 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
-  // implementation(libs.logging.interceptor)
+  implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
-  // implementation(libs.okhttp)
+  implementation(libs.okhttp)
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

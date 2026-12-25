@@ -527,23 +527,33 @@ fun OrderTrackingScreen(
             contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Live open-source map with orange active route, pins, and moving rider
+            // 1. Live open-source map with active route, pins, and moving rider
             item(key = "track_map") {
+                val resolvedRiderName = order.riderName?.takeIf { it.isNotBlank() } ?: "Quiki Delivery Partner"
                 LiveTrackingMapCard(
                     seedKey = "${order.storeId}_${order.id}",
                     originLabel = order.storeName,
                     destinationLabel = order.addressText.substringBefore(",").ifBlank { "Home" },
-                    riderTitle = if (status == OrderStatus.PICKED_UP) "Quiki Delivery Partner" else order.storeName,
+                    riderTitle = if (status == OrderStatus.PICKED_UP) resolvedRiderName else order.storeName,
                     progress = mapProgress,
                     etaLabel = etaBadgeText,
                     isCompleted = status == OrderStatus.DELIVERED,
                     isCancelled = status == OrderStatus.CANCELLED,
-                    accentColor = accent.primary
+                    accentColor = accent.primary,
+                    isOutForDelivery = status == OrderStatus.PICKED_UP,
+                    originLat = order.pickupLat,
+                    originLng = order.pickupLng,
+                    destLat = order.dropLat,
+                    destLng = order.dropLng,
+                    liveRiderLat = order.riderLat,
+                    liveRiderLng = order.riderLng
                 )
             }
 
             // 2. Rider Card with avatar, online status dot, and Call button
             item(key = "track_rider_card") {
+                val resolvedRiderName = order.riderName?.takeIf { it.isNotBlank() } ?: "Quiki Delivery Partner"
+                val riderPhone = order.riderPhone?.trim().orEmpty()
                 Surface(
                     shape = RoundedCornerShape(QuickiRadius.card),
                     color = Color.White,
@@ -579,7 +589,7 @@ fun OrderTrackingScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Quiki Delivery Partner",
+                                text = resolvedRiderName,
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = accent.textPrimary
                             )
@@ -601,31 +611,33 @@ fun OrderTrackingScreen(
                                 )
                             }
                         }
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .clickable {
-                                    runCatching {
-                                        val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:+911800123456"))
-                                        context.startActivity(dial)
+                        if (riderPhone.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        runCatching {
+                                            val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$riderPhone"))
+                                            context.startActivity(dial)
+                                        }
                                     }
-                                }
-                                .testTag("track_call_rider"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = accent.surfaceSoft,
-                                modifier = Modifier.size(42.dp)
+                                    .testTag("track_call_rider"),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Call,
-                                        contentDescription = "Call rider",
-                                        tint = accent.textPrimary,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = accent.surfaceSoft,
+                                    modifier = Modifier.size(42.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Call,
+                                            contentDescription = "Call rider",
+                                            tint = accent.textPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -912,7 +924,14 @@ fun BookingTrackingScreen(
                     etaLabel = bookingEtaBadge,
                     isCompleted = status == BookingStatus.COMPLETED,
                     isCancelled = status == BookingStatus.CANCELLED,
-                    accentColor = GroceryPrimary
+                    accentColor = GroceryPrimary,
+                    isOutForDelivery = status == BookingStatus.IN_PROGRESS,
+                    originLat = booking.providerLat,
+                    originLng = booking.providerLng,
+                    destLat = booking.dropLat,
+                    destLng = booking.dropLng,
+                    liveRiderLat = booking.providerLat,
+                    liveRiderLng = booking.providerLng
                 )
             }
             item {

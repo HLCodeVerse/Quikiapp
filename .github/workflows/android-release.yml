@@ -36,6 +36,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 21
         uses: actions/setup-java@v4
@@ -87,6 +89,8 @@ jobs:
 
       - name: Compute unique version & release tag
         id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           BASE_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | grep -oE '[0-9]+' || echo "1")
@@ -98,18 +102,38 @@ jobs:
             BASE_NAME="1.0"
           fi
 
-          # Increment versionCode on every workflow run so each push creates a new release
-          # and Android allows installing the update over previous APKs.
+          git fetch --tags --quiet || true
+          MAX_TAG_CODE=0
+          while IFS= read -r tag; do
+            if [[ "$tag" =~ -b([0-9]+)$ ]]; then
+              C="${BASH_REMATCH[1]}"
+              if (( C > MAX_TAG_CODE )); then MAX_TAG_CODE="$C"; fi
+            elif [[ "$tag" =~ ^v?[0-9]+\.[0-9]+\.([0-9]+)$ ]]; then
+              C=$(( BASE_CODE + BASH_REMATCH[1] ))
+              if (( C > MAX_TAG_CODE )); then MAX_TAG_CODE="$C"; fi
+            fi
+          done < <(git tag -l)
+
+          # Increment versionCode monotonically above both run number and prior release tags
+          # so Android always allows installing updates in-place over previous APKs.
           RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
-          VERSION_CODE=$(( BASE_CODE + RUN_NUM ))
-          VERSION_NAME="${BASE_NAME}.${RUN_NUM}"
+          CANDIDATE_CODE=$(( BASE_CODE + RUN_NUM ))
+          MIN_NEXT_CODE=$(( MAX_TAG_CODE + 1 ))
+          if (( CANDIDATE_CODE < MIN_NEXT_CODE )); then
+            VERSION_CODE="$MIN_NEXT_CODE"
+          else
+            VERSION_CODE="$CANDIDATE_CODE"
+          fi
+          VERSION_SUFFIX=$(( VERSION_CODE - BASE_CODE ))
+          if (( VERSION_SUFFIX < 1 )); then VERSION_SUFFIX="$RUN_NUM"; fi
+          VERSION_NAME="${BASE_NAME}.${VERSION_SUFFIX}"
           TAG_NAME="v${VERSION_NAME}"
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             TAG_NAME="${{ github.ref_name }}"
             CLEAN_TAG="${TAG_NAME#v}"
             VERSION_NAME="${CLEAN_TAG}"
           fi
-          APK_NAME="Quicki-${TAG_NAME}-b${VERSION_CODE}.apk"
+          APK_NAME="Quiki-${TAG_NAME}-b${VERSION_CODE}.apk"
           echo "Auto-versioned build: ${VERSION_NAME} (versionCode=${VERSION_CODE}), tag=${TAG_NAME}"
           echo "code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "name=${VERSION_NAME}" >> "$GITHUB_OUTPUT"
@@ -125,30 +149,32 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "${KEYSTORE_BASE64:-}" && -n "${STORE_PASSWORD:-}" && -n "${KEY_PASSWORD:-}" ]]; then
-            echo "Using custom upload keystore from GitHub Secrets for signed release build."
+            echo "Using persistent upload keystore from GitHub Secrets for signed release build."
             printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${GITHUB_WORKSPACE}/my-upload-key.jks"
             if [[ ! -s "${GITHUB_WORKSPACE}/my-upload-key.jks" ]]; then
               echo "::error::Decoded upload keystore is empty. Verify KEYSTORE_BASE64 secret."
               exit 1
             fi
+            CERT_FP=$(keytool -list -v -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" -storepass "$STORE_PASSWORD" -alias upload 2>/dev/null | grep -E "SHA1:|SHA256:" | head -n2 || true)
+            echo "Release Keystore Fingerprint: $CERT_FP"
             echo "build_task=assembleRelease" >> "$GITHUB_OUTPUT"
             echo "apk_path=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
-            echo "build_variant=release (upload key)" >> "$GITHUB_OUTPUT"
-          else
-            echo "::notice::KEYSTORE_BASE64, STORE_PASSWORD, or KEY_PASSWORD not set. Using the project's Firebase-registered debug keystore so updates install seamlessly with working Google Sign-In."
-            if [[ -f "debug.keystore.base64" ]]; then
-              tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
-            else
-              echo "::warning::debug.keystore.base64 not found; generating a temporary debug keystore."
-              keytool -genkeypair -v \
-                -keystore "${GITHUB_WORKSPACE}/debug.keystore" \
-                -storepass android -alias androiddebugkey -keypass android \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=Android Debug,O=Android,C=US"
+            echo "build_variant=release (persistent upload key)" >> "$GITHUB_OUTPUT"
+          elif [[ -f "debug.keystore.base64" ]]; then
+            echo "Using committed debug.keystore.base64 so GitHub releases share the exact same certificate as local/AI Studio APKs."
+            tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
+            if [[ ! -s "${GITHUB_WORKSPACE}/debug.keystore" ]]; then
+              echo "::error::Decoded debug.keystore is empty. Verify debug.keystore.base64."
+              exit 1
             fi
+            CERT_FP=$(keytool -list -v -keystore "${GITHUB_WORKSPACE}/debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null | grep -E "SHA1:|SHA256:" | head -n2 || true)
+            echo "Debug Keystore Fingerprint: $CERT_FP"
             echo "build_task=assembleDebug" >> "$GITHUB_OUTPUT"
             echo "apk_path=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
-            echo "build_variant=debug-signed (Firebase SHA-1)" >> "$GITHUB_OUTPUT"
+            echo "build_variant=debug-signed (persistent project keystore)" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Neither KEYSTORE_BASE64 secrets nor debug.keystore.base64 exist! Generating a random keystore would break in-app updates with 'App not installed'. Commit debug.keystore.base64 or add KEYSTORE_BASE64."
+            exit 1
           fi
 
       - name: Restore & validate google-services.json
@@ -259,6 +285,10 @@ jobs:
           mkdir -p dist
           cp "$APK_PATH" "dist/${{ steps.version.outputs.apk_name }}"
           ls -lh dist/
+          APKSIGNER_BIN=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name "apksigner" -type f 2>/dev/null | sort -V | tail -n1 || true)
+          if [[ -n "$APKSIGNER_BIN" ]]; then
+            "$APKSIGNER_BIN" verify --print-certs "dist/${{ steps.version.outputs.apk_name }}" || true
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

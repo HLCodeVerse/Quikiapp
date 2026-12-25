@@ -710,19 +710,22 @@ fun CategoryThumbnailImage(
     imageKey: String?,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 14.dp
+    cornerRadius: Dp = 14.dp,
+    imageUrl: String? = null
 ) {
     val accent = LocalQuickiAccent.current
     val photoRes = photoDrawableForKey(imageKey)
+    val hasRemote = !imageUrl.isNullOrBlank()
     Surface(
         shape = RoundedCornerShape(cornerRadius),
         color = accent.tint,
         border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.16f)),
         modifier = modifier
     ) {
-        if (photoRes != null) {
+        if (hasRemote || photoRes != null) {
             QuickiShowcaseImage(
-                drawableRes = photoRes,
+                drawableRes = photoRes ?: R.drawable.img_food_showcase,
+                imageUrl = imageUrl,
                 contentDescription = contentDescription,
                 modifier = Modifier.fillMaxSize()
             )
@@ -744,7 +747,8 @@ fun QuickiShowcaseImage(
     drawableRes: Int,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    contentScale: ContentScale = ContentScale.Crop
+    contentScale: ContentScale = ContentScale.Crop,
+    imageUrl: String? = null
 ) {
     if (LocalInspectionMode.current) {
         Box(
@@ -755,9 +759,12 @@ fun QuickiShowcaseImage(
         }
     } else {
         val context = LocalContext.current
-        val request = remember(drawableRes) {
+        val modelData: Any = imageUrl?.takeIf { it.isNotBlank() } ?: drawableRes
+        val request = remember(modelData, drawableRes) {
             ImageRequest.Builder(context)
-                .data(drawableRes)
+                .data(modelData)
+                .fallback(drawableRes)
+                .error(drawableRes)
                 .crossfade(false)
                 .allowHardware(true)
                 .precision(Precision.INEXACT)
@@ -781,11 +788,13 @@ fun StoreVisualTile(
     modifier: Modifier = Modifier,
     iconSize: Dp = 30.dp,
     cornerRadius: Dp = 12.dp,
-    usePhotoBackdrop: Boolean = true
+    usePhotoBackdrop: Boolean = true,
+    imageUrl: String? = null
 ) {
     val fallback = LocalQuickiAccent.current.primary
     val base = remember(accentHex, fallback) { parseHexColor(accentHex, fallback) }
     val photoRes = remember(imageKey, usePhotoBackdrop) { if (usePhotoBackdrop) photoDrawableForKey(imageKey) else null }
+    val hasRemote = usePhotoBackdrop && !imageUrl.isNullOrBlank()
     val baseBrush = remember(base) {
         Brush.linearGradient(colors = listOf(base.copy(alpha = 0.9f), base.copy(alpha = 0.62f)))
     }
@@ -798,9 +807,10 @@ fun StoreVisualTile(
             .background(baseBrush),
         contentAlignment = Alignment.Center
     ) {
-        if (photoRes != null) {
+        if (hasRemote || photoRes != null) {
             QuickiShowcaseImage(
-                drawableRes = photoRes,
+                drawableRes = photoRes ?: R.drawable.img_food_showcase,
+                imageUrl = imageUrl,
                 contentDescription = imageKey ?: "Quiki showcase",
                 modifier = Modifier.fillMaxSize()
             )
@@ -842,7 +852,8 @@ fun QuickiBannerImageCard(
     subtitle: String,
     ctaLabel: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    imageUrl: String? = null
 ) {
     Box(
         modifier = modifier
@@ -854,6 +865,7 @@ fun QuickiBannerImageCard(
     ) {
         QuickiShowcaseImage(
             drawableRes = bannerDrawableRes(imageKey),
+            imageUrl = imageUrl,
             contentDescription = title,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()

@@ -226,6 +226,7 @@ fun CatalogItemRowCard(
                 Box(modifier = Modifier.size(76.dp)) {
                     StoreVisualTile(
                         imageKey = item.imageKey ?: store?.imageKey ?: "food_curry",
+                        imageUrl = item.imageUrl ?: store?.imageUrl,
                         accentHex = store?.accentHex ?: if (item.veg) "#0B7A43" else "#D93A24",
                         iconSize = 26.dp,
                         cornerRadius = 12.dp,
@@ -1093,12 +1094,16 @@ fun CatalogModeScreen(
 fun ServicePackagesScreen(
     serviceType: ServiceType,
     providersState: UiState<List<ServiceProvider>>,
+    servicePackages: List<ServicePackage> = QuickiSeedData.servicePackages,
     onBack: () -> Unit,
     onSelectProvider: (ServiceProvider, ServicePackage?) -> Unit,
     onViewAllPros: () -> Unit
 ) {
     val accent = LocalQuickiAccent.current
-    val packages = remember(serviceType) { QuickiSeedData.packagesForService(serviceType) }
+    val packages = remember(serviceType, servicePackages) {
+        servicePackages.filter { it.serviceType == serviceType }
+            .ifEmpty { QuickiSeedData.packagesForService(serviceType) }
+    }
     val tags = remember(packages) { listOf("All") + packages.map { it.categoryTag }.distinct() }
     var selectedTag by remember(serviceType) { mutableStateOf("All") }
     val pros = (providersState as? UiState.Success)?.data.orEmpty()

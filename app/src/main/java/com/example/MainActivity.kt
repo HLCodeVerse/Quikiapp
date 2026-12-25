@@ -88,7 +88,11 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
     }
 
     override fun onPaymentSuccess(razorpayPaymentId: String?, paymentData: PaymentData?) {
-        RazorpayCoordinator.emitSuccess(razorpayPaymentId ?: paymentData?.paymentId)
+        RazorpayCoordinator.emitSuccess(
+            paymentId = razorpayPaymentId ?: paymentData?.paymentId,
+            orderId = paymentData?.orderId,
+            signature = paymentData?.signature
+        )
     }
 
     override fun onPaymentError(code: Int, response: String?, paymentData: PaymentData?) {

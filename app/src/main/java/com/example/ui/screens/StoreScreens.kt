@@ -203,9 +203,10 @@ fun RestaurantMenuScreen(
                             .height(236.dp)
                             .background(Color(0xFF1F1B18))
                     ) {
-                        if (coverPhoto != null) {
+                        if (!store.imageUrl.isNullOrBlank() || coverPhoto != null) {
                             QuickiShowcaseImage(
-                                drawableRes = coverPhoto,
+                                drawableRes = coverPhoto ?: com.example.R.drawable.img_food_showcase,
+                                imageUrl = store.imageUrl,
                                 contentDescription = store.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
@@ -571,6 +572,7 @@ fun RestaurantMenuScreen(
                                             price = dish.price,
                                             veg = dish.veg,
                                             imageKey = dish.imageKey ?: "food_curry",
+                                            imageUrl = dish.imageUrl ?: store.imageUrl,
                                             quantity = qtyInCart,
                                             description = dish.description,
                                             inStock = dish.stock > 0L,
@@ -1176,6 +1178,7 @@ fun GroceryStoreScreen(
                                             Box(modifier = Modifier.fillMaxWidth().height(84.dp)) {
                                                 StoreVisualTile(
                                                     imageKey = prod.imageKey ?: "groc_veg",
+                                                    imageUrl = prod.imageUrl ?: store.imageUrl,
                                                     accentHex = "#0B7A43",
                                                     iconSize = 30.dp,
                                                     cornerRadius = 12.dp,
@@ -1317,9 +1320,10 @@ fun ItemDetailAndAddOnSheet(
                         .height(254.dp)
                         .background(Color(0xFF1A1614))
                 ) {
-                    if (heroPhoto != null) {
+                    if (!item.imageUrl.isNullOrBlank() || heroPhoto != null) {
                         QuickiShowcaseImage(
-                            drawableRes = heroPhoto,
+                            drawableRes = heroPhoto ?: com.example.R.drawable.img_food_showcase,
+                            imageUrl = item.imageUrl,
                             contentDescription = item.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()

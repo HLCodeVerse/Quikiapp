@@ -1,11 +1,17 @@
 package com.example.core
 
+import android.app.Activity
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -14,6 +20,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.Locale
 import kotlin.coroutines.coroutineContext
 
@@ -32,12 +39,39 @@ sealed interface InAppUpdateState {
         val apkFile: File,
         val sizeBytes: Long
     ) : InAppUpdateState
+    data class SignatureMismatch(
+        val apkFile: File,
+        val sizeBytes: Long,
+        val detail: String
+    ) : InAppUpdateState
     data class Error(val message: String) : InAppUpdateState
 }
 
+sealed interface ApkVerificationResult {
+    data class Compatible(
+        val versionCode: Long,
+        val versionName: String
+    ) : ApkVerificationResult
+
+    data class PackageMismatch(val actualPackage: String) : ApkVerificationResult
+
+    data class VersionDowngrade(
+        val apkVersionCode: Long,
+        val installedVersionCode: Long
+    ) : ApkVerificationResult
+
+    data class SignatureMismatch(
+        val apkCertSha256: String,
+        val installedCertSha256: String
+    ) : ApkVerificationResult
+
+    data class Unreadable(val reason: String) : ApkVerificationResult
+}
+
 /**
- * Downloads release APKs securely inside the app over HTTPS into internal cache
- * (no storage permission needed) and hands them off to Android's package installer.
+ * Downloads release APKs securely inside the app over HTTPS into persistent internal
+ * app storage (no storage permission needed), verifies package compatibility and
+ * signing certificates, and hands them off to Android's package installer.
  */
 object InAppApkUpdater {
     private const val CONNECT_TIMEOUT_MS = 12_000
@@ -67,6 +101,14 @@ object InAppApkUpdater {
         }
     }
 
+    fun buildUninstallIntent(context: Context): Intent {
+        return Intent(Intent.ACTION_DELETE, Uri.parse("package:${context.packageName}")).apply {
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+    }
+
     fun formatFileSize(bytes: Long): String {
         if (bytes <= 0L) return "0 MB"
         val mb = bytes / (1024.0 * 1024.0)
@@ -87,8 +129,11 @@ object InAppApkUpdater {
             val trimmed = rawUrl.trim()
             require(trimmed.startsWith("https://")) { "Update URL must use HTTPS." }
 
-            val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
-            // Remove stale APK files before downloading the new version
+            // Clean any legacy cached APK files alongside persistent filesDir/updates
+            File(context.cacheDir, "updates").listFiles()?.forEach { old ->
+                runCatching { old.delete() }
+            }
+            val updatesDir = File(context.filesDir, "updates").apply { mkdirs() }
             updatesDir.listFiles()?.forEach { old ->
                 runCatching { old.delete() }
             }
@@ -148,19 +193,144 @@ object InAppApkUpdater {
         result
     }
 
-    fun installApk(context: Context, apkFile: File): Boolean {
-        if (!apkFile.exists() || apkFile.length() == 0L) return false
+    fun verifyDownloadedApk(context: Context, apkFile: File): ApkVerificationResult {
+        if (!apkFile.exists() || apkFile.length() == 0L) {
+            return ApkVerificationResult.Unreadable("Downloaded update file is missing.")
+        }
+        if (!looksLikeApkZip(apkFile)) {
+            return ApkVerificationResult.Unreadable("Downloaded file is not a valid Android APK package.")
+        }
+
+        val pm = context.packageManager
+        val flags = signingCertFlags()
+
+        val archiveInfo = runCatching { getArchivePackageInfo(pm, apkFile.absolutePath, flags) }.getOrNull()
+            ?: return ApkVerificationResult.Unreadable("Android could not inspect the downloaded update APK.")
+
+        val actualPackage = archiveInfo.packageName.orEmpty()
+        if (actualPackage != context.packageName) {
+            return ApkVerificationResult.PackageMismatch(actualPackage)
+        }
+
+        val installedInfo = runCatching { getInstalledPackageInfo(pm, context.packageName, flags) }.getOrNull()
+            ?: return ApkVerificationResult.Compatible(
+                versionCode = PackageInfoCompat.getLongVersionCode(archiveInfo),
+                versionName = archiveInfo.versionName.orEmpty()
+            )
+
+        val apkVersionCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
+        val installedVersionCode = PackageInfoCompat.getLongVersionCode(installedInfo)
+        if (apkVersionCode > 0L && installedVersionCode > 0L && apkVersionCode < installedVersionCode) {
+            return ApkVerificationResult.VersionDowngrade(apkVersionCode, installedVersionCode)
+        }
+
+        val apkDigests = extractSigningSha256Digests(archiveInfo)
+        val installedDigests = extractSigningSha256Digests(installedInfo)
+        if (apkDigests.isNotEmpty() && installedDigests.isNotEmpty()) {
+            val sharesSigningCert = apkDigests.any { it in installedDigests }
+            if (!sharesSigningCert) {
+                return ApkVerificationResult.SignatureMismatch(
+                    apkCertSha256 = apkDigests.first(),
+                    installedCertSha256 = installedDigests.first()
+                )
+            }
+        }
+
+        return ApkVerificationResult.Compatible(
+            versionCode = apkVersionCode,
+            versionName = archiveInfo.versionName.orEmpty()
+        )
+    }
+
+    fun buildInstallIntent(context: Context, apkFile: File): Intent? {
+        if (!apkFile.exists() || apkFile.length() == 0L) return null
         return runCatching {
             val authority = "${context.packageName}.fileprovider"
             val apkUri = FileProvider.getUriForFile(context, authority, apkFile)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
+            Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(apkUri, "application/vnd.android.package-archive")
+                clipData = ClipData.newRawUri("Quicki Update APK", apkUri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
+                putExtra(Intent.EXTRA_RETURN_RESULT, true)
+                if (context !is Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
+        }.getOrNull()
+    }
+
+    fun installApk(context: Context, apkFile: File): Boolean {
+        val intent = buildInstallIntent(context, apkFile) ?: return false
+        return runCatching {
             context.startActivity(intent)
             true
         }.getOrDefault(false)
+    }
+
+    private fun signingCertFlags(): Int {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            @Suppress("DEPRECATION")
+            PackageManager.GET_SIGNATURES
+        }
+    }
+
+    private fun getArchivePackageInfo(
+        pm: PackageManager,
+        archiveFilePath: String,
+        flags: Int
+    ): PackageInfo? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageArchiveInfo(
+                archiveFilePath,
+                PackageManager.PackageInfoFlags.of(flags.toLong())
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageArchiveInfo(archiveFilePath, flags)
+        }
+    }
+
+    private fun getInstalledPackageInfo(
+        pm: PackageManager,
+        packageName: String,
+        flags: Int
+    ): PackageInfo {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.getPackageInfo(
+                packageName,
+                PackageManager.PackageInfoFlags.of(flags.toLong())
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(packageName, flags)
+        }
+    }
+
+    internal fun extractSigningSha256Digests(info: PackageInfo): Set<String> {
+        val rawSignatures: Array<Signature> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signingInfo = info.signingInfo
+            val current = signingInfo?.apkContentsSigners
+            val history = signingInfo?.signingCertificateHistory
+            when {
+                current != null && current.isNotEmpty() -> current
+                history != null && history.isNotEmpty() -> history
+                else -> emptyArray()
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures ?: emptyArray()
+        }
+        return rawSignatures.mapNotNull { sig ->
+            runCatching { sha256Hex(sig.toByteArray()) }.getOrNull()
+        }.toSet()
+    }
+
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString(":") { byte -> "%02X".format(Locale.US, byte) }
     }
 
     private fun openFollowingHttpsRedirects(startUrl: String): HttpURLConnection {

@@ -10,14 +10,16 @@ import android.graphics.Path
 import android.graphics.drawable.BitmapDrawable
 import android.location.Location
 import android.location.LocationManager
+import android.os.Build
+import android.view.MotionEvent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,14 +31,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.DeliveryDining
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -81,6 +85,27 @@ import org.osmdroid.views.overlay.Polyline
 import java.io.File
 import java.util.Locale
 import kotlin.math.abs
+
+/**
+ * Custom OSMDroid MapView that disallows parent Compose containers (LazyColumn / scrollables / dialogs)
+ * from intercepting pan & multi-touch pinch-to-zoom gestures.
+ */
+internal class QuikiMapView(context: Context) : MapView(context) {
+    override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
+        when (ev?.actionMasked) {
+            MotionEvent.ACTION_DOWN,
+            MotionEvent.ACTION_POINTER_DOWN,
+            MotionEvent.ACTION_MOVE -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            MotionEvent.ACTION_UP,
+            MotionEvent.ACTION_CANCEL -> {
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+}
 
 /**
  * Free, open-source, zero-API-key raster cartography powered purely by
@@ -153,6 +178,14 @@ internal fun ensureOsmConfig(context: Context) {
         isMapViewHardwareAccelerated = true
     }
 }
+
+/**
+ * Clean customer-facing tracking map:
+ * - No turn-by-turn navigation controls.
+ * - Live rider/pro location & route path automatically appear when out for delivery (`isOutForDelivery`)
+ *   and remain visible until delivered (`isCompleted`) or cancelled (`isCancelled`).
+ * - Full pinch-to-zoom + explicit +/- zoom controls & recenter.
+ */
 @Composable
 fun LiveTrackingMapCard(
     seedKey: String,
@@ -164,45 +197,69 @@ fun LiveTrackingMapCard(
     isCompleted: Boolean,
     isCancelled: Boolean,
     accentColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isOutForDelivery: Boolean = false,
+    originLat: Double? = null,
+    originLng: Double? = null,
+    destLat: Double? = null,
+    destLng: Double? = null,
+    liveRiderLat: Double? = null,
+    liveRiderLng: Double? = null
 ) {
     val context = LocalContext.current
     val accent = LocalQuickiAccent.current
+
+    val showLiveTracking = isOutForDelivery && !isCompleted && !isCancelled
 
     var hasLocationPermission by remember {
         mutableStateOf(QuickiNotificationHelper.hasLocationPermission(context))
     }
     var userGpsPoint by remember { mutableStateOf<GeoPoint?>(null) }
-    var showSteps by remember { mutableStateOf(false) }
     var mapLayer by remember { mutableStateOf(QuickiMapLayer.STREET) }
 
     val fallbackPoints = remember(seedKey) {
         buildDeterministicBengaluruRoute(seedKey)
     }
-    val originPoint = fallbackPoints.first()
-    val destinationPoint = fallbackPoints.last()
-
-    var osrmRoute by remember(seedKey) { mutableStateOf<OsmRouteResult?>(null) }
-    val routePoints = osrmRoute?.points?.takeIf { it.size >= 2 } ?: fallbackPoints
-
-    LaunchedEffect(seedKey, originPoint, destinationPoint) {
-        val fetched = OsmRoutingService.fetchDrivingRoute(originPoint, destinationPoint)
-        osrmRoute = fetched
+    val originPoint = remember(originLat, originLng, fallbackPoints) {
+        if (originLat != null && originLng != null) GeoPoint(originLat, originLng) else fallbackPoints.first()
+    }
+    val destinationPoint = remember(destLat, destLng, fallbackPoints) {
+        if (destLat != null && destLng != null) GeoPoint(destLat, destLng) else fallbackPoints.last()
+    }
+    val defaultPath = remember(originPoint, destinationPoint, fallbackPoints) {
+        if (originLat != null && originLng != null && destLat != null && destLng != null) {
+            listOf(originPoint, destinationPoint)
+        } else fallbackPoints
     }
 
-    val riderPoint = remember(routePoints, progress, isCancelled) {
-        if (isCancelled) originPoint else interpolateAlongRoute(routePoints, progress.coerceIn(0f, 1f))
+    var osrmRoute by remember(seedKey, originPoint, destinationPoint) { mutableStateOf<OsmRouteResult?>(null) }
+    val routePoints = osrmRoute?.points?.takeIf { it.size >= 2 } ?: defaultPath
+
+    LaunchedEffect(seedKey, showLiveTracking, originPoint, destinationPoint) {
+        if (showLiveTracking && osrmRoute == null) {
+            osrmRoute = OsmRoutingService.fetchDrivingRoute(originPoint, destinationPoint)
+        }
     }
 
-    var mapViewRef by remember { mutableStateOf<MapView?>(null) }
+    val riderPoint = remember(routePoints, progress, showLiveTracking, liveRiderLat, liveRiderLng, originPoint) {
+        when {
+            !showLiveTracking -> originPoint
+            liveRiderLat != null && liveRiderLng != null -> GeoPoint(liveRiderLat, liveRiderLng)
+            else -> interpolateAlongRoute(routePoints, progress.coerceIn(0f, 1f))
+        }
+    }
 
-    LaunchedEffect(osrmRoute) {
-        val pts = osrmRoute?.points ?: return@LaunchedEffect
+    var mapViewRef by remember { mutableStateOf<QuikiMapView?>(null) }
+    var didInitialFit by remember(seedKey) { mutableStateOf(false) }
+
+    LaunchedEffect(showLiveTracking, osrmRoute) {
         val map = mapViewRef ?: return@LaunchedEffect
-        if (pts.size >= 2) {
+        val fitPoints = if (showLiveTracking) routePoints else listOf(originPoint, destinationPoint)
+        if (!didInitialFit || showLiveTracking) {
+            didInitialFit = true
             runCatching {
-                val box = BoundingBox.fromGeoPoints(pts)
-                map.zoomToBoundingBox(box, true, 84)
+                val box = BoundingBox.fromGeoPoints(fitPoints)
+                map.zoomToBoundingBox(box, true, 92)
             }
         }
     }
@@ -214,10 +271,11 @@ fun LiveTrackingMapCard(
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         hasLocationPermission = granted
         if (granted) {
-            val loc = readLastKnownGeoPoint(context)
-            userGpsPoint = loc
-            if (loc != null) {
-                mapViewRef?.controller?.animateTo(loc, 15.2, 650L)
+            requestCurrentOrLastKnownGeoPoint(context) { loc ->
+                if (loc != null) {
+                    userGpsPoint = loc
+                    mapViewRef?.controller?.animateTo(loc, 15.5, 550L)
+                }
             }
         }
     }
@@ -241,7 +299,7 @@ fun LiveTrackingMapCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(242.dp)
+                    .height(260.dp)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                     .background(Color(0xFFEEF2F6))
             ) {
@@ -255,26 +313,28 @@ fun LiveTrackingMapCard(
                 AndroidView(
                     factory = { ctx ->
                         ensureOsmConfig(ctx)
-                        MapView(ctx).apply {
+                        QuikiMapView(ctx).apply {
                             setTileSource(mapLayer.tileSource())
                             setUseDataConnection(true)
                             setMultiTouchControls(true)
+                            isHorizontalMapRepetitionEnabled = false
+                            isVerticalMapRepetitionEnabled = false
                             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
                             isTilesScaledToDpi = true
-                            minZoomLevel = 11.0
-                            maxZoomLevel = 19.0
+                            minZoomLevel = 4.0
+                            maxZoomLevel = 20.0
 
                             val baseRoute = Polyline(this).apply {
-                                setPoints(routePoints)
+                                setPoints(if (showLiveTracking) routePoints else emptyList())
                                 outlinePaint.color = Color(0xFFB8C2D1).toArgb()
-                                outlinePaint.strokeWidth = 11f
+                                outlinePaint.strokeWidth = 10f
                                 outlinePaint.strokeCap = Paint.Cap.ROUND
                                 outlinePaint.strokeJoin = Paint.Join.ROUND
                             }
                             val activeRoute = Polyline(this).apply {
-                                setPoints(routeSlice(routePoints, progress))
+                                setPoints(if (showLiveTracking) routeSlice(routePoints, progress) else emptyList())
                                 outlinePaint.color = accentColor.toArgb()
-                                outlinePaint.strokeWidth = 13f
+                                outlinePaint.strokeWidth = 12f
                                 outlinePaint.strokeCap = Paint.Cap.ROUND
                                 outlinePaint.strokeJoin = Paint.Join.ROUND
                             }
@@ -300,6 +360,7 @@ fun LiveTrackingMapCard(
                                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                                 title = riderTitle
                                 icon = createRiderPinDrawable(ctx, GroceryPrimary.toArgb())
+                                setVisible(showLiveTracking)
                             }
                             overlays.add(startPin)
                             overlays.add(endPin)
@@ -317,8 +378,10 @@ fun LiveTrackingMapCard(
 
                             post {
                                 runCatching {
-                                    val box = BoundingBox.fromGeoPoints(routePoints)
-                                    zoomToBoundingBox(box, false, 84)
+                                    val box = BoundingBox.fromGeoPoints(
+                                        if (showLiveTracking) routePoints else listOf(originPoint, destinationPoint)
+                                    )
+                                    zoomToBoundingBox(box, false, 92)
                                 }
                             }
                             onResume()
@@ -326,18 +389,34 @@ fun LiveTrackingMapCard(
                         }
                     },
                     update = { map ->
+                        var needsRedraw = false
                         if (map.tileProvider.tileSource.name() != mapLayer.tileSource().name()) {
                             map.setTileSource(mapLayer.tileSource())
+                            needsRedraw = true
                         }
-                        routeOverlayRef.value?.setPoints(routePoints)
-                        activePathOverlayRef.value?.apply {
-                            setPoints(if (isCancelled) emptyList() else routeSlice(routePoints, progress))
-                            outlinePaint.color = accentColor.toArgb()
+                        val desiredBase = if (showLiveTracking) routePoints else emptyList()
+                        routeOverlayRef.value?.let { base ->
+                            if (base.actualPoints != desiredBase) {
+                                base.setPoints(desiredBase)
+                                needsRedraw = true
+                            }
                         }
-                        riderMarkerRef.value?.apply {
-                            position = riderPoint
-                            title = riderTitle
-                            setVisible(!isCancelled)
+                        val desiredActive = if (showLiveTracking) routeSlice(routePoints, progress) else emptyList()
+                        activePathOverlayRef.value?.let { active ->
+                            active.outlinePaint.color = accentColor.toArgb()
+                            if (active.actualPoints != desiredActive) {
+                                active.setPoints(desiredActive)
+                                needsRedraw = true
+                            }
+                        }
+                        riderMarkerRef.value?.let { rider ->
+                            val wasVisible = rider.isEnabled
+                            if (rider.position != riderPoint || wasVisible != showLiveTracking) {
+                                rider.position = riderPoint
+                                rider.title = riderTitle
+                                rider.setVisible(showLiveTracking)
+                                needsRedraw = true
+                            }
                         }
                         val gps = userGpsPoint
                         if (gps != null) {
@@ -351,11 +430,15 @@ fun LiveTrackingMapCard(
                                 }
                                 map.overlays.add(marker)
                                 userGpsMarkerRef.value = marker
-                            } else {
+                                needsRedraw = true
+                            } else if (existing.position != gps) {
                                 existing.position = gps
+                                needsRedraw = true
                             }
                         }
-                        map.invalidate()
+                        if (needsRedraw) {
+                            map.invalidate()
+                        }
                     },
                     modifier = Modifier.fillMaxSize()
                 )
@@ -368,10 +451,10 @@ fun LiveTrackingMapCard(
                     }
                 }
 
-                // Top floating ETA & distance badge
+                // Top-start live status badge
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color(0xFF181A1F).copy(alpha = 0.92f),
+                    color = Color(0xFF181A1F).copy(alpha = 0.90f),
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(10.dp)
@@ -385,12 +468,23 @@ fun LiveTrackingMapCard(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (isCancelled) FoodPrimary else GroceryPrimary)
+                                .background(
+                                    when {
+                                        isCancelled -> FoodPrimary
+                                        showLiveTracking -> Color(0xFF22C55E)
+                                        isCompleted -> GroceryPrimary
+                                        else -> Color(0xFFF59E0B)
+                                    }
+                                )
                         )
-                        val routeBadgeText = osrmRoute?.let { r ->
-                            val km = String.format(Locale.US, "%.1f km", r.distanceKm)
-                            if (isCompleted || isCancelled) etaLabel else "$etaLabel • $km"
-                        } ?: etaLabel
+                        val routeBadgeText = when {
+                            isCompleted -> "Delivered"
+                            isCancelled -> "Cancelled"
+                            showLiveTracking -> osrmRoute?.let { r ->
+                                "Live • $etaLabel · ${String.format(Locale.US, "%.1f km", r.distanceKm)}"
+                            } ?: "Live • $etaLabel"
+                            else -> etaLabel
+                        }
                         Text(
                             text = routeBadgeText,
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
@@ -400,11 +494,11 @@ fun LiveTrackingMapCard(
                     }
                 }
 
-                // Top-end free map layer switcher (Voyager / OSM / Light)
+                // Top-end free map layer switcher (Street / Clean / Detail)
                 Surface(
                     onClick = { mapLayer = mapLayer.next() },
                     shape = RoundedCornerShape(50),
-                    color = Color.White.copy(alpha = 0.95f),
+                    color = Color.White.copy(alpha = 0.96f),
                     shadowElevation = 4.dp,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -429,7 +523,7 @@ fun LiveTrackingMapCard(
                 // Bottom-start OpenStreetMap attribution pill
                 Surface(
                     shape = RoundedCornerShape(4.dp),
-                    color = Color.White.copy(alpha = 0.84f),
+                    color = Color.White.copy(alpha = 0.85f),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(start = 8.dp, bottom = 8.dp)
@@ -442,195 +536,154 @@ fun LiveTrackingMapCard(
                     )
                 }
 
-                // Bottom-end map controls: Navigate, Fit Route & My Location
-                Row(
+                // Bottom-end map controls: Zoom (+ / -), Recenter, and My Location
+                Column(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    FilledTonalButton(
-                        onClick = {
-                            OsmRoutingService.openExternalNavigation(
-                                context = context,
-                                destLat = destinationPoint.latitude,
-                                destLon = destinationPoint.longitude,
-                                label = destinationLabel
-                            )
-                        },
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = accentColor,
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .height(38.dp)
-                            .testTag("map_navigate_external_button")
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.White.copy(alpha = 0.96f),
+                        shadowElevation = 4.dp,
+                        border = BorderStroke(1.dp, accent.divider)
                     ) {
-                        Icon(Icons.Filled.Navigation, contentDescription = "Open external navigation", modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Navigate", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
-                    }
-
-                    FilledTonalButton(
-                        onClick = {
-                            mapViewRef?.let { map ->
-                                runCatching {
-                                    val box = BoundingBox.fromGeoPoints(routePoints)
-                                    map.zoomToBoundingBox(box, true, 84)
-                                }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(40.dp)
+                                    .clickable { mapViewRef?.controller?.zoomIn() }
+                                    .testTag("tracking_map_zoom_in"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "Zoom in", tint = accent.textPrimary, modifier = Modifier.size(20.dp))
                             }
-                        },
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = Color.White.copy(alpha = 0.95f),
-                            contentColor = Color(0xFF181A1F)
-                        ),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .height(38.dp)
-                            .testTag("map_fit_route_button")
-                    ) {
-                        Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Fit delivery route", modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Route", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                            HorizontalDivider(modifier = Modifier.width(28.dp), color = accent.divider)
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(40.dp)
+                                    .clickable { mapViewRef?.controller?.zoomOut() }
+                                    .testTag("tracking_map_zoom_out"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Filled.Remove, contentDescription = "Zoom out", tint = accent.textPrimary, modifier = Modifier.size(20.dp))
+                            }
+                        }
                     }
 
-                    FilledTonalButton(
-                        onClick = {
-                            if (hasLocationPermission) {
-                                val loc = readLastKnownGeoPoint(context) ?: riderPoint
-                                userGpsPoint = readLastKnownGeoPoint(context)
-                                mapViewRef?.controller?.animateTo(loc, 15.5, 650L)
-                            } else {
-                                locationPermissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            onClick = {
+                                mapViewRef?.let { map ->
+                                    val fitPts = if (showLiveTracking) routePoints else listOf(originPoint, destinationPoint)
+                                    runCatching {
+                                        val box = BoundingBox.fromGeoPoints(fitPts)
+                                        map.zoomToBoundingBox(box, true, 92)
+                                    }
+                                }
+                            },
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.96f),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(40.dp)
+                                .testTag("map_fit_route_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Recenter map", tint = Color(0xFF181A1F), modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                if (hasLocationPermission) {
+                                    requestCurrentOrLastKnownGeoPoint(context) { loc ->
+                                        val target = loc ?: if (showLiveTracking) riderPoint else destinationPoint
+                                        if (loc != null) userGpsPoint = loc
+                                        mapViewRef?.controller?.animateTo(target, 15.8, 550L)
+                                    }
+                                } else {
+                                    locationPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
                                     )
+                                }
+                            },
+                            shape = CircleShape,
+                            color = if (hasLocationPermission) accentColor else Color.White.copy(alpha = 0.96f),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(40.dp)
+                                .testTag("map_my_location_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Filled.MyLocation,
+                                    contentDescription = stringResource(R.string.loc_perm_my_location),
+                                    tint = if (hasLocationPermission) Color.White else accentColor,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                        },
-                        shape = RoundedCornerShape(50),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = if (hasLocationPermission) GroceryPrimary else Color.White.copy(alpha = 0.95f),
-                            contentColor = if (hasLocationPermission) Color.White else accentColor
-                        ),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .height(38.dp)
-                            .testTag("map_my_location_button")
-                    ) {
-                        Icon(Icons.Filled.MyLocation, contentDescription = stringResource(R.string.loc_perm_my_location), modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
 
-            // Legend & Turn-by-turn toggle strip
+            // Bottom live-location status bar (no external navigation chrome)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                Surface(
+                    shape = CircleShape,
+                    color = accentColor.copy(alpha = 0.12f),
+                    modifier = Modifier.size(34.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Navigation,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Column {
-                        Text(
-                            text = if (isCompleted) "Arrived at $destinationLabel" else "$originLabel → $destinationLabel",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = accent.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val meta = osrmRoute?.let { r ->
-                            val source = if (r.isFallback) "OSM Offline Route" else "OSRM Road Route"
-                            "$source • ${String.format(Locale.US, "%.1f km", r.distanceKm)} • ~${r.durationMinutes} min drive"
-                        } ?: "OpenStreetMap • Calculating route..."
-                        Text(
-                            text = meta,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = accent.textMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (showLiveTracking) Icons.Filled.DeliveryDining else Icons.Filled.Storefront,
+                            contentDescription = null,
+                            tint = accentColor,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
-
-                if (!osrmRoute?.steps.isNullOrEmpty()) {
-                    Surface(
-                        onClick = { showSteps = !showSteps },
-                        shape = RoundedCornerShape(50),
-                        color = accent.tint,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("map_toggle_steps_button")
-                    ) {
-                        Text(
-                            text = if (showSteps) "Hide" else "Steps",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = accentColor,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-
-            if (showSteps) {
-                val steps = osrmRoute?.steps.orEmpty()
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(accent.surfaceSoft)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Turn-by-Turn Route (${steps.size} steps)",
+                        text = when {
+                            isCompleted -> "Delivered to $destinationLabel"
+                            isCancelled -> "Order cancelled"
+                            showLiveTracking -> "$riderTitle is on the way"
+                            else -> "$originLabel → $destinationLabel"
+                        },
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                        color = accent.textPrimary
+                        color = accent.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    steps.take(6).forEachIndexed { idx, step ->
-                        val distLabel = if (step.distanceMeters >= 1000.0) {
-                            String.format(Locale.US, "%.1f km", step.distanceMeters / 1000.0)
-                        } else {
-                            "${step.distanceMeters.toInt().coerceAtLeast(10)} m"
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "${idx + 1}. ${step.instruction}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = accent.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = distLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = accent.textMuted
-                            )
-                        }
-                    }
+                    Text(
+                        text = when {
+                            isCompleted -> "Order complete · Thank you for ordering with Quiki"
+                            isCancelled -> "Live tracking ended"
+                            showLiveTracking -> "Live location active until delivered · Pinch or tap +/- to zoom"
+                            else -> "Live location will appear once rider picks up your order"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -701,6 +754,39 @@ internal fun readLastKnownGeoPoint(context: Context): GeoPoint? {
         }
         best?.let { GeoPoint(it.latitude, it.longitude) }
     }.getOrNull()
+}
+
+@SuppressLint("MissingPermission")
+internal fun requestCurrentOrLastKnownGeoPoint(
+    context: Context,
+    onResult: (GeoPoint?) -> Unit
+) {
+    if (!QuickiNotificationHelper.hasLocationPermission(context)) {
+        onResult(null)
+        return
+    }
+    val cached = readLastKnownGeoPoint(context)
+    if (cached != null) {
+        onResult(cached)
+        return
+    }
+    val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+    if (lm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val provider = when {
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
+            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+            else -> null
+        }
+        if (provider != null) {
+            runCatching {
+                lm.getCurrentLocation(provider, null, context.mainExecutor) { loc ->
+                    onResult(loc?.let { GeoPoint(it.latitude, it.longitude) })
+                }
+                return
+            }
+        }
+    }
+    onResult(null)
 }
 
 private fun createCircleBadgeDrawable(context: Context, colorArgb: Int, letter: String): BitmapDrawable {

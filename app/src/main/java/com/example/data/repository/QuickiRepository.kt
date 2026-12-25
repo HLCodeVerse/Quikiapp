@@ -27,7 +27,9 @@ import com.example.data.model.Store
 import com.example.data.model.StoreItem
 import com.example.data.model.UserProfile
 import com.example.data.model.WalletTransaction
+import com.example.data.remote.QuickiApiException
 import com.example.data.seed.QuickiSeedData
+import com.example.data.seed.ServicePackage
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -45,10 +47,13 @@ import kotlinx.coroutines.tasks.await
 class QuickiRepository(
     private val firestoreDb: FirebaseFirestore? = null,
     private val auth: FirebaseAuth? = runCatching { Firebase.auth }.getOrNull(),
-    private val localStore: LocalQuickiStore? = null
+    private val localStore: LocalQuickiStore? = null,
+    private val apiStore: ApiQuickiStore? = null
 ) {
+    val isApiMode: Boolean get() = apiStore != null
+
     private val db: FirebaseFirestore
-        get() = requireNotNull(firestoreDb) { "Cloud Firestore unavailable in mobile demo mode." }
+        get() = requireNotNull(firestoreDb) { "Cloud Firestore unavailable in this session." }
     private val estimate = DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
 
     private fun requireUid(): String =
@@ -71,7 +76,7 @@ class QuickiRepository(
     // --- Real-time Streams ---
 
     fun observeConfig(): Flow<AppConfig> =
-        localStore?.observeConfig() ?: db.collection("config").document("app")
+        apiStore?.observeConfig() ?: localStore?.observeConfig() ?: db.collection("config").document("app")
             .snapshots()
             .map { snap ->
                 snap.toObject(AppConfig::class.java, estimate) ?: AppConfig()
@@ -79,42 +84,45 @@ class QuickiRepository(
             .logFirestoreErrors(OperationType.GET, "config/app")
 
     fun observeUserProfile(uid: String): Flow<UserProfile?> =
-        localStore?.observeUserProfile() ?: db.collection("users").document(uid)
+        apiStore?.observeUserProfile() ?: localStore?.observeUserProfile() ?: db.collection("users").document(uid)
             .snapshots()
             .map { snap -> if (snap.exists()) snap.toObject(UserProfile::class.java, estimate) else null }
             .logFirestoreErrors(OperationType.GET, "users/$uid", uid)
 
     fun observeAddresses(uid: String): Flow<List<Address>> =
-        localStore?.observeAddresses() ?: db.collection("users").document(uid).collection("addresses")
+        apiStore?.observeAddresses() ?: localStore?.observeAddresses() ?: db.collection("users").document(uid).collection("addresses")
             .snapshots()
             .map { snap -> snap.toObjects(Address::class.java, estimate) }
             .logFirestoreErrors(OperationType.LIST, "users/$uid/addresses", uid)
 
     fun observeStores(): Flow<List<Store>> =
-        localStore?.observeStores() ?: db.collection("stores")
+        apiStore?.observeStores() ?: localStore?.observeStores() ?: db.collection("stores")
             .whereEqualTo("open", true)
             .snapshots()
             .map { snap -> snap.toObjects(Store::class.java, estimate) }
             .logFirestoreErrors(OperationType.LIST, "stores")
 
     fun observeStoreItems(storeId: String): Flow<List<StoreItem>> =
-        localStore?.observeStoreItems(storeId) ?: db.collection("stores").document(storeId).collection("items")
+        apiStore?.observeStoreItems(storeId) ?: localStore?.observeStoreItems(storeId) ?: db.collection("stores").document(storeId).collection("items")
             .whereEqualTo("storeId", storeId)
             .snapshots()
             .map { snap -> snap.toObjects(StoreItem::class.java, estimate) }
             .logFirestoreErrors(OperationType.LIST, "stores/$storeId/items")
 
-    fun observeLocalAllItems(): Flow<List<StoreItem>>? = localStore?.observeAllStoreItems()
+    fun observeLocalAllItems(): Flow<List<StoreItem>>? =
+        apiStore?.observeAllStoreItems() ?: localStore?.observeAllStoreItems()
+
+    fun observePackages(): Flow<List<ServicePackage>>? = apiStore?.packages
 
     fun observeProviders(): Flow<List<ServiceProvider>> =
-        localStore?.observeProviders() ?: db.collection("providers")
+        apiStore?.observeProviders() ?: localStore?.observeProviders() ?: db.collection("providers")
             .whereEqualTo("verified", true)
             .snapshots()
             .map { snap -> snap.toObjects(ServiceProvider::class.java, estimate) }
             .logFirestoreErrors(OperationType.LIST, "providers")
 
     fun observeBanners(): Flow<List<Banner>> =
-        localStore?.observeBanners() ?: db.collection("banners")
+        apiStore?.observeBanners() ?: localStore?.observeBanners() ?: db.collection("banners")
             .whereEqualTo("active", true)
             .snapshots()
             .map { snap ->
@@ -123,14 +131,14 @@ class QuickiRepository(
             .logFirestoreErrors(OperationType.LIST, "banners")
 
     fun observeCoupons(): Flow<List<Coupon>> =
-        localStore?.observeCoupons() ?: db.collection("coupons")
+        apiStore?.observeCoupons() ?: localStore?.observeCoupons() ?: db.collection("coupons")
             .whereEqualTo("active", true)
             .snapshots()
             .map { snap -> snap.toObjects(Coupon::class.java, estimate) }
             .logFirestoreErrors(OperationType.LIST, "coupons")
 
     fun observeOrders(uid: String): Flow<List<Order>> =
-        localStore?.observeOrders() ?: db.collection("orders")
+        apiStore?.observeOrders() ?: localStore?.observeOrders() ?: db.collection("orders")
             .whereEqualTo("userId", uid)
             .snapshots()
             .map { snap ->
@@ -140,13 +148,13 @@ class QuickiRepository(
             .logFirestoreErrors(OperationType.LIST, "orders", uid)
 
     fun observeOrder(orderId: String): Flow<Order?> =
-        localStore?.observeOrder(orderId) ?: db.collection("orders").document(orderId)
+        apiStore?.observeOrder(orderId) ?: localStore?.observeOrder(orderId) ?: db.collection("orders").document(orderId)
             .snapshots()
             .map { snap -> if (snap.exists()) snap.toObject(Order::class.java, estimate) else null }
             .logFirestoreErrors(OperationType.GET, "orders/$orderId")
 
     fun observeBookings(uid: String): Flow<List<Booking>> =
-        localStore?.observeBookings() ?: db.collection("bookings")
+        apiStore?.observeBookings() ?: localStore?.observeBookings() ?: db.collection("bookings")
             .whereEqualTo("userId", uid)
             .snapshots()
             .map { snap ->
@@ -156,13 +164,13 @@ class QuickiRepository(
             .logFirestoreErrors(OperationType.LIST, "bookings", uid)
 
     fun observeBooking(bookingId: String): Flow<Booking?> =
-        localStore?.observeBooking(bookingId) ?: db.collection("bookings").document(bookingId)
+        apiStore?.observeBooking(bookingId) ?: localStore?.observeBooking(bookingId) ?: db.collection("bookings").document(bookingId)
             .snapshots()
             .map { snap -> if (snap.exists()) snap.toObject(Booking::class.java, estimate) else null }
             .logFirestoreErrors(OperationType.GET, "bookings/$bookingId")
 
     fun observeReviewsForTarget(targetId: String): Flow<List<Review>> =
-        localStore?.observeReviewsForTarget(targetId) ?: db.collection("reviews")
+        apiStore?.observeReviewsForTarget(targetId) ?: localStore?.observeReviewsForTarget(targetId) ?: db.collection("reviews")
             .whereEqualTo("published", true)
             .whereEqualTo("targetId", targetId)
             .snapshots()
@@ -173,7 +181,7 @@ class QuickiRepository(
             .logFirestoreErrors(OperationType.LIST, "reviews")
 
     fun observeNotifications(uid: String): Flow<List<AppNotification>> =
-        localStore?.observeNotifications() ?: db.collection("notifications")
+        apiStore?.observeNotifications() ?: localStore?.observeNotifications() ?: db.collection("notifications")
             .whereEqualTo("userId", uid)
             .snapshots()
             .map { snap ->
@@ -183,7 +191,7 @@ class QuickiRepository(
             .logFirestoreErrors(OperationType.LIST, "notifications", uid)
 
     fun observeCoinTransactions(uid: String): Flow<List<CoinTransaction>> =
-        localStore?.observeCoinTransactions() ?: db.collection("coinTransactions")
+        apiStore?.observeCoinTransactions() ?: localStore?.observeCoinTransactions() ?: db.collection("coinTransactions")
             .whereEqualTo("userId", uid)
             .snapshots()
             .map { snap ->
@@ -192,7 +200,75 @@ class QuickiRepository(
             }
             .logFirestoreErrors(OperationType.LIST, "coinTransactions", uid)
 
+    suspend fun bootstrapApi(): Result<Unit> = apiStore?.bootstrap() ?: Result.success(Unit)
+
+    suspend fun refreshApiDiscovery(): Result<Unit> = apiStore?.refreshDiscovery() ?: Result.success(Unit)
+
+    suspend fun loadApiStoreMenu(storeId: String): Result<List<StoreItem>> =
+        apiStore?.loadStoreMenu(storeId) ?: Result.success(emptyList())
+
+    suspend fun loadApiReviews(targetId: String, targetType: String = "store"): Result<List<Review>> =
+        apiStore?.loadReviewsForTarget(targetId, targetType) ?: Result.success(emptyList())
+
+    suspend fun searchApi(query: String): Result<Unit> = apiStore?.searchLive(query) ?: Result.success(Unit)
+
+    suspend fun validateCouponCode(
+        code: String,
+        subtotalRupees: Int,
+        storeId: String?,
+        vertical: com.example.data.model.Vertical
+    ): Result<Coupon> = apiStore?.validateCouponCode(code, subtotalRupees, storeId, vertical)
+        ?: Result.failure(IllegalStateException("Promo code validation requires live server connection."))
+
+    suspend fun updateActiveLocation(lat: Double?, lng: Double?, label: String, addressId: String? = null): Result<Unit> =
+        apiStore?.updateActiveLocation(lat, lng, label, addressId) ?: Result.success(Unit)
+
+    suspend fun prepareOrderRazorpay(cart: CartState, addressText: String): Result<PendingOnlinePayment> =
+        apiStore?.prepareOrderRazorpay(cart, addressText)
+            ?: Result.failure(IllegalStateException("Online order intent unavailable offline."))
+
+    suspend fun prepareBookingRazorpay(
+        provider: ServiceProvider,
+        dateKey: String,
+        slot: String,
+        addressText: String,
+        notes: String,
+        packageId: String? = null
+    ): Result<PendingOnlinePayment> =
+        apiStore?.prepareBookingRazorpay(provider, dateKey, slot, addressText, notes, packageId)
+            ?: Result.failure(IllegalStateException("Online booking intent unavailable offline."))
+
+    suspend fun prepareWalletTopupRazorpay(amountRupees: Long): Result<PendingOnlinePayment> =
+        apiStore?.prepareWalletTopupRazorpay(amountRupees)
+            ?: Result.failure(IllegalStateException("Online top-up unavailable offline."))
+
+    suspend fun verifyRazorpayPayment(
+        pending: PendingOnlinePayment,
+        razorpayPaymentId: String,
+        razorpayOrderId: String?,
+        razorpaySignature: String?
+    ): Result<Unit> =
+        apiStore?.verifyRazorpayPayment(pending, razorpayPaymentId, razorpayOrderId, razorpaySignature)
+            ?: Result.success(Unit)
+
+    fun startOrderTracking(orderId: String) {
+        apiStore?.startOrderTracking(orderId)
+    }
+
+    fun stopOrderTracking() {
+        apiStore?.stopOrderTracking()
+    }
+
+    fun startBookingTracking(bookingId: String) {
+        apiStore?.startBookingTracking(bookingId)
+    }
+
+    fun stopBookingTracking() {
+        apiStore?.stopBookingTracking()
+    }
+
     suspend fun seedIfCatalogEmpty(): Result<Unit> {
+        if (apiStore != null) return apiStore.refreshDiscovery()
         if (localStore != null) return Result.success(Unit)
         return runFirestoreWrite(OperationType.GET, "seedCheck") {
             requireUid()
@@ -212,7 +288,9 @@ class QuickiRepository(
         email: String,
         photoUrl: String?,
         phone: String = ""
-    ): Result<Unit> = localStore?.ensureUserProfileExists(name, phone) ?: runFirestoreWrite(OperationType.CREATE, "users/${auth?.currentUser?.uid}") {
+    ): Result<Unit> {
+        if (apiStore != null) return Result.success(Unit)
+        return localStore?.ensureUserProfileExists(name, phone) ?: runFirestoreWrite(OperationType.CREATE, "users/${auth?.currentUser?.uid}") {
         val uid = requireUid()
         val cleanPhone = phone.filter { it.isDigit() }.take(10)
         val cleanName = name.ifBlank { "Quiki User" }.take(80)
@@ -303,9 +381,10 @@ class QuickiRepository(
             }
         }
     }
+    }
 
     suspend fun syncReferralRewards(): Result<Long> {
-        if (localStore != null) return Result.success(0L)
+        if (apiStore != null || localStore != null) return Result.success(0L)
         return runFirestoreWrite(OperationType.UPDATE, "referrals/sync") {
             val uid = requireUid()
             val userRef = db.collection("users").document(uid)
@@ -360,7 +439,7 @@ class QuickiRepository(
     }
 
     suspend fun claimDailyCheckIn(): Result<Long> =
-        localStore?.claimDailyCheckIn() ?: runFirestoreWrite(OperationType.UPDATE, "users/${auth?.currentUser?.uid}") {
+        apiStore?.claimDailyCheckIn() ?: localStore?.claimDailyCheckIn() ?: runFirestoreWrite(OperationType.UPDATE, "users/${auth?.currentUser?.uid}") {
             val uid = requireUid()
             val today = todayDateKey()
             val reward = 20L
@@ -400,7 +479,7 @@ class QuickiRepository(
         }
 
     suspend fun applyReferralCode(rawCode: String): Result<Long> =
-        localStore?.applyReferralCode(rawCode) ?: runFirestoreWrite(OperationType.WRITE, "referrals") {
+        apiStore?.applyReferralCode(rawCode) ?: localStore?.applyReferralCode(rawCode) ?: runFirestoreWrite(OperationType.WRITE, "referrals") {
             val uid = requireUid()
             val code = rawCode.trim().uppercase()
             require(code.matches(Regex("^[A-Z0-9_-]{4,20}$"))) { "Enter a valid referral code." }
@@ -483,7 +562,8 @@ class QuickiRepository(
         landmark: String,
         city: String,
         pincode: String
-    ): Result<Unit> = localStore?.completeProfileSetup(name, phone, addressLabel, fullAddress, landmark, city, pincode)
+    ): Result<Unit> = apiStore?.completeProfileSetup(name, phone, addressLabel, fullAddress, landmark, city, pincode)
+        ?: localStore?.completeProfileSetup(name, phone, addressLabel, fullAddress, landmark, city, pincode)
         ?: runFirestoreWrite(OperationType.UPDATE, "users/${auth?.currentUser?.uid}") {
         val uid = requireUid()
         val cleanName = name.trim().take(80)
@@ -571,7 +651,7 @@ class QuickiRepository(
     }
 
     suspend fun updateProfileBasic(name: String, phone: String): Result<Unit> =
-        localStore?.updateProfileBasic(name, phone) ?: runFirestoreWrite(OperationType.UPDATE, "users/${auth?.currentUser?.uid}") {
+        apiStore?.updateProfileBasic(name, phone) ?: localStore?.updateProfileBasic(name, phone) ?: runFirestoreWrite(OperationType.UPDATE, "users/${auth?.currentUser?.uid}") {
             val uid = requireUid()
             val cleanName = name.trim().take(80)
             val cleanPhone = phone.filter { it.isDigit() }.take(10)
@@ -614,8 +694,12 @@ class QuickiRepository(
         landmark: String,
         city: String,
         pincode: String,
-        makeDefault: Boolean
-    ): Result<Unit> = localStore?.saveAddress(addressId, label, fullAddress, landmark, city, pincode, makeDefault)
+        makeDefault: Boolean,
+        lat: Double? = null,
+        lng: Double? = null,
+        state: String = ""
+    ): Result<Unit> = apiStore?.saveAddress(addressId, label, fullAddress, landmark, city, pincode, makeDefault, lat, lng, state)
+        ?: localStore?.saveAddress(addressId, label, fullAddress, landmark, city, pincode, makeDefault)
         ?: runFirestoreWrite(OperationType.WRITE, "users/${auth?.currentUser?.uid}/addresses") {
         val uid = requireUid()
         val cleanAddr = fullAddress.trim().take(300)
@@ -719,7 +803,7 @@ class QuickiRepository(
     }
 
     suspend fun deleteAddress(addressId: String): Result<Unit> =
-        localStore?.deleteAddress(addressId) ?: runFirestoreWrite(OperationType.DELETE, "users/${auth?.currentUser?.uid}/addresses/$addressId") {
+        apiStore?.deleteAddress(addressId) ?: localStore?.deleteAddress(addressId) ?: runFirestoreWrite(OperationType.DELETE, "users/${auth?.currentUser?.uid}/addresses/$addressId") {
             val uid = requireUid()
             val userRef = db.collection("users").document(uid)
             val addrRef = userRef.collection("addresses").document(addressId)
@@ -773,7 +857,7 @@ class QuickiRepository(
         )
 
     suspend fun toggleFavoriteStore(storeId: String, currentList: List<String>): Result<Unit> =
-        localStore?.toggleFavoriteStore(storeId) ?: runFirestoreWrite(OperationType.UPDATE, "users/${auth?.currentUser?.uid}") {
+        apiStore?.toggleFavoriteStore(storeId, currentList) ?: localStore?.toggleFavoriteStore(storeId) ?: runFirestoreWrite(OperationType.UPDATE, "users/${auth?.currentUser?.uid}") {
             val uid = requireUid()
             val userRef = db.collection("users").document(uid)
             val userSnap = userRef.get().await()
@@ -806,7 +890,7 @@ class QuickiRepository(
         }
 
     suspend fun toggleFavoriteItem(itemKey: String, currentList: List<String>): Result<Unit> =
-        localStore?.toggleFavoriteItem(itemKey) ?: runFirestoreWrite(OperationType.UPDATE, "users/${auth?.currentUser?.uid}") {
+        apiStore?.toggleFavoriteItem(itemKey, currentList) ?: localStore?.toggleFavoriteItem(itemKey) ?: runFirestoreWrite(OperationType.UPDATE, "users/${auth?.currentUser?.uid}") {
             val uid = requireUid()
             val userRef = db.collection("users").document(uid)
             val userSnap = userRef.get().await()
@@ -839,7 +923,7 @@ class QuickiRepository(
         }
 
     suspend fun markNotificationRead(notificationId: String): Result<Unit> =
-        localStore?.markNotificationRead(notificationId) ?: runFirestoreWrite(OperationType.UPDATE, "notifications/$notificationId") {
+        apiStore?.markNotificationRead(notificationId) ?: localStore?.markNotificationRead(notificationId) ?: runFirestoreWrite(OperationType.UPDATE, "notifications/$notificationId") {
             requireUid()
             db.collection("notifications").document(notificationId).update(
                 mapOf(
@@ -858,7 +942,8 @@ class QuickiRepository(
         config: AppConfig,
         paymentStatus: String = "PENDING",
         paymentId: String? = null
-    ): Result<String> = localStore?.placeOrder(cart, addressText, paymentMethod, config, paymentStatus, paymentId)
+    ): Result<String> = apiStore?.placeOrder(cart, addressText, paymentMethod)
+        ?: localStore?.placeOrder(cart, addressText, paymentMethod, config, paymentStatus, paymentId)
         ?: runFirestoreWrite(OperationType.WRITE, "orders") {
         val uid = requireUid()
         val storeId = cart.storeId ?: throw IllegalArgumentException("Your cart is empty.")
@@ -1064,7 +1149,7 @@ class QuickiRepository(
     }
 
     suspend fun cancelOrderTransaction(order: Order): Result<Unit> =
-        localStore?.cancelOrder(order) ?: runFirestoreWrite(OperationType.UPDATE, "orders/${order.id}") {
+        apiStore?.cancelOrder(order) ?: localStore?.cancelOrder(order) ?: runFirestoreWrite(OperationType.UPDATE, "orders/${order.id}") {
             val uid = requireUid()
             require(order.userId == uid) { "You can only cancel your own orders." }
             val orderRef = db.collection("orders").document(order.id)
@@ -1148,7 +1233,7 @@ class QuickiRepository(
     // --- Transactional Service Booking & Atomic Slot Locking ---
 
     suspend fun fetchLockedSlots(providerId: String, dateKey: String): Result<Set<String>> =
-        localStore?.fetchLockedSlots(providerId, dateKey) ?: runFirestoreWrite(OperationType.GET, "slotLocks") {
+        apiStore?.fetchLockedSlots(providerId, dateKey) ?: localStore?.fetchLockedSlots(providerId, dateKey) ?: runFirestoreWrite(OperationType.GET, "slotLocks") {
             requireUid()
             val locked = mutableSetOf<String>()
             for (slot in DEFAULT_SERVICE_SLOTS) {
@@ -1173,8 +1258,10 @@ class QuickiRepository(
         config: AppConfig,
         overrideServicePrice: Long? = null,
         paymentStatus: String = "PENDING",
-        paymentId: String? = null
-    ): Result<String> = localStore?.createBooking(
+        paymentId: String? = null,
+        packageId: String? = null
+    ): Result<String> = apiStore?.createBooking(provider, dateKey, slot, addressText, notes, paymentMethod, packageId)
+        ?: localStore?.createBooking(
         provider, dateKey, dateLabel, slot, addressText, notes, paymentMethod, config, overrideServicePrice, paymentStatus, paymentId
     )
         ?: runFirestoreWrite(OperationType.WRITE, "bookings") {
@@ -1324,7 +1411,7 @@ class QuickiRepository(
     }
 
     suspend fun cancelBookingTransaction(booking: Booking): Result<Unit> =
-        localStore?.cancelBooking(booking) ?: runFirestoreWrite(OperationType.UPDATE, "bookings/${booking.id}") {
+        apiStore?.cancelBooking(booking) ?: localStore?.cancelBooking(booking) ?: runFirestoreWrite(OperationType.UPDATE, "bookings/${booking.id}") {
             val uid = requireUid()
             val bookingRef = db.collection("bookings").document(booking.id)
             val lockRef = db.collection("slotLocks").document(booking.slotLockId)
@@ -1393,7 +1480,8 @@ class QuickiRepository(
         sourceId: String,
         rating: Int,
         comment: String
-    ): Result<Unit> = localStore?.submitReview(userName, targetId, targetName, targetType, sourceId, rating, comment)
+    ): Result<Unit> = apiStore?.submitReview(targetId, targetType, sourceId, rating, comment)
+        ?: localStore?.submitReview(userName, targetId, targetName, targetType, sourceId, rating, comment)
         ?: runFirestoreWrite(OperationType.WRITE, "reviews") {
         val uid = requireUid()
         val safeRating = rating.coerceIn(1, 5)
@@ -1427,7 +1515,7 @@ class QuickiRepository(
 
     // --- Demo Seed Catalog ---
 
-    suspend fun seedDemoData(): Result<Unit> = localStore?.reseedCatalog() ?: runFirestoreWrite(OperationType.WRITE, "seed") {
+    suspend fun seedDemoData(): Result<Unit> = apiStore?.refreshDiscovery() ?: localStore?.reseedCatalog() ?: runFirestoreWrite(OperationType.WRITE, "seed") {
         requireUid()
         val cfgRef = db.collection("config").document("app")
         val existingCfg = cfgRef.get().await()
@@ -1877,7 +1965,7 @@ class QuickiRepository(
     // --- Quicki Wallet Operations ---
 
     fun observeWalletTransactions(uid: String): Flow<List<WalletTransaction>> =
-        localStore?.observeWalletTransactions() ?: db.collection("walletTransactions")
+        apiStore?.observeWalletTransactions() ?: localStore?.observeWalletTransactions() ?: db.collection("walletTransactions")
             .whereEqualTo("userId", uid)
             .snapshots()
             .map { snap ->
@@ -1890,10 +1978,12 @@ class QuickiRepository(
         amount: Long,
         paymentMethod: String,
         paymentId: String? = null
-    ): Result<String> = localStore?.topUpWallet(amount, paymentMethod, paymentId)
+    ): Result<String> = if (apiStore != null) {
+        Result.failure(QuickiApiException(503, "GATEWAY_NOT_CONFIGURED", "Wallet top-ups require verified Razorpay capture."))
+    } else localStore?.topUpWallet(amount, paymentMethod, paymentId)
         ?: runFirestoreWrite(OperationType.WRITE, "walletTransactions") {
             val uid = requireUid()
-            require(amount > 0L && amount <= 50_000L) { "Enter a valid amount between ₹1 and ₹50,000." }
+            require(amount in 10L..10_000L) { "Enter a valid amount between ₹10 and ₹10,000." }
             val userRef = db.collection("users").document(uid)
             val txRef = db.collection("walletTransactions").document()
             val notifRef = db.collection("notifications").document()

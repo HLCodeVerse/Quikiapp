@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.HomeRepairService
@@ -35,11 +37,11 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Stars
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,14 +71,13 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
-import kotlin.math.roundToInt
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.formatRupees
 import com.example.data.model.Banner
@@ -91,6 +92,7 @@ import com.example.data.model.StoreItem
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
+import com.example.data.seed.ServicePackage
 import com.example.ui.components.AddButton
 import com.example.ui.components.LocationPickerSheet
 import com.example.ui.components.OfferPill
@@ -100,9 +102,11 @@ import com.example.ui.components.QuickiSearchBar
 import com.example.ui.components.RatingBadge
 import com.example.ui.components.StoreVisualTile
 import com.example.ui.components.VegIndicator
+import com.example.ui.theme.DealAmber
 import com.example.ui.theme.FoodPrimary
 import com.example.ui.theme.GroceryDark
 import com.example.ui.theme.GroceryPrimary
+import com.example.ui.theme.GroceryTint
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.OfferGoldText
 import com.example.ui.theme.OfferGoldTint
@@ -110,6 +114,7 @@ import com.example.ui.theme.PriceTextStyle
 import com.example.ui.theme.QuickiRadius
 import com.example.ui.theme.QuickiSpacing
 import com.example.ui.theme.ServicesPrimary
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,6 +127,7 @@ fun HomeScreen(
     storesState: UiState<List<Store>>,
     allItemsState: UiState<List<StoreItem>>,
     providersState: UiState<List<ServiceProvider>>,
+    servicePackages: List<ServicePackage> = emptyList(),
     ordersState: UiState<List<Order>> = UiState.Success(emptyList()),
     cart: CartState,
     isSeeding: Boolean,
@@ -130,12 +136,13 @@ fun HomeScreen(
     onRefresh: () -> Unit = {},
     onSelectVertical: (Vertical) -> Unit,
     onOpenAddresses: () -> Unit,
-    onSavePickedLocation: ((label: String, streetLine: String, landmark: String, city: String, pincode: String) -> Unit)? = null,
+    onSavePickedLocation: ((label: String, streetLine: String, landmark: String, city: String, state: String, pincode: String, lat: Double, lng: Double) -> Unit)? = null,
     onOpenRewards: () -> Unit = {},
     onOpenSearch: () -> Unit,
     onOpenNotifications: () -> Unit,
     onOpenFavorites: () -> Unit,
     onOpenDeals: () -> Unit,
+    onOpenOrder: (String) -> Unit = {},
     onOpenSubcategory: (Vertical, String) -> Unit,
     onOpenCatalogMode: (Vertical, String) -> Unit,
     onOpenAllServices: () -> Unit,
@@ -153,15 +160,17 @@ fun HomeScreen(
     val favStores = userProfile?.favoriteStoreIds.orEmpty()
     val favItems = userProfile?.favoriteItemKeys.orEmpty()
 
-    // Extract locality cleanly from saved address (never hardcoded Bengaluru)
-    val addressLine = userProfile?.defaultAddressText?.takeIf { it.isNotBlank() } ?: "Set delivery address"
-    val localityTitle = remember(addressLine) {
-        if (addressLine == "Set delivery address") {
-            addressLine
+    val rawAddress = userProfile?.defaultAddressText?.takeIf { it.isNotBlank() }
+    val localityTitle = remember(rawAddress) {
+        if (rawAddress == null) {
+            "Select Location"
         } else {
-            val parts = addressLine.split(",").map { it.trim() }.filter { it.isNotBlank() }
+            val parts = rawAddress.split(",").map { it.trim() }.filter { it.isNotBlank() }
             if (parts.size >= 2) parts.last().substringBefore("-").trim() else parts.first().take(24)
         }
+    }
+    val addressSubtitle = remember(rawAddress) {
+        rawAddress ?: "Tap to pin your delivery address on map"
     }
 
     var detailPair by remember { mutableStateOf<Pair<Store, StoreItem>?>(null) }
@@ -174,15 +183,10 @@ fun HomeScreen(
             ?.minOfOrNull { it.etaMinutes } ?: 12L
     }
 
-    val headerBrush = remember(accent.gradientStart, accent.gradientEnd) {
-        Brush.verticalGradient(listOf(accent.gradientStart, accent.gradientEnd))
-    }
-
     // Zero-recomposition collapsible header state driven by NestedScrollConnection
     var collapsibleHeightPx by remember { mutableFloatStateOf(0f) }
     var collapseOffsetPx by remember { mutableFloatStateOf(0f) }
 
-    // Smoothly re-expand header when switching verticals
     LaunchedEffect(activeVertical) {
         collapseOffsetPx = 0f
     }
@@ -191,15 +195,12 @@ fun HomeScreen(
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val deltaY = available.y
-                // Scrolling down (finger drags up): shrink header first while search bar stays pinned
                 if (deltaY < 0f && collapsibleHeightPx > 0f && collapseOffsetPx < collapsibleHeightPx) {
                     val prev = collapseOffsetPx
                     val next = (prev - deltaY).coerceIn(0f, collapsibleHeightPx)
                     collapseOffsetPx = next
                     return Offset(0f, -(next - prev))
                 }
-                // Scrolling up (finger drags down): smoothly bring header right back into view FIRST
-                // before any list pull-to-refresh gesture can intercept it
                 if (deltaY > 0f && collapseOffsetPx > 0f) {
                     val prev = collapseOffsetPx
                     val next = (prev - deltaY).coerceIn(0f, collapsibleHeightPx)
@@ -225,200 +226,252 @@ fun HomeScreen(
             .background(Color.White)
             .nestedScroll(collapseConnection)
     ) {
-        // Full-bleed colored top floor extending behind the status bar:
-        // Upper location + tabs smoothly shrink/collapse while the search bar pins at top.
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(bottomStart = if (isHeaderCompact) 16.dp else 22.dp, bottomEnd = if (isHeaderCompact) 16.dp else 22.dp))
-                .background(headerBrush)
-                .statusBarsPadding()
-                .padding(top = 4.dp, bottom = 10.dp)
+        // Minimal, native mobile app header (white surface, crisp typography, collapsible top row, docked search)
+        Surface(
+            color = Color.White,
+            shadowElevation = if (isHeaderCompact) 3.dp else 0.dp,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            // Collapsible upper section: read collapseOffsetPx only in layout/graphicsLayer phase
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clipToBounds()
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints)
-                        val fullHeight = placeable.height
-                        if (fullHeight > 0 && collapsibleHeightPx != fullHeight.toFloat()) {
-                            collapsibleHeightPx = fullHeight.toFloat()
-                        }
-                        val collapsed = collapseOffsetPx.coerceIn(0f, fullHeight.toFloat()).roundToInt()
-                        val currentHeight = (fullHeight - collapsed).coerceAtLeast(0)
-                        layout(placeable.width, currentHeight) {
-                            placeable.placeRelative(0, -collapsed)
-                        }
-                    }
-                    .graphicsLayer {
-                        val progress = if (collapsibleHeightPx > 0f) (collapseOffsetPx / collapsibleHeightPx).coerceIn(0f, 1f) else 0f
-                        alpha = (1f - progress * 1.35f).coerceIn(0f, 1f)
-                    }
+                    .statusBarsPadding()
+                    .padding(top = 6.dp)
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp, top = 2.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                // Collapsible upper location bar + vertical mode pills
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clipToBounds()
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
+                            val fullHeight = placeable.height
+                            if (fullHeight > 0 && collapsibleHeightPx != fullHeight.toFloat()) {
+                                collapsibleHeightPx = fullHeight.toFloat()
+                            }
+                            val collapsed = collapseOffsetPx.coerceIn(0f, fullHeight.toFloat()).roundToInt()
+                            val currentHeight = (fullHeight - collapsed).coerceAtLeast(0)
+                            layout(placeable.width, currentHeight) {
+                                placeable.placeRelative(0, -collapsed)
+                            }
+                        }
+                        .graphicsLayer {
+                            val progress = if (collapsibleHeightPx > 0f) (collapseOffsetPx / collapsibleHeightPx).coerceIn(0f, 1f) else 0f
+                            alpha = (1f - progress * 1.35f).coerceIn(0f, 1f)
+                        }
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    if (onSavePickedLocation != null) showLocationPicker = true else onOpenAddresses()
-                                }
-                                .padding(vertical = 6.dp)
-                                .testTag("home_address_bar"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                .fillMaxWidth()
+                                .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.LocationOn,
-                                contentDescription = "Location",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = localityTitle,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "Change address",
-                                tint = Color.White.copy(alpha = 0.9f),
-                                modifier = Modifier.size(18.dp)
-                            )
+                            // Native 2-line delivery location switcher
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        if (onSavePickedLocation != null) showLocationPicker = true else onOpenAddresses()
+                                    }
+                                    .padding(vertical = 4.dp)
+                                    .testTag("home_address_bar"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = accent.tint,
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.LocationOn,
+                                            contentDescription = "Delivery location",
+                                            tint = accent.primary,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(
+                                            text = localityTitle,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                fontSize = 15.sp
+                                            ),
+                                            color = accent.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Filled.KeyboardArrowDown,
+                                            contentDescription = "Change address",
+                                            tint = accent.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = addressSubtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = accent.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.width(4.dp))
+
+                            // Compact Coins reward pill
+                            Surface(
+                                shape = RoundedCornerShape(QuickiRadius.pill),
+                                color = OfferGoldTint,
+                                border = BorderStroke(1.dp, DealAmber.copy(alpha = 0.30f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(QuickiRadius.pill))
+                                    .clickable(onClick = onOpenRewards)
+                                    .testTag("home_coins_pill")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Stars,
+                                        contentDescription = "Quiki Coins",
+                                        tint = DealAmber,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = (userProfile?.coinsBalance ?: 50L).toString(),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = OfferGoldText
+                                    )
+                                }
+                            }
+
+                            // Saved / Favourites shortcut icon
+                            IconButton(
+                                onClick = onOpenFavorites,
+                                modifier = Modifier.testTag("home_favorites_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (favStores.isNotEmpty()) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    contentDescription = "Saved kitchens & items",
+                                    tint = if (favStores.isNotEmpty()) accent.danger else accent.textPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+
+                            // Notifications Bell with dot
+                            Box {
+                                IconButton(
+                                    onClick = onOpenNotifications,
+                                    modifier = Modifier.testTag("home_notifications_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.NotificationsNone,
+                                        contentDescription = "Notifications",
+                                        tint = accent.textPrimary,
+                                        modifier = Modifier.size(23.dp)
+                                    )
+                                }
+                                if (unreadNotifications > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(top = 11.dp, end = 12.dp)
+                                            .size(9.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.White)
+                                            .padding(1.5.dp)
+                                            .clip(CircleShape)
+                                            .background(accent.danger)
+                                    )
+                                }
+                            }
                         }
 
-                        // Frosted coins pill on colored header
+                        // Sleek native vertical mode pills (Food / Grocery / Services)
+                        NativeVerticalModeTabs(
+                            selected = activeVertical,
+                            fastestGroceryEta = fastestGroceryEta,
+                            onSelect = onSelectVertical,
+                            modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 2.dp)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+
+                // Pinned Search Bar (always remains docked at top on scroll)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = QuickiSpacing.screenHorizontal, end = QuickiSpacing.screenHorizontal, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val searchHint = when (activeVertical) {
+                        Vertical.FOOD -> "Search biryani, kitchens, dishes..."
+                        Vertical.GROCERY -> "Search milk, fruits, breads, dal..."
+                        Vertical.SERVICES -> "Search AC repair, electrician, cleaning..."
+                    }
+                    QuickiSearchBar(
+                        query = "",
+                        onQueryChange = {},
+                        placeholder = searchHint,
+                        onClickInsteadOfEdit = onOpenSearch,
+                        showVegToggle = activeVertical == Vertical.FOOD,
+                        vegOnly = pureVegOnly,
+                        onToggleVeg = { pureVegOnly = !pureVegOnly },
+                        testTag = "home_search_bar",
+                        modifier = Modifier
+                            .weight(1f)
+                            .border(1.dp, accent.divider, RoundedCornerShape(QuickiRadius.input))
+                    )
+                    if (activeVertical == Vertical.GROCERY) {
                         Surface(
-                            shape = RoundedCornerShape(QuickiRadius.pill),
-                            color = Color.White.copy(alpha = 0.22f),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(QuickiRadius.pill))
-                                .clickable(onClick = onOpenRewards)
-                                .testTag("home_coins_pill")
+                            shape = RoundedCornerShape(QuickiRadius.input),
+                            color = GroceryTint,
+                            border = BorderStroke(1.dp, GroceryPrimary.copy(alpha = 0.25f)),
+                            modifier = Modifier.height(48.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(
-                                    Icons.Filled.Stars,
-                                    contentDescription = "Quiki Coins",
-                                    tint = Color(0xFFFFE066),
-                                    modifier = Modifier.size(14.dp)
+                                    imageVector = Icons.Filled.Bolt,
+                                    contentDescription = null,
+                                    tint = GroceryPrimary,
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = (userProfile?.coinsBalance ?: 50L).toString(),
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = Color.White
-                                )
-                            }
-                        }
-
-                        Box {
-                            IconButton(
-                                onClick = onOpenNotifications,
-                                modifier = Modifier.testTag("home_notifications_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.NotificationsNone,
-                                    contentDescription = "Notifications",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                            }
-                            if (unreadNotifications > 0) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .padding(top = 11.dp, end = 12.dp)
-                                        .size(9.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White)
-                                        .padding(1.5.dp)
-                                        .clip(CircleShape)
-                                        .background(accent.danger)
+                                    text = "${fastestGroceryEta}m",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = GroceryDark
                                 )
                             }
                         }
                     }
+                }
 
-                    // Frosted Food / Grocery / Services segmented control on colored header
-                    VerticalSegmentedControl(
-                        selected = activeVertical,
-                        onSelect = onSelectVertical,
-                        modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 2.dp)
-                    )
-                    Spacer(Modifier.height(6.dp))
-                }
-            }
-
-            // Pinned Search Bar locked neatly at the top as the header shrinks away
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = QuickiSpacing.screenHorizontal),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val searchHint = when (activeVertical) {
-                    Vertical.FOOD -> "Search biryani, kitchens, dishes..."
-                    Vertical.GROCERY -> "Search milk, fruits, breads, dal..."
-                    Vertical.SERVICES -> "Search AC repair, electrician, cleaning..."
-                }
-                QuickiSearchBar(
-                    query = "",
-                    onQueryChange = {},
-                    placeholder = searchHint,
-                    onClickInsteadOfEdit = onOpenSearch,
-                    showVegToggle = activeVertical == Vertical.FOOD,
-                    vegOnly = pureVegOnly,
-                    onToggleVeg = { pureVegOnly = !pureVegOnly },
-                    testTag = "home_search_bar",
-                    modifier = Modifier.weight(1f)
-                )
-                if (activeVertical == Vertical.GROCERY) {
-                    Surface(
-                        shape = RoundedCornerShape(QuickiRadius.input),
-                        color = Color.White.copy(alpha = 0.22f),
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Bolt,
-                                contentDescription = null,
-                                tint = Color(0xFFFFE066),
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = "${fastestGroceryEta}m",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
+                HorizontalDivider(color = accent.divider, thickness = 1.dp)
             }
         }
 
-        // Mini-Application Body with gated Swipe-to-Refresh:
-        // Only active when the header is fully expanded and user pulls decisively (115.dp)
+        // Body with gated Swipe-to-Refresh
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -453,6 +506,8 @@ fun HomeScreen(
                         onToggleVeg = { pureVegOnly = !pureVegOnly },
                         onOpenSearch = onOpenSearch,
                         onOpenDeals = onOpenDeals,
+                        onOpenFavorites = onOpenFavorites,
+                        onOpenOrder = onOpenOrder,
                         onOpenSubcategory = onOpenSubcategory,
                         onOpenCatalogMode = onOpenCatalogMode,
                         onOpenStore = onOpenStore,
@@ -486,6 +541,7 @@ fun HomeScreen(
 
                     Vertical.SERVICES -> ServicesAppHome(
                         providersState = providersState,
+                        servicePackages = servicePackages,
                         demoMode = demoMode,
                         isSeeding = isSeeding,
                         onOpenSearch = onOpenSearch,
@@ -533,7 +589,10 @@ fun HomeScreen(
                     picked.streetLine,
                     picked.landmark,
                     picked.city,
-                    picked.pincode
+                    picked.state,
+                    picked.pincode,
+                    picked.latitude,
+                    picked.longitude
                 )
                 showLocationPicker = false
             }
@@ -542,8 +601,9 @@ fun HomeScreen(
 }
 
 @Composable
-private fun VerticalSegmentedControl(
+private fun NativeVerticalModeTabs(
     selected: Vertical,
+    fastestGroceryEta: Long,
     onSelect: (Vertical) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -553,61 +613,59 @@ private fun VerticalSegmentedControl(
         Triple(Vertical.GROCERY, stringResource(R.string.tab_grocery), Icons.Filled.LocalGroceryStore to GroceryPrimary),
         Triple(Vertical.SERVICES, stringResource(R.string.tab_services), Icons.Filled.HomeRepairService to ServicesPrimary)
     )
-    Surface(
-        color = Color.White.copy(alpha = 0.20f),
-        shape = RoundedCornerShape(QuickiRadius.pill),
-        modifier = modifier.fillMaxWidth()
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            items.forEach { (vertical, label, iconAndColor) ->
-                val (icon, brandColor) = iconAndColor
-                val isSelected = selected == vertical
-                val bg by animateColorAsState(
-                    targetValue = if (isSelected) Color.White else Color.Transparent,
-                    animationSpec = tween(180),
-                    label = "seg_bg_${vertical.name}"
-                )
-                val fg by animateColorAsState(
-                    targetValue = if (isSelected) brandColor else Color.White.copy(alpha = 0.92f),
-                    animationSpec = tween(180),
-                    label = "seg_fg_${vertical.name}"
-                )
-                Surface(
-                    shape = RoundedCornerShape(QuickiRadius.pill),
-                    color = bg,
-                    shadowElevation = if (isSelected) 2.dp else 0.dp,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(QuickiRadius.pill))
-                        .clickable { onSelect(vertical) }
-                        .testTag("vertical_tab_${vertical.name}")
+        items.forEach { (vertical, label, iconAndColor) ->
+            val (icon, brandColor) = iconAndColor
+            val isSelected = selected == vertical
+            val bg by animateColorAsState(
+                targetValue = if (isSelected) brandColor else accent.surfaceSoft,
+                animationSpec = tween(180),
+                label = "mode_bg_${vertical.name}"
+            )
+            val fg by animateColorAsState(
+                targetValue = if (isSelected) Color.White else accent.textPrimary,
+                animationSpec = tween(180),
+                label = "mode_fg_${vertical.name}"
+            )
+            val displayLabel = if (vertical == Vertical.GROCERY) "$label · ${fastestGroceryEta}m" else label
+
+            Surface(
+                onClick = { onSelect(vertical) },
+                shape = RoundedCornerShape(QuickiRadius.pill),
+                color = bg,
+                border = if (isSelected) null else BorderStroke(1.dp, accent.divider),
+                shadowElevation = if (isSelected) 2.dp else 0.dp,
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .height(38.dp)
+                    .testTag("vertical_tab_${vertical.name}")
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(horizontal = 6.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = label,
-                            tint = fg,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(5.dp))
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
-                            ),
-                            color = fg,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = label,
+                        tint = fg,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = displayLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            fontSize = 12.sp
+                        ),
+                        color = fg,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -647,6 +705,7 @@ fun HomeItemPriceCard(
             ) {
                 StoreVisualTile(
                     imageKey = item.imageKey ?: store?.imageKey ?: "food_curry",
+                    imageUrl = item.imageUrl ?: store?.imageUrl,
                     accentHex = store?.accentHex ?: "#FF7A0F",
                     iconSize = 26.dp,
                     cornerRadius = QuickiRadius.image,
@@ -743,6 +802,7 @@ fun StoreSummaryCard(
             Box(modifier = Modifier.fillMaxWidth().height(138.dp)) {
                 StoreVisualTile(
                     imageKey = store.imageKey,
+                    imageUrl = store.imageUrl,
                     accentHex = store.accentHex,
                     iconSize = 40.dp,
                     cornerRadius = 0.dp,
@@ -871,6 +931,7 @@ fun ProviderSummaryCard(
         ) {
             StoreVisualTile(
                 imageKey = provider.imageKey ?: provider.serviceType.lowercase(),
+                imageUrl = provider.imageUrl,
                 accentHex = provider.accentHex,
                 iconSize = 28.dp,
                 cornerRadius = QuickiRadius.image,

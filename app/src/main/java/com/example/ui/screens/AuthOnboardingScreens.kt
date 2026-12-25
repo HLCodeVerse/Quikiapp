@@ -98,6 +98,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import com.example.data.remote.OtpSendResult
+import com.example.data.remote.OtpVerifyResult
+import com.example.data.remote.QuickiApiClient
+import com.example.data.remote.QuickiApiException
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.graphicsLayer
@@ -715,13 +719,13 @@ fun OnboardingScreen(onFinishOnboarding: () -> Unit) {
     }
 }
 
-private const val DEMO_OTP_CODE = "123456"
-
 private enum class MobileAuthStep { ENTER_PHONE, VERIFY_OTP }
 
 @Composable
 fun MobileOtpSignInScreen(
-    onMobileVerified: suspend (phone: String, name: String) -> Unit
+    apiClient: QuickiApiClient? = null,
+    onAuthSuccess: suspend (result: OtpVerifyResult, phone: String) -> Unit = { _, _ -> },
+    onMobileVerified: (suspend (phone: String, name: String) -> Unit)? = null
 ) {
     val scope = rememberCoroutineScope()
     val phoneFocusRequester = remember { FocusRequester() }
@@ -732,6 +736,9 @@ fun MobileOtpSignInScreen(
     var step by remember { mutableStateOf(MobileAuthStep.ENTER_PHONE) }
     var mobileNumber by remember { mutableStateOf("") }
     var otpCode by remember { mutableStateOf("") }
+    var fullName by remember { mutableStateOf("") }
+    var otpSendResult by remember { mutableStateOf<OtpSendResult?>(null) }
+    var isSignupFlow by remember { mutableStateOf(false) }
     var resendSeconds by remember { mutableIntStateOf(0) }
     var resentBanner by remember { mutableStateOf(false) }
 
@@ -758,17 +765,109 @@ fun MobileOtpSignInScreen(
         }
     }
 
-    fun submitOtp(code: String) {
+    suspend fun requestOtpFromServer(): OtpSendResult? {
+        val client = apiClient ?: return null
+        return try {
+            client.sendOtp(mobileNumber, "login")
+        } catch (err: QuickiApiException) {
+            val msgLower = err.message.lowercase()
+            val shouldFallbackSignup = err.httpStatus == 404 ||
+                err.code in setOf("NOT_FOUND", "USER_NOT_FOUND", "ACCOUNT_NOT_FOUND") ||
+                msgLower.contains("not found") ||
+                msgLower.contains("register") ||
+                msgLower.contains("sign up") ||
+                msgLower.contains("signup")
+            if (shouldFallbackSignup) {
+                client.sendOtp(mobileNumber, "signup")
+            } else {
+                throw err
+            }
+        }
+    }
+
+    fun startSendOtp(isResend: Boolean = false) {
         if (isLoading) return
-        if (code != DEMO_OTP_CODE) {
-            errorMessage = "Incorrect OTP. Enter demo code $DEMO_OTP_CODE to continue."
+        if (mobileNumber.length != 10) {
+            errorMessage = "Please enter a valid 10-digit mobile number."
+            return
+        }
+        val client = apiClient
+        if (client == null && onMobileVerified != null) {
+            errorMessage = null
+            otpCode = ""
+            resendSeconds = 30
+            resentBanner = isResend
+            step = MobileAuthStep.VERIFY_OTP
             return
         }
         errorMessage = null
         isLoading = true
         scope.launch {
-            onMobileVerified(mobileNumber, "")
-            isLoading = false
+            runCatching { requestOtpFromServer() }
+                .onSuccess { res ->
+                    if (res != null) {
+                        otpSendResult = res
+                        isSignupFlow = res.purpose.equals("signup", ignoreCase = true)
+                        otpCode = ""
+                        resendSeconds = 30
+                        resentBanner = isResend
+                        step = MobileAuthStep.VERIFY_OTP
+                    }
+                    isLoading = false
+                }
+                .onFailure { err ->
+                    isLoading = false
+                    errorMessage = if (err is QuickiApiException) err.toUserFriendlyMessage()
+                    else err.message ?: "Unable to send OTP right now. Please try again."
+                }
+        }
+    }
+
+    fun submitOtp(code: String) {
+        if (isLoading) return
+        val client = apiClient
+        if (client == null && onMobileVerified != null) {
+            errorMessage = null
+            isLoading = true
+            scope.launch {
+                onMobileVerified(mobileNumber, fullName.trim())
+                isLoading = false
+            }
+            return
+        }
+        val otpId = otpSendResult?.otpId.orEmpty()
+        if (client == null || otpId.isBlank()) {
+            errorMessage = "Session expired. Please request a new OTP."
+            return
+        }
+        if (isSignupFlow && fullName.trim().length < 2) {
+            errorMessage = "Please enter your full name to create your account."
+            return
+        }
+        errorMessage = null
+        isLoading = true
+        scope.launch {
+            runCatching {
+                client.verifyOtp(
+                    otpId = otpId,
+                    otp = code,
+                    fullName = fullName.trim().takeIf { it.isNotBlank() },
+                    fallbackPhone = mobileNumber
+                )
+            }.onSuccess { verifyResult ->
+                if (verifyResult.accessToken.isBlank()) {
+                    isLoading = false
+                    errorMessage = "Verification incomplete. Please try again."
+                } else {
+                    onAuthSuccess(verifyResult, mobileNumber)
+                    onMobileVerified?.invoke(mobileNumber, verifyResult.user.name)
+                    isLoading = false
+                }
+            }.onFailure { err ->
+                isLoading = false
+                errorMessage = if (err is QuickiApiException) err.toUserFriendlyMessage()
+                else err.message ?: "Invalid or expired OTP. Please try again."
+            }
         }
     }
 
@@ -1124,46 +1223,13 @@ fun MobileOtpSignInScreen(
                                     }
 
                                     PrimaryButton(
-                                        text = stringResource(R.string.auth_send_otp),
-                                        onClick = {
-                                            if (mobileNumber.length != 10) {
-                                                errorMessage = "Please enter a valid 10-digit mobile number."
-                                            } else {
-                                                errorMessage = null
-                                                otpCode = ""
-                                                resendSeconds = 30
-                                                resentBanner = false
-                                                step = MobileAuthStep.VERIFY_OTP
-                                            }
-                                        },
+                                        text = if (isLoading) "Sending OTP..." else stringResource(R.string.auth_send_otp),
+                                        onClick = { startSendOtp(isResend = false) },
                                         enabled = isPhoneValid && !isLoading,
+                                        loading = isLoading,
                                         trailingIcon = Icons.AutoMirrored.Filled.ArrowForward,
                                         testTag = "send_otp_button"
                                     )
-
-                                    Surface(
-                                        color = DealAmberTint,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Sms,
-                                                contentDescription = null,
-                                                tint = DealAmberText,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = stringResource(R.string.auth_demo_otp_badge),
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = DealAmberText
-                                            )
-                                        }
-                                    }
 
                                     Spacer(Modifier.height(4.dp))
                                     Row(
@@ -1188,6 +1254,9 @@ fun MobileOtpSignInScreen(
                             }
 
                             MobileAuthStep.VERIFY_OTP -> {
+                                val autofillCode = otpSendResult?.otpAutofill?.takeIf {
+                                    otpSendResult?.autofillEnabled == true && it.isNotBlank()
+                                }
                                 LaunchedEffect(Unit) {
                                     delay(220L)
                                     runCatching { otpFocusRequester.requestFocus() }
@@ -1210,7 +1279,7 @@ fun MobileOtpSignInScreen(
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Text(
-                                                text = "Code sent to +91 ${formatPhoneSpaced(mobileNumber)}",
+                                                text = "Code sent to ${otpSendResult?.phoneMasked ?: "+91 ${formatPhoneSpaced(mobileNumber)}"}",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = TextMuted
                                             )
@@ -1250,6 +1319,24 @@ fun MobileOtpSignInScreen(
                                         }
                                     }
 
+                                    if (isSignupFlow) {
+                                        OutlinedTextField(
+                                            value = fullName,
+                                            onValueChange = {
+                                                fullName = it.take(60)
+                                                errorMessage = null
+                                            },
+                                            label = { Text("Your Full Name (New Account)") },
+                                            leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                                            singleLine = true,
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = softFieldColors(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("auth_signup_name_input")
+                                        )
+                                    }
+
                                     Spacer(Modifier.height(2.dp))
 
                                     OtpSixBoxInput(
@@ -1260,7 +1347,7 @@ fun MobileOtpSignInScreen(
                                             val clean = raw.filter(Char::isDigit).take(6)
                                             otpCode = clean
                                             errorMessage = null
-                                            if (clean.length == 6 && clean == DEMO_OTP_CODE) {
+                                            if (clean.length == 6 && (!isSignupFlow || fullName.trim().length >= 2)) {
                                                 submitOtp(clean)
                                             }
                                         },
@@ -1274,7 +1361,7 @@ fun MobileOtpSignInScreen(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
-                                                text = "New demo OTP sent (use $DEMO_OTP_CODE).",
+                                                text = "A fresh verification code has been sent.",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                                 color = GroceryPrimary,
                                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
@@ -1297,48 +1384,52 @@ fun MobileOtpSignInScreen(
                                         }
                                     }
 
-                                    Surface(
-                                        color = DealAmberTint,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                    if (autofillCode != null) {
+                                        Surface(
+                                            color = DealAmberTint,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 12.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                modifier = Modifier.weight(1f)
+                                                horizontalArrangement = Arrangement.SpaceBetween
                                             ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Lock,
-                                                    contentDescription = null,
-                                                    tint = DealAmberText,
-                                                    modifier = Modifier.size(14.dp)
-                                                )
-                                                Text(
-                                                    text = stringResource(R.string.auth_demo_otp_badge),
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = DealAmberText
-                                                )
-                                            }
-                                            TextButton(
-                                                onClick = {
-                                                    otpCode = DEMO_OTP_CODE
-                                                    errorMessage = null
-                                                    submitOtp(DEMO_OTP_CODE)
-                                                },
-                                                modifier = Modifier.testTag("autofill_otp_chip")
-                                            ) {
-                                                Text(
-                                                    text = "Autofill",
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                                    color = FoodPrimary
-                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Lock,
+                                                        contentDescription = null,
+                                                        tint = DealAmberText,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Dev OTP: $autofillCode",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = DealAmberText
+                                                    )
+                                                }
+                                                TextButton(
+                                                    onClick = {
+                                                        otpCode = autofillCode
+                                                        errorMessage = null
+                                                        if (!isSignupFlow || fullName.trim().length >= 2) {
+                                                            submitOtp(autofillCode)
+                                                        }
+                                                    },
+                                                    modifier = Modifier.testTag("autofill_otp_chip")
+                                                ) {
+                                                    Text(
+                                                        text = stringResource(R.string.auth_autofill_otp),
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                        color = FoodPrimary
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1363,12 +1454,7 @@ fun MobileOtpSignInScreen(
                                             color = TextMuted
                                         )
                                         TextButton(
-                                            onClick = {
-                                                otpCode = ""
-                                                resendSeconds = 30
-                                                errorMessage = null
-                                                resentBanner = true
-                                            },
+                                            onClick = { startSendOtp(isResend = true) },
                                             enabled = resendSeconds == 0 && !isLoading,
                                             modifier = Modifier.testTag("resend_otp_button")
                                         ) {

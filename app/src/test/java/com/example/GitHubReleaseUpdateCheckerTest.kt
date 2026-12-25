@@ -1,14 +1,20 @@
 package com.example
 
+import android.content.Intent
+import androidx.test.core.app.ApplicationProvider
+import com.example.core.ApkVerificationResult
 import com.example.core.GitHubReleaseUpdateChecker
+import com.example.core.InAppApkUpdater
 import com.example.data.model.AppConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 class GitHubReleaseUpdateCheckerTest {
@@ -110,5 +116,32 @@ class GitHubReleaseUpdateCheckerTest {
             installedVersionName = "1.0"
         )
         assertEquals(base, merged)
+    }
+
+    @Test
+    fun inAppApkUpdater_validatesUrlsAndFormatsSize() {
+        assertTrue(InAppApkUpdater.isDirectApkUrl("https://github.com/HLCodeVerse/Quikiapp/releases/download/v1.0.12/Quicki-v1.0.12-b13.apk"))
+        assertFalse(InAppApkUpdater.isDirectApkUrl("http://example.com/app.apk"))
+        assertFalse(InAppApkUpdater.isDirectApkUrl("https://github.com/HLCodeVerse/Quikiapp/releases/tag/v1.0.12"))
+        assertEquals("512 KB", InAppApkUpdater.formatFileSize(512L * 1024L))
+        assertEquals("2.5 MB", InAppApkUpdater.formatFileSize((2.5 * 1024 * 1024).toLong()))
+    }
+
+    @Test
+    fun verifyDownloadedApk_rejectsMissingAndNonZipFiles() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val missingFile = File(context.filesDir, "missing-update.apk").apply { delete() }
+        assertTrue(InAppApkUpdater.verifyDownloadedApk(context, missingFile) is ApkVerificationResult.Unreadable)
+        assertNull(InAppApkUpdater.buildInstallIntent(context, missingFile))
+
+        val corruptFile = File(context.filesDir, "corrupt-update.apk").apply {
+            writeText("not-a-zip-file")
+        }
+        assertTrue(InAppApkUpdater.verifyDownloadedApk(context, corruptFile) is ApkVerificationResult.Unreadable)
+        corruptFile.delete()
+
+        val uninstallIntent = InAppApkUpdater.buildUninstallIntent(context)
+        assertEquals(Intent.ACTION_DELETE, uninstallIntent.action)
+        assertEquals("package:${context.packageName}", uninstallIntent.dataString)
     }
 }

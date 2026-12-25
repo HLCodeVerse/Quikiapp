@@ -15,13 +15,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,55 +32,55 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.example.core.OsmRouteResult
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import com.example.core.OsmRoutingService
 import com.example.core.QuickiNotificationHelper
 import com.example.core.inferRegionFromPin
+import com.example.core.inferStateFromCityOrPin
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.QuickiRadius
 import com.example.ui.theme.QuickiSpacing
@@ -89,12 +92,8 @@ import kotlinx.coroutines.withContext
 import org.osmdroid.events.MapListener
 import org.osmdroid.events.ScrollEvent
 import org.osmdroid.events.ZoomEvent
-import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polyline
 import java.util.Locale
 import kotlin.coroutines.resume
 
@@ -103,6 +102,7 @@ data class PickedLocationResult(
     val streetLine: String,
     val landmark: String,
     val city: String,
+    val state: String,
     val pincode: String,
     val latitude: Double,
     val longitude: Double
@@ -113,29 +113,32 @@ private data class ResolvedAddress(
     val subtitle: String,
     val streetLine: String,
     val city: String,
+    val state: String,
     val pincode: String,
     val latitude: Double,
     val longitude: Double
 )
 
 /**
- * Interactive OpenStreetMap (OSMDroid) location picker sheet with
- * forward search, GPS "Use Current Location", fixed center pin, and debounced reverse geocoding.
- * 100% free and API-key-free.
+ * Full-screen interactive OpenStreetMap (OSMDroid) location picker dialog:
+ * - Full-screen Dialog (never dismisses on downward map pan/drag)
+ * - Touch-isolated QuikiMapView so pinch-to-zoom & pan never drop gestures
+ * - Explicit +/- zoom buttons + GPS center + Free OSM layer switcher
+ * - Forward search (Android Geocoder + Nominatim fallback) & debounced reverse geocoding
+ * - Confirm Location always works smoothly, even offline.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LocationPickerSheet(
     initialAddressText: String? = null,
     onDismiss: () -> Unit,
     onConfirmLocation: (PickedLocationResult) -> Unit,
     onOpenSavedAddresses: (() -> Unit)? = null,
-    initialShowRoute: Boolean = false
+    @Suppress("UNUSED_PARAMETER") initialShowRoute: Boolean = false
 ) {
     val accent = LocalQuickiAccent.current
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val initialCenter = remember(initialAddressText) {
         val gps = if (QuickiNotificationHelper.hasLocationPermission(context)) {
@@ -144,17 +147,12 @@ fun LocationPickerSheet(
         gps ?: inferInitialGeoPoint(initialAddressText)
     }
 
-    var mapViewRef by remember { mutableStateOf<MapView?>(null) }
+    var mapViewRef by remember { mutableStateOf<QuikiMapView?>(null) }
     var centerPoint by remember { mutableStateOf(initialCenter) }
-    var moveCounter by remember { mutableIntStateOf(0) }
+    var settledSeq by remember { mutableIntStateOf(0) }
+    var skipGeocodeUntilMs by remember { mutableLongStateOf(0L) }
     var mapLayer by remember { mutableStateOf(QuickiMapLayer.STREET) }
-
-    var showRoute by remember { mutableStateOf(initialShowRoute) }
-    var isFetchingRoute by remember { mutableStateOf(false) }
-    var activeRoute by remember { mutableStateOf<OsmRouteResult?>(null) }
-    var routeOrigin by remember { mutableStateOf<GeoPoint?>(null) }
-    val routeLineRef = remember { mutableStateOf<Polyline?>(null) }
-    val originMarkerRef = remember { mutableStateOf<Marker?>(null) }
+    var statusNotice by remember { mutableStateOf<String?>(null) }
 
     var searchQuery by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
@@ -166,10 +164,25 @@ fun LocationPickerSheet(
     var selectedLabel by remember { mutableStateOf("Home") }
     var flatNote by remember { mutableStateOf("") }
     var manualCity by remember { mutableStateOf("") }
+    var manualState by remember { mutableStateOf("") }
     var manualPin by remember { mutableStateOf("") }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     var hasLocationPermission by remember {
         mutableStateOf(QuickiNotificationHelper.hasLocationPermission(context))
+    }
+
+    val moveToCurrentGps: () -> Unit = {
+        requestCurrentOrLastKnownGeoPoint(context) { loc ->
+            if (loc != null) {
+                statusNotice = null
+                centerPoint = loc
+                mapViewRef?.controller?.animateTo(loc, 16.0, 500L)
+                settledSeq++
+            } else {
+                statusNotice = "GPS fix unavailable — pan map to adjust pin"
+            }
+        }
     }
 
     val gpsLauncher = rememberLauncherForActivityResult(
@@ -179,34 +192,61 @@ fun LocationPickerSheet(
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         hasLocationPermission = granted
         if (granted) {
-            val loc = readLastKnownGeoPoint(context)
-            if (loc != null) {
-                centerPoint = loc
-                mapViewRef?.controller?.animateTo(loc, 16.0, 550L)
-                moveCounter++
-            }
+            moveToCurrentGps()
+        } else {
+            statusNotice = "Location permission denied — drag map or search area"
         }
     }
 
-    // Debounced reverse geocoding when user pans/zooms map
-    LaunchedEffect(moveCounter) {
-        delay(420)
+    // Auto-clear transient map notice
+    LaunchedEffect(statusNotice) {
+        if (statusNotice != null) {
+            delay(3000)
+            statusNotice = null
+        }
+    }
+
+    // Debounced reverse geocoding only after user stops panning/zooming
+    LaunchedEffect(settledSeq) {
+        delay(350)
+        if (System.currentTimeMillis() < skipGeocodeUntilMs) {
+            return@LaunchedEffect
+        }
+        val target = mapViewRef?.mapCenter?.let { GeoPoint(it.latitude, it.longitude) } ?: centerPoint
+        centerPoint = target
         isResolving = true
-        val target = centerPoint
         val result = reverseGeocodePoint(context, target.latitude, target.longitude)
+        if (System.currentTimeMillis() < skipGeocodeUntilMs) {
+            isResolving = false
+            return@LaunchedEffect
+        }
         if (result != null) {
             resolved = result
             if (result.city.isNotBlank()) manualCity = result.city
-            if (result.pincode.length == 6) manualPin = result.pincode
+            if (result.state.isNotBlank()) manualState = result.state
+            if (result.pincode.length == 6) {
+                manualPin = result.pincode
+                if (manualState.isBlank()) {
+                    inferRegionFromPin(result.pincode)?.let { manualState = it.state }
+                }
+            }
+            validationError = null
         } else {
             val pinFromHint = extractPin(initialAddressText)
             val inferred = pinFromHint?.let { inferRegionFromPin(it) }
+            val fallbackCity = manualCity.ifBlank { inferred?.suggestedCity.orEmpty() }
+            val fallbackPin = manualPin.ifBlank { pinFromHint.orEmpty() }
+            val fallbackState = manualState.ifBlank { inferred?.state.orEmpty() }
+            if (fallbackCity.isNotBlank()) manualCity = fallbackCity
+            if (fallbackState.isNotBlank()) manualState = fallbackState
+            if (fallbackPin.length == 6) manualPin = fallbackPin
             resolved = ResolvedAddress(
-                title = inferred?.suggestedCity ?: "Selected Map Location",
+                title = inferred?.suggestedCity ?: "Pinned Map Spot",
                 subtitle = String.format(Locale.US, "%.4f, %.4f", target.latitude, target.longitude),
                 streetLine = "",
-                city = manualCity.ifBlank { inferred?.suggestedCity.orEmpty() },
-                pincode = manualPin.ifBlank { pinFromHint.orEmpty() },
+                city = fallbackCity,
+                state = fallbackState,
+                pincode = fallbackPin,
                 latitude = target.latitude,
                 longitude = target.longitude
             )
@@ -214,286 +254,209 @@ fun LocationPickerSheet(
         isResolving = false
     }
 
-    // Debounced forward search using Android Geocoder
+    // Debounced forward search using Android Geocoder + Nominatim fallback
     LaunchedEffect(searchQuery) {
         val q = searchQuery.trim()
         if (q.length < 3) {
             searchResults = emptyList()
             isSearching = false
+            if (q.isEmpty()) showSearchResults = false
             return@LaunchedEffect
         }
-        delay(400)
+        delay(380)
         isSearching = true
         searchResults = forwardGeocodeQuery(context, q)
         isSearching = false
         showSearchResults = true
     }
 
-    // Live OSRM driving route from user GPS (or nearby Quicki hub fallback) to pinned address
-    LaunchedEffect(showRoute, moveCounter, hasLocationPermission) {
-        if (!showRoute) {
-            activeRoute = null
-            routeOrigin = null
-            return@LaunchedEffect
-        }
-        delay(350)
-        isFetchingRoute = true
-        val dest = centerPoint
-        val gps = if (hasLocationPermission) readLastKnownGeoPoint(context) else null
-        val origin = if (gps != null && OsmRoutingService.haversineKm(gps, dest) > 0.15) {
-            gps
-        } else {
-            // Anchor ~1.8 km southwest of destination for instant route preview when GPS matches pin or is unavailable
-            GeoPoint(dest.latitude - 0.012, dest.longitude - 0.014)
-        }
-        routeOrigin = origin
-        val fetched = OsmRoutingService.fetchDrivingRoute(origin, dest)
-        activeRoute = fetched
-        isFetchingRoute = false
-        mapViewRef?.let { map ->
-            if (fetched.points.size >= 2) {
-                runCatching {
-                    val box = BoundingBox.fromGeoPoints(fetched.points)
-                    map.zoomToBoundingBox(box, true, 96)
-                }
-            }
-        }
-    }
-
-    ModalBottomSheet(
+    Dialog(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        dragHandle = null,
-        containerColor = Color.White,
-        shape = RoundedCornerShape(topStart = QuickiRadius.sheetTop, topEnd = QuickiRadius.sheetTop)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.92f)
-                .background(Color.White)
+        Surface(
+            color = Color.White,
+            modifier = Modifier.fillMaxSize()
         ) {
-            // Header
-            Row(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 6.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxSize()
+                    .background(Color.White)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
             ) {
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("loc_picker_back")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Close location picker",
-                        tint = accent.textPrimary
-                    )
-                }
-                Text(
-                    text = "Select Delivery Location",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = accent.textPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                if (onOpenSavedAddresses != null) {
-                    TextButton(
-                        onClick = {
-                            onDismiss()
-                            onOpenSavedAddresses()
-                        },
-                        modifier = Modifier.testTag("loc_picker_saved_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Bookmarks,
-                            contentDescription = null,
-                            tint = accent.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Saved",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = accent.primary
-                        )
-                    }
-                }
-            }
-
-            // Search bar
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = {
-                    searchQuery = it
-                    if (it.isBlank()) showSearchResults = false
-                },
-                placeholder = {
-                    Text(
-                        text = "Search area, street, city or PIN...",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = accent.textMuted
-                    )
-                },
-                leadingIcon = {
-                    Icon(Icons.Filled.Search, contentDescription = null, tint = accent.primary)
-                },
-                trailingIcon = {
-                    when {
-                        isSearching -> CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = accent.primary
-                        )
-                        searchQuery.isNotEmpty() -> IconButton(
-                            onClick = {
-                                searchQuery = ""
-                                searchResults = emptyList()
-                                showSearchResults = false
-                            }
-                        ) {
-                            Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = accent.textMuted)
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(QuickiRadius.input),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = accent.surfaceSoft,
-                    unfocusedContainerColor = accent.surfaceSoft,
-                    focusedBorderColor = accent.primary,
-                    unfocusedBorderColor = Color.Transparent
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 6.dp)
-                    .testTag("loc_picker_search_input")
-            )
-
-            // Search suggestions overlay or Map
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                // Real OpenStreetMap MapView with multi-layer free tiles & live OSRM routing overlay
-                AndroidView(
-                    factory = { ctx ->
-                        ensureOsmConfig(ctx)
-                        MapView(ctx).apply {
-                            setTileSource(mapLayer.tileSource())
-                            setUseDataConnection(true)
-                            setMultiTouchControls(true)
-                            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-                            isTilesScaledToDpi = true
-                            minZoomLevel = 4.0
-                            maxZoomLevel = 19.0
-                            controller.setZoom(15.5)
-                            controller.setCenter(initialCenter)
-
-                            val routePoly = Polyline(this).apply {
-                                outlinePaint.color = accent.primary.toArgb()
-                                outlinePaint.strokeWidth = 12f
-                                outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
-                                outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
-                            }
-                            overlays.add(routePoly)
-                            routeLineRef.value = routePoly
-
-                            addMapListener(object : MapListener {
-                                override fun onScroll(event: ScrollEvent?): Boolean {
-                                    val c = mapCenter
-                                    centerPoint = GeoPoint(c.latitude, c.longitude)
-                                    moveCounter++
-                                    return false
-                                }
-
-                                override fun onZoom(event: ZoomEvent?): Boolean {
-                                    val c = mapCenter
-                                    centerPoint = GeoPoint(c.latitude, c.longitude)
-                                    moveCounter++
-                                    return false
-                                }
-                            })
-                            onResume()
-                            mapViewRef = this
-                        }
-                    },
-                    update = { map ->
-                        if (map.tileProvider.tileSource.name() != mapLayer.tileSource().name()) {
-                            map.setTileSource(mapLayer.tileSource())
-                        }
-                        val poly = routeLineRef.value
-                        val pts = activeRoute?.points.orEmpty()
-                        poly?.apply {
-                            outlinePaint.color = accent.primary.toArgb()
-                            setPoints(if (showRoute) pts else emptyList())
-                        }
-                        val orig = routeOrigin
-                        if (showRoute && orig != null) {
-                            val existing = originMarkerRef.value
-                            if (existing == null) {
-                                val marker = Marker(map).apply {
-                                    position = orig
-                                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                                    title = if (hasLocationPermission) "Your Location" else "Nearby Hub"
-                                }
-                                map.overlays.add(marker)
-                                originMarkerRef.value = marker
-                            } else {
-                                existing.position = orig
-                                existing.setVisible(true)
-                            }
-                        } else {
-                            originMarkerRef.value?.setVisible(false)
-                        }
-                        map.invalidate()
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
-
-                DisposableEffect(Unit) {
-                    onDispose {
-                        mapViewRef?.onPause()
-                        mapViewRef?.onDetach()
-                    }
-                }
-
-                // Top-end free map layer switcher (Street / Clean / Detail)
-                Surface(
-                    onClick = { mapLayer = mapLayer.next() },
-                    shape = RoundedCornerShape(QuickiRadius.pill),
-                    color = Color.White.copy(alpha = 0.96f),
-                    shadowElevation = 4.dp,
+                // Header
+                Row(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("loc_picker_layer_button")
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = 10.dp, top = 6.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("loc_picker_back")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Layers,
-                            contentDescription = "Switch map layer",
-                            tint = accent.primary,
-                            modifier = Modifier.size(16.dp)
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Close location picker",
+                            tint = accent.textPrimary
                         )
-                        Text(
-                            text = mapLayer.label,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = accent.textPrimary
-                        )
+                    }
+                    Text(
+                        text = "Select Delivery Location",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = accent.textPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (onOpenSavedAddresses != null) {
+                        TextButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenSavedAddresses()
+                            },
+                            modifier = Modifier.testTag("loc_picker_saved_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Bookmarks,
+                                contentDescription = null,
+                                tint = accent.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Saved",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = accent.primary
+                            )
+                        }
                     }
                 }
 
-                // Subtle OpenStreetMap attribution when route badge isn't occupying top-start
-                if (!showRoute) {
+                // Search bar
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = {
+                        searchQuery = it
+                        if (it.isBlank()) showSearchResults = false
+                    },
+                    placeholder = {
+                        Text(
+                            text = "Search area, street, city or PIN...",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = accent.textMuted
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(Icons.Filled.Search, contentDescription = null, tint = accent.primary)
+                    },
+                    trailingIcon = {
+                        when {
+                            isSearching -> CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = accent.primary
+                            )
+                            searchQuery.isNotEmpty() -> IconButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    searchResults = emptyList()
+                                    showSearchResults = false
+                                }
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = accent.textMuted)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(QuickiRadius.input),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = accent.surfaceSoft,
+                        unfocusedContainerColor = accent.surfaceSoft,
+                        focusedBorderColor = accent.primary,
+                        unfocusedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 6.dp)
+                        .testTag("loc_picker_search_input")
+                )
+
+                // Interactive Map viewport + Center Pin + Search Overlay
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 200.dp)
+                        .fillMaxWidth()
+                ) {
+                    val settleRunnable = remember { mutableStateOf<Runnable?>(null) }
+
+                    AndroidView(
+                        factory = { ctx ->
+                            ensureOsmConfig(ctx)
+                            QuikiMapView(ctx).apply {
+                                setTileSource(mapLayer.tileSource())
+                                setUseDataConnection(true)
+                                setMultiTouchControls(true)
+                                isHorizontalMapRepetitionEnabled = false
+                                isVerticalMapRepetitionEnabled = false
+                                zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+                                isTilesScaledToDpi = true
+                                minZoomLevel = 4.0
+                                maxZoomLevel = 20.0
+                                controller.setZoom(15.0)
+                                controller.setCenter(initialCenter)
+
+                                addMapListener(object : MapListener {
+                                    private fun scheduleReverseGeocode() {
+                                        settleRunnable.value?.let { removeCallbacks(it) }
+                                        val task = Runnable {
+                                            val c = mapCenter
+                                            centerPoint = GeoPoint(c.latitude, c.longitude)
+                                            settledSeq++
+                                        }
+                                        settleRunnable.value = task
+                                        postDelayed(task, 260L)
+                                    }
+
+                                    override fun onScroll(event: ScrollEvent?): Boolean {
+                                        scheduleReverseGeocode()
+                                        return false
+                                    }
+
+                                    override fun onZoom(event: ZoomEvent?): Boolean {
+                                        scheduleReverseGeocode()
+                                        return false
+                                    }
+                                })
+                                onResume()
+                                mapViewRef = this
+                            }
+                        },
+                        update = { map ->
+                            if (map.tileProvider.tileSource.name() != mapLayer.tileSource().name()) {
+                                map.setTileSource(mapLayer.tileSource())
+                                map.invalidate()
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+
+                    DisposableEffect(Unit) {
+                        onDispose {
+                            settleRunnable.value?.let { mapViewRef?.removeCallbacks(it) }
+                            mapViewRef?.onPause()
+                            mapViewRef?.onDetach()
+                        }
+                    }
+
+                    // Top-start OpenStreetMap attribution
                     Surface(
                         shape = RoundedCornerShape(4.dp),
-                        color = Color.White.copy(alpha = 0.84f),
+                        color = Color.White.copy(alpha = 0.85f),
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(10.dp)
@@ -505,390 +468,459 @@ fun LocationPickerSheet(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
                     }
-                }
 
-                // Floating live Route summary pill when routing is active
-                if (showRoute) {
+                    // Top-end free map layer switcher (Street / Clean / Detail)
                     Surface(
+                        onClick = { mapLayer = mapLayer.next() },
                         shape = RoundedCornerShape(QuickiRadius.pill),
-                        color = Color(0xFF161616).copy(alpha = 0.92f),
-                        shadowElevation = 6.dp,
+                        color = Color.White.copy(alpha = 0.96f),
+                        shadowElevation = 4.dp,
                         modifier = Modifier
-                            .align(Alignment.TopStart)
+                            .align(Alignment.TopEnd)
                             .padding(10.dp)
-                            .testTag("loc_picker_route_badge")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AltRoute,
-                                contentDescription = null,
-                                tint = Color(0xFFFFB066),
-                                modifier = Modifier.size(15.dp)
-                            )
-                            val badgeText = when {
-                                isFetchingRoute -> "Calculating route..."
-                                activeRoute != null -> {
-                                    val r = activeRoute!!
-                                    "${String.format(Locale.US, "%.1f km", r.distanceKm)} • ~${r.durationMinutes} min"
-                                }
-                                else -> "Route active"
-                            }
-                            Text(
-                                text = badgeText,
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
-                            )
-                        }
-                    }
-                }
-
-                // Fixed center pin (move the map underneath it like Swiggy/Zomato)
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .offset(y = (-20).dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Surface(
-                        color = Color(0xFF161616),
-                        shape = RoundedCornerShape(QuickiRadius.pill),
-                        shadowElevation = 4.dp
-                    ) {
-                        Text(
-                            text = if (isResolving) "Locating..." else "Move map to adjust pin",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    Icon(
-                        imageVector = Icons.Filled.LocationOn,
-                        contentDescription = "Selected delivery pin",
-                        tint = accent.primary,
-                        modifier = Modifier.size(44.dp)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(width = 14.dp, height = 5.dp)
-                            .background(Color.Black.copy(alpha = 0.22f), CircleShape)
-                    )
-                }
-
-                // Floating controls row: Use Current GPS + Route toggle + External Directions
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = 12.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        onClick = {
-                            if (hasLocationPermission) {
-                                val loc = readLastKnownGeoPoint(context)
-                                if (loc != null) {
-                                    centerPoint = loc
-                                    mapViewRef?.controller?.animateTo(loc, 16.0, 550L)
-                                    moveCounter++
-                                }
-                            } else {
-                                gpsLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    )
-                                )
-                            }
-                        },
-                        shape = RoundedCornerShape(QuickiRadius.pill),
-                        color = Color.White,
-                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier
                             .minimumInteractiveComponentSize()
-                            .testTag("loc_picker_gps_button")
+                            .testTag("loc_picker_layer_button")
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.MyLocation,
-                                contentDescription = "Use current GPS location",
+                                imageVector = Icons.Filled.Layers,
+                                contentDescription = "Switch map layer",
                                 tint = accent.primary,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = if (hasLocationPermission) "GPS" else "Enable GPS",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = accent.primary
+                                text = mapLayer.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textPrimary
                             )
                         }
                     }
 
-                    Surface(
-                        onClick = { showRoute = !showRoute },
-                        shape = RoundedCornerShape(QuickiRadius.pill),
-                        color = if (showRoute) accent.primary else Color.White,
-                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
-                        shadowElevation = 6.dp,
+                    // Fixed center pin (pan map underneath to pick exact delivery spot)
+                    Column(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("loc_picker_route_toggle")
+                            .align(Alignment.Center)
+                            .offset(y = (-22).dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AltRoute,
-                                contentDescription = "Show driving route",
-                                tint = if (showRoute) Color.White else accent.primary,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Text(
-                                text = if (showRoute) "Hide Route" else "Route",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (showRoute) Color.White else accent.primary
-                            )
-                        }
-                    }
-
-                    if (showRoute) {
                         Surface(
-                            onClick = {
-                                OsmRoutingService.openExternalNavigation(
-                                    context = context,
-                                    destLat = centerPoint.latitude,
-                                    destLon = centerPoint.longitude,
-                                    label = resolved?.title ?: "Selected Location"
-                                )
-                            },
-                            shape = RoundedCornerShape(QuickiRadius.pill),
                             color = Color(0xFF161616),
-                            shadowElevation = 6.dp,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("loc_picker_directions_button")
+                            shape = RoundedCornerShape(QuickiRadius.pill),
+                            shadowElevation = 4.dp
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Navigation,
-                                    contentDescription = "Turn-by-turn directions",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                if (isResolving) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(10.dp),
+                                        strokeWidth = 1.6.dp,
+                                        color = Color.White
+                                    )
+                                }
                                 Text(
-                                    text = "Go",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    text = if (isResolving) "Detecting area..." else "Move map to adjust pin",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = Color.White
                                 )
                             }
                         }
+                        Spacer(Modifier.height(4.dp))
+                        Icon(
+                            imageVector = Icons.Filled.LocationOn,
+                            contentDescription = "Selected delivery pin",
+                            tint = accent.primary,
+                            modifier = Modifier.size(44.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(width = 14.dp, height = 5.dp)
+                                .background(Color.Black.copy(alpha = 0.22f), CircleShape)
+                        )
                     }
-                }
 
-                // Forward search results dropdown
-                if (showSearchResults && searchResults.isNotEmpty()) {
-                    Surface(
-                        shape = RoundedCornerShape(QuickiRadius.card),
-                        color = Color.White,
-                        shadowElevation = 8.dp,
-                        border = BorderStroke(1.dp, accent.divider),
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(horizontal = QuickiSpacing.screenHorizontal)
-                            .fillMaxWidth()
-                    ) {
-                        LazyColumn(modifier = Modifier.height((searchResults.size * 60).coerceAtMost(240).dp)) {
-                            items(searchResults) { item ->
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            val pt = GeoPoint(item.latitude, item.longitude)
-                                            centerPoint = pt
-                                            resolved = item
-                                            if (item.city.isNotBlank()) manualCity = item.city
-                                            if (item.pincode.length == 6) manualPin = item.pincode
-                                            mapViewRef?.controller?.animateTo(pt, 16.0, 500L)
-                                            showSearchResults = false
-                                            searchQuery = ""
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 10.dp)
-                                ) {
-                                    Text(
-                                        text = item.title,
-                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = accent.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = item.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = accent.textMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                HorizontalDivider(color = accent.divider)
-                            }
+                    // Transient status notice pill (e.g. GPS fix feedback)
+                    if (!statusNotice.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(QuickiRadius.pill),
+                            color = Color(0xFF161616).copy(alpha = 0.90f),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(start = 12.dp, bottom = 14.dp)
+                        ) {
+                            Text(
+                                text = statusNotice.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                            )
                         }
                     }
-                }
-            }
 
-            // Bottom Address Confirmation Card
-            Surface(
-                color = Color.White,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .shadow(12.dp, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    // Bottom-end Zoom +/- and Current GPS buttons
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(12.dp),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Surface(
-                            shape = CircleShape,
-                            color = accent.tint,
-                            modifier = Modifier.size(38.dp)
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color.White.copy(alpha = 0.96f),
+                            shadowElevation = 6.dp,
+                            border = BorderStroke(1.dp, accent.divider)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(42.dp)
+                                        .clickable { mapViewRef?.controller?.zoomIn() }
+                                        .testTag("loc_picker_zoom_in"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Filled.Add, contentDescription = "Zoom in", tint = accent.textPrimary, modifier = Modifier.size(20.dp))
+                                }
+                                HorizontalDivider(modifier = Modifier.width(28.dp), color = accent.divider)
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(42.dp)
+                                        .clickable { mapViewRef?.controller?.zoomOut() }
+                                        .testTag("loc_picker_zoom_out"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Filled.Remove, contentDescription = "Zoom out", tint = accent.textPrimary, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                if (hasLocationPermission) {
+                                    moveToCurrentGps()
+                                } else {
+                                    gpsLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(QuickiRadius.pill),
+                            color = Color.White,
+                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.4f)),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("loc_picker_gps_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Filled.LocationOn,
-                                    contentDescription = null,
+                                    imageVector = Icons.Filled.MyLocation,
+                                    contentDescription = "Use current GPS location",
                                     tint = accent.primary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Text(
+                                    text = if (hasLocationPermission) "Use GPS" else "Enable GPS",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.primary
                                 )
                             }
                         }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = resolved?.title ?: "Detecting locality...",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = accent.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = resolved?.subtitle ?: "Pan the map to pin your exact spot",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = accent.textMuted,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
 
-                    // Label chips
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Home", "Work", "Other").forEach { tag ->
-                            val selected = selectedLabel == tag
-                            FilterChip(
-                                selected = selected,
-                                onClick = { selectedLabel = tag },
-                                label = {
-                                    Text(
-                                        text = tag,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = accent.tint,
-                                    selectedLabelColor = accent.primary
+                    // Forward search results dropdown
+                    if (showSearchResults && (searchResults.isNotEmpty() || (!isSearching && searchQuery.trim().length >= 3))) {
+                        Surface(
+                            shape = RoundedCornerShape(QuickiRadius.card),
+                            color = Color.White,
+                            shadowElevation = 8.dp,
+                            border = BorderStroke(1.dp, accent.divider),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .zIndex(10f)
+                                .padding(horizontal = QuickiSpacing.screenHorizontal)
+                                .fillMaxWidth()
+                        ) {
+                            if (searchResults.isEmpty()) {
+                                Text(
+                                    text = "No places found for \"${searchQuery.trim()}\". Try another landmark or drag map.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accent.textMuted,
+                                    modifier = Modifier.padding(14.dp)
                                 )
-                            )
+                            } else {
+                                LazyColumn(modifier = Modifier.height((searchResults.size * 62).coerceAtMost(240).dp)) {
+                                    items(searchResults) { item ->
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    val pt = GeoPoint(item.latitude, item.longitude)
+                                                    skipGeocodeUntilMs = System.currentTimeMillis() + 1400L
+                                                    centerPoint = pt
+                                                    resolved = item
+                                                    isResolving = false
+                                                    if (item.city.isNotBlank()) manualCity = item.city
+                                                    if (item.state.isNotBlank()) manualState = item.state
+                                                    if (item.pincode.length == 6) {
+                                                        manualPin = item.pincode
+                                                        if (manualState.isBlank()) {
+                                                            inferRegionFromPin(item.pincode)?.let { manualState = it.state }
+                                                        }
+                                                    }
+                                                    validationError = null
+                                                    mapViewRef?.controller?.animateTo(pt, 16.0, 500L)
+                                                    showSearchResults = false
+                                                    searchQuery = ""
+                                                    focusManager.clearFocus()
+                                                }
+                                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = item.title,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = accent.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = item.subtitle,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = accent.textMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        HorizontalDivider(color = accent.divider)
+                                    }
+                                }
+                            }
                         }
                     }
+                }
 
-                    // Optional House/Flat detail
-                    OutlinedTextField(
-                        value = flatNote,
-                        onValueChange = { flatNote = it },
-                        placeholder = { Text("Flat / House no. / Building (optional)") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(QuickiRadius.input),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = accent.surfaceSoft,
-                            unfocusedContainerColor = accent.surfaceSoft,
-                            focusedBorderColor = accent.primary,
-                            unfocusedBorderColor = Color.Transparent
-                        ),
+                // Bottom Address Confirmation Card
+                Surface(
+                    color = Color.White,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .shadow(12.dp, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("loc_picker_flat_input")
-                    )
-
-                    // Show editable City/PIN only if Geocoder couldn't determine them cleanly
-                    val needsManualCity = (resolved?.city.isNullOrBlank())
-                    if (needsManualCity) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
-                                value = manualCity,
-                                onValueChange = { manualCity = it },
-                                placeholder = { Text("City / Town") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(QuickiRadius.input),
-                                modifier = Modifier.weight(1f)
-                            )
-                            OutlinedTextField(
-                                value = manualPin,
-                                onValueChange = { manualPin = it.filter(Char::isDigit).take(6) },
-                                placeholder = { Text("PIN") },
-                                singleLine = true,
-                                shape = RoundedCornerShape(QuickiRadius.input),
-                                modifier = Modifier.width(116.dp)
-                            )
+                            .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = accent.tint,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.LocationOn,
+                                        contentDescription = null,
+                                        tint = accent.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = resolved?.title ?: if (isResolving) "Detecting locality..." else "Selected Map Location",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = resolved?.subtitle ?: String.format(
+                                        Locale.US,
+                                        "%.4f, %.4f · Drag map to fine-tune pin",
+                                        centerPoint.latitude,
+                                        centerPoint.longitude
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accent.textMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
-                    }
 
-                    PrimaryButton(
-                        text = "Confirm Location",
-                        enabled = !isResolving,
-                        onClick = {
-                            scope.launch {
-                                val r = resolved
-                                val cityFinal = manualCity.ifBlank { r?.city.orEmpty() }.ifBlank { "Selected Area" }
-                                val pinFinal = manualPin.ifBlank { r?.pincode.orEmpty() }
-                                val baseLine = listOf(flatNote.trim(), r?.streetLine.orEmpty().ifBlank { r?.title.orEmpty() })
-                                    .filter { it.isNotBlank() }
-                                    .joinToString(", ")
-                                    .ifBlank { cityFinal }
-                                onConfirmLocation(
-                                    PickedLocationResult(
-                                        label = selectedLabel,
-                                        streetLine = baseLine,
-                                        landmark = "",
-                                        city = cityFinal,
-                                        pincode = pinFinal,
-                                        latitude = centerPoint.latitude,
-                                        longitude = centerPoint.longitude
+                        // Label chips
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("Home", "Work", "Other").forEach { tag ->
+                                val selected = selectedLabel == tag
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { selectedLabel = tag },
+                                    label = {
+                                        Text(
+                                            text = tag,
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = accent.tint,
+                                        selectedLabelColor = accent.primary
                                     )
                                 )
                             }
-                        },
-                        testTag = "loc_picker_confirm_button"
-                    )
+                        }
+
+                        // Optional House/Flat detail
+                        OutlinedTextField(
+                            value = flatNote,
+                            onValueChange = {
+                                flatNote = it
+                                validationError = null
+                            },
+                            placeholder = { Text("Flat / House no. / Building (optional)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(QuickiRadius.input),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = accent.surfaceSoft,
+                                unfocusedContainerColor = accent.surfaceSoft,
+                                focusedBorderColor = accent.primary,
+                                unfocusedBorderColor = Color.Transparent
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("loc_picker_flat_input")
+                        )
+
+                        val resolvedPin = manualPin.ifBlank { resolved?.pincode.orEmpty() }.filter(Char::isDigit).take(6)
+                        val resolvedCity = manualCity.ifBlank { resolved?.city.orEmpty() }
+                        val resolvedState = manualState.ifBlank { resolved?.state.orEmpty() }
+                        val hasValidPin = Regex("^[1-9][0-9]{5}$").matches(resolvedPin)
+                        val needsManualFields = resolvedCity.trim().length < 2 ||
+                            resolvedState.trim().length < 2 ||
+                            !hasValidPin ||
+                            validationError != null
+                        if (needsManualFields) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedTextField(
+                                    value = manualCity,
+                                    onValueChange = {
+                                        manualCity = it
+                                        validationError = null
+                                    },
+                                    placeholder = { Text("City / Town") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(QuickiRadius.input),
+                                    modifier = Modifier.weight(1f).testTag("loc_picker_city_input")
+                                )
+                                OutlinedTextField(
+                                    value = manualState,
+                                    onValueChange = {
+                                        manualState = it
+                                        validationError = null
+                                    },
+                                    placeholder = { Text("State") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(QuickiRadius.input),
+                                    modifier = Modifier.weight(1f).testTag("loc_picker_state_input")
+                                )
+                                OutlinedTextField(
+                                    value = manualPin,
+                                    onValueChange = {
+                                        val clean = it.filter(Char::isDigit).take(6)
+                                        manualPin = clean
+                                        if (clean.length == 6) {
+                                            inferRegionFromPin(clean)?.let { info ->
+                                                if (manualCity.isBlank()) manualCity = info.suggestedCity
+                                                if (manualState.isBlank()) manualState = info.state
+                                            }
+                                        }
+                                        validationError = null
+                                    },
+                                    placeholder = { Text("6-digit PIN") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(QuickiRadius.input),
+                                    modifier = Modifier.width(108.dp).testTag("loc_picker_pin_input")
+                                )
+                            }
+                        }
+
+                        if (!validationError.isNullOrBlank()) {
+                            Text(
+                                text = validationError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = accent.error
+                            )
+                        }
+
+                        PrimaryButton(
+                            text = "Confirm Location",
+                            enabled = true,
+                            onClick = {
+                                scope.launch {
+                                    val r = resolved
+                                    val cityFinal = manualCity.ifBlank { r?.city.orEmpty() }.trim()
+                                    val pinFinal = manualPin.ifBlank { r?.pincode.orEmpty() }.filter(Char::isDigit).take(6)
+                                    val stateFinal = manualState.ifBlank { r?.state.orEmpty() }
+                                        .trim()
+                                        .ifBlank { inferStateFromCityOrPin(cityFinal, pinFinal) }
+                                    val baseLine = listOf(
+                                        flatNote.trim(),
+                                        r?.streetLine.orEmpty().ifBlank { r?.title.orEmpty() }
+                                    )
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(", ")
+                                        .ifBlank { cityFinal }
+                                    when {
+                                        baseLine.trim().length < 3 -> {
+                                            validationError = "Enter your flat, house no., or street name."
+                                        }
+                                        cityFinal.length < 2 -> {
+                                            validationError = "Enter your city or town to save this address."
+                                        }
+                                        !Regex("^[1-9][0-9]{5}$").matches(pinFinal) -> {
+                                            validationError = "Enter a valid 6-digit Indian PIN code."
+                                        }
+                                        else -> {
+                                            validationError = null
+                                            onConfirmLocation(
+                                                PickedLocationResult(
+                                                    label = selectedLabel,
+                                                    streetLine = baseLine,
+                                                    landmark = "",
+                                                    city = cityFinal,
+                                                    state = stateFinal,
+                                                    pincode = pinFinal,
+                                                    latitude = centerPoint.latitude,
+                                                    longitude = centerPoint.longitude
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            },
+                            testTag = "loc_picker_confirm_button"
+                        )
+                    }
                 }
             }
         }
@@ -920,9 +952,7 @@ private fun inferInitialGeoPoint(addressText: String?): GeoPoint {
             GeoPoint(13.0827, 80.2707)
         pin?.startsWith("700") == true || "kolkata" in lower ->
             GeoPoint(22.5726, 88.3639)
-        pin?.startsWith("560") == true || "bengaluru" in lower || "bangalore" in lower ->
-            GeoPoint(12.9716, 77.5946)
-        else -> GeoPoint(20.5937, 78.9629) // India center
+        else -> GeoPoint(12.9716, 77.5946) // Bengaluru city center default so street tiles render immediately
     }
 }
 
@@ -956,6 +986,7 @@ private suspend fun reverseGeocodePoint(
             subtitle = place.subtitle,
             streetLine = place.streetLine,
             city = place.city,
+            state = place.state,
             pincode = place.pincode,
             latitude = place.latitude,
             longitude = place.longitude
@@ -992,6 +1023,7 @@ private suspend fun forwardGeocodeQuery(
             subtitle = place.subtitle,
             streetLine = place.streetLine,
             city = place.city,
+            state = place.state,
             pincode = place.pincode,
             latitude = place.latitude,
             longitude = place.longitude
@@ -1009,6 +1041,7 @@ private fun AndroidAddress.toResolvedAddress(lat: Double, lng: Double): Resolved
     val cityName = locality?.takeIf { it.isNotBlank() }
         ?: subAdminArea?.takeIf { it.isNotBlank() }
         ?: adminArea.orEmpty()
+    val stateName = adminArea?.trim().orEmpty()
     val pin = postalCode?.filter(Char::isDigit)?.take(6).orEmpty()
     val line0 = getAddressLine(0)?.takeIf { it.isNotBlank() }
     val street = listOfNotNull(
@@ -1022,6 +1055,7 @@ private fun AndroidAddress.toResolvedAddress(lat: Double, lng: Double): Resolved
         subtitle = sub,
         streetLine = street,
         city = cityName,
+        state = stateName,
         pincode = pin,
         latitude = lat,
         longitude = lng

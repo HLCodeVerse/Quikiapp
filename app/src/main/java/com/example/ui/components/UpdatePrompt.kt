@@ -87,7 +87,8 @@ fun UpdatePromptDialog(
     onCancelDownload: () -> Unit = {},
     onInstallNow: (File) -> Unit = {},
     onRequestInstallPermission: () -> Unit = {},
-    onOpenBrowserFallback: () -> Unit = {}
+    onOpenBrowserFallback: () -> Unit = {},
+    onUninstallOldApp: () -> Unit = {}
 ) {
     val accent = LocalQuickiAccent.current
     val isDownloading = updateState is InAppUpdateState.Downloading
@@ -98,19 +99,22 @@ fun UpdatePromptDialog(
     val iconTint = when (updateState) {
         is InAppUpdateState.ReadyToInstall -> Color(0xFF16A34A)
         is InAppUpdateState.Error -> accent.error
-        is InAppUpdateState.NeedsInstallPermission -> Color(0xFFD97706)
+        is InAppUpdateState.NeedsInstallPermission,
+        is InAppUpdateState.SignatureMismatch -> Color(0xFFD97706)
         else -> if (isForced) accent.error else accent.primary
     }
     val iconContainerColor = when (updateState) {
         is InAppUpdateState.ReadyToInstall -> Color(0xFF16A34A).copy(alpha = 0.12f)
         is InAppUpdateState.Error -> accent.error.copy(alpha = 0.12f)
-        is InAppUpdateState.NeedsInstallPermission -> Color(0xFFD97706).copy(alpha = 0.14f)
+        is InAppUpdateState.NeedsInstallPermission,
+        is InAppUpdateState.SignatureMismatch -> Color(0xFFD97706).copy(alpha = 0.14f)
         else -> if (isForced) accent.error.copy(alpha = 0.12f) else accent.tint
     }
     val iconVector = when (updateState) {
         is InAppUpdateState.Downloading -> Icons.Filled.Download
         is InAppUpdateState.ReadyToInstall -> Icons.Filled.CheckCircle
-        is InAppUpdateState.NeedsInstallPermission -> Icons.Filled.Security
+        is InAppUpdateState.NeedsInstallPermission,
+        is InAppUpdateState.SignatureMismatch -> Icons.Filled.Security
         is InAppUpdateState.Error -> Icons.Filled.ErrorOutline
         InAppUpdateState.Idle -> Icons.Filled.SystemUpdate
     }
@@ -148,6 +152,7 @@ fun UpdatePromptDialog(
                     is InAppUpdateState.Downloading -> stringResource(R.string.update_downloading_title)
                     is InAppUpdateState.ReadyToInstall -> stringResource(R.string.update_ready_title)
                     is InAppUpdateState.NeedsInstallPermission -> stringResource(R.string.update_permission_title)
+                    is InAppUpdateState.SignatureMismatch -> stringResource(R.string.update_signature_mismatch_title)
                     is InAppUpdateState.Error -> stringResource(R.string.update_error_title)
                     InAppUpdateState.Idle -> config.updateTitle.ifBlank { stringResource(R.string.update_available_title) }
                 }
@@ -350,6 +355,44 @@ fun UpdatePromptDialog(
                         }
                     }
 
+                    is InAppUpdateState.SignatureMismatch -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = stringResource(R.string.update_signature_mismatch_message),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = accent.textMuted,
+                                textAlign = TextAlign.Center
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color(0xFFD97706).copy(alpha = 0.12f)
+                            ) {
+                                Text(
+                                    text = "Verified • ${InAppApkUpdater.formatFileSize(state.sizeBytes)}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = Color(0xFFB45309),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                            TextButton(
+                                onClick = onUninstallOldApp,
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("update_uninstall_old_button")
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.update_uninstall_old),
+                                    color = accent.error,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+
                     is InAppUpdateState.Error -> {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -441,6 +484,22 @@ fun UpdatePromptDialog(
                     ) {
                         Text(
                             text = stringResource(R.string.update_install_now),
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                is InAppUpdateState.SignatureMismatch -> {
+                    Button(
+                        onClick = onOpenBrowserFallback,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD97706)),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("update_signature_browser_button")
+                    ) {
+                        Text(
+                            text = stringResource(R.string.update_open_browser),
                             fontWeight = FontWeight.Bold
                         )
                     }

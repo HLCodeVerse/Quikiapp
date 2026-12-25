@@ -600,7 +600,8 @@ fun RestaurantCard(
     modifier: Modifier = Modifier,
     offerBadge: String? = null,
     subtitle: String? = null,
-    testTag: String? = null
+    testTag: String? = null,
+    imageUrl: String? = null
 ) {
     val accent = LocalQuickiAccent.current
     val photoRes = remember(imageKey) { photoDrawableForKey(imageKey) }
@@ -621,9 +622,10 @@ fun RestaurantCard(
             .clickable(onClick = onClick)
             .let { if (testTag != null) it.testTag(testTag) else it }
     ) {
-        if (photoRes != null) {
+        if (!imageUrl.isNullOrBlank() || photoRes != null) {
             QuickiShowcaseImage(
-                drawableRes = photoRes,
+                drawableRes = photoRes ?: com.example.R.drawable.img_food_showcase,
+                imageUrl = imageUrl,
                 contentDescription = name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -758,7 +760,8 @@ fun DishRow(
     modifier: Modifier = Modifier,
     description: String? = null,
     showDivider: Boolean = true,
-    inStock: Boolean = true
+    inStock: Boolean = true,
+    imageUrl: String? = null
 ) {
     val accent = LocalQuickiAccent.current
     val photoRes = photoDrawableForKey(imageKey)
@@ -780,9 +783,10 @@ fun DishRow(
                 color = accent.tint,
                 modifier = Modifier.size(72.dp)
             ) {
-                if (photoRes != null) {
+                if (!imageUrl.isNullOrBlank() || photoRes != null) {
                     QuickiShowcaseImage(
-                        drawableRes = photoRes,
+                        drawableRes = photoRes ?: com.example.R.drawable.img_food_showcase,
+                        imageUrl = imageUrl,
                         contentDescription = name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()

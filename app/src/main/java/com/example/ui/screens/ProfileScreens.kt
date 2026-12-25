@@ -195,8 +195,8 @@ fun ProfileScreen(
                     )
                     Spacer(Modifier.height(3.dp))
                     val contactLine = listOfNotNull(
-                        profile?.email?.takeIf { it.isNotBlank() },
-                        profile?.phone?.takeIf { it.isNotBlank() }?.let { "+91 $it" }
+                        profile?.phone?.takeIf { it.isNotBlank() }?.let { "+91 $it" },
+                        profile?.email?.takeIf { it.isNotBlank() }
                     ).firstOrNull() ?: "Quiki Member"
                     Text(
                         text = contactLine,
@@ -323,10 +323,15 @@ fun ProfileScreen(
                                 color = GroceryPrimary
                             )
                             Text(
-                                text = if (profile?.phone?.isNotBlank() == true) {
-                                    "+91 ${profile.phone} · Saved on this device"
-                                } else {
-                                    "Your orders & addresses are saved on this device"
+                                text = when {
+                                    isCloudAccount && profile?.phone?.isNotBlank() == true ->
+                                        "+91 ${profile.phone} · Synced with your Quiki account"
+                                    isCloudAccount ->
+                                        "Your orders & addresses are synced with your Quiki account"
+                                    profile?.phone?.isNotBlank() == true ->
+                                        "+91 ${profile.phone} · Saved on this device"
+                                    else ->
+                                        "Your orders & addresses are saved on this device"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = accent.textMuted
@@ -538,7 +543,7 @@ private fun ProfileFlatRow(
 fun AddressesScreen(
     addressesState: UiState<List<Address>>,
     onBack: () -> Unit,
-    onSaveAddress: (String?, String, String, String, String, String, Boolean) -> Unit,
+    onSaveAddress: (String?, String, String, String, String, String, String, Boolean, Double?, Double?) -> Unit,
     onSetDefault: (Address) -> Unit,
     onDeleteAddress: (String) -> Unit,
     onRetry: () -> Unit
@@ -546,6 +551,7 @@ fun AddressesScreen(
     val accent = LocalQuickiAccent.current
     var showAddDialog by remember { mutableStateOf(false) }
     var showMapPicker by remember { mutableStateOf(false) }
+    var editingAddressId by remember { mutableStateOf<String?>(null) }
     var mapPickerInitialText by remember { mutableStateOf<String?>(null) }
     var mapPickerShowRoute by remember { mutableStateOf(false) }
 
@@ -557,6 +563,7 @@ fun AddressesScreen(
             trailing = {
                 IconButton(
                     onClick = {
+                        editingAddressId = null
                         mapPickerInitialText = null
                         mapPickerShowRoute = false
                         showMapPicker = true
@@ -574,17 +581,37 @@ fun AddressesScreen(
             is UiState.Success -> {
                 val list = addressesState.data
                 if (list.isEmpty()) {
-                    EmptyStateView(
-                        icon = Icons.Filled.LocationOn,
-                        title = "No saved addresses",
-                        subtitle = "Pin your home or work location on the live map with driving route & ETA.",
-                        actionLabel = "Choose on Map",
-                        onAction = {
-                            mapPickerInitialText = null
-                            mapPickerShowRoute = false
-                            showMapPicker = true
+                    Column(
+                        modifier = Modifier.fillMaxSize(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        EmptyStateView(
+                            icon = Icons.Filled.LocationOn,
+                            title = "No saved addresses",
+                            subtitle = "Pin your home or work location on the live map with driving route & ETA.",
+                            actionLabel = "Choose on Map",
+                            onAction = {
+                                editingAddressId = null
+                                mapPickerInitialText = null
+                                mapPickerShowRoute = false
+                                showMapPicker = true
+                            }
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { showAddDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, GroceryPrimary.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("empty_add_manual_address_button")
+                        ) {
+                            Icon(Icons.Filled.Add, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Add Manually", color = GroceryPrimary, fontWeight = FontWeight.Bold)
                         }
-                    )
+                    }
                 } else {
                     LazyColumn(
                         contentPadding = PaddingValues(16.dp),
@@ -597,6 +624,7 @@ fun AddressesScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = {
+                                        editingAddressId = null
                                         mapPickerInitialText = null
                                         mapPickerShowRoute = false
                                         showMapPicker = true
@@ -654,15 +682,16 @@ fun AddressesScreen(
                                             }
                                             TextButton(
                                                 onClick = {
+                                                    editingAddressId = addr.id
                                                     mapPickerInitialText = addr.formattedLine
-                                                    mapPickerShowRoute = true
+                                                    mapPickerShowRoute = false
                                                     showMapPicker = true
                                                 },
                                                 contentPadding = PaddingValues(0.dp)
                                             ) {
-                                                Icon(Icons.Filled.Navigation, contentDescription = null, tint = accent.primary, modifier = Modifier.size(14.dp))
+                                                Icon(Icons.Filled.LocationOn, contentDescription = null, tint = accent.primary, modifier = Modifier.size(14.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("View Route", color = accent.primary, fontWeight = FontWeight.Bold)
+                                                Text("Pin on Map", color = accent.primary, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
@@ -683,6 +712,7 @@ fun AddressesScreen(
         var fullAddr by remember { mutableStateOf("") }
         var landmark by remember { mutableStateOf("") }
         var city by remember { mutableStateOf("") }
+        var state by remember { mutableStateOf("") }
         var pin by remember { mutableStateOf("") }
         var errorMsg by remember { mutableStateOf<String?>(null) }
 
@@ -694,6 +724,7 @@ fun AddressesScreen(
                     OutlinedButton(
                         onClick = {
                             showAddDialog = false
+                            editingAddressId = null
                             mapPickerInitialText = null
                             mapPickerShowRoute = false
                             showMapPicker = true
@@ -731,9 +762,10 @@ fun AddressesScreen(
                         onValueChange = {
                             val clean = it.filter { ch -> ch.isDigit() }.take(6)
                             pin = clean
-                            if (clean.length == 6 && city.isBlank()) {
+                            if (clean.length == 6) {
                                 com.example.core.inferRegionFromPin(clean)?.let { info ->
-                                    city = info.suggestedCity
+                                    if (city.isBlank()) city = info.suggestedCity
+                                    if (state.isBlank()) state = info.state
                                 }
                             }
                             errorMsg = null
@@ -742,15 +774,26 @@ fun AddressesScreen(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth().testTag("addr_pin_input")
                     )
-                    OutlinedTextField(
-                        value = city,
-                        onValueChange = {
-                            city = it
-                            errorMsg = null
-                        },
-                        label = { Text("City / Town") },
-                        modifier = Modifier.fillMaxWidth().testTag("addr_city_input")
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = city,
+                            onValueChange = {
+                                city = it
+                                errorMsg = null
+                            },
+                            label = { Text("City / Town") },
+                            modifier = Modifier.weight(1f).testTag("addr_city_input")
+                        )
+                        OutlinedTextField(
+                            value = state,
+                            onValueChange = {
+                                state = it
+                                errorMsg = null
+                            },
+                            label = { Text("State") },
+                            modifier = Modifier.weight(1f).testTag("addr_state_input")
+                        )
+                    }
                     if (!errorMsg.isNullOrBlank()) {
                         Text(errorMsg!!, style = MaterialTheme.typography.bodySmall, color = accent.error)
                     }
@@ -760,11 +803,26 @@ fun AddressesScreen(
                 TextButton(
                     onClick = {
                         val pinErr = com.example.core.validateCityForPin(city, pin)
+                        val resolvedState = state.trim().ifBlank {
+                            com.example.core.inferStateFromCityOrPin(city, pin)
+                        }
                         when {
                             fullAddr.trim().length < 4 -> errorMsg = "Enter at least 4 characters for street / flat."
                             pinErr != null -> errorMsg = pinErr
+                            resolvedState.length < 2 -> errorMsg = "Enter a valid state."
                             else -> {
-                                onSaveAddress(null, label, fullAddr.trim(), landmark.trim(), city.trim(), pin, true)
+                                onSaveAddress(
+                                    null,
+                                    label,
+                                    fullAddr.trim(),
+                                    landmark.trim(),
+                                    city.trim(),
+                                    resolvedState,
+                                    pin,
+                                    true,
+                                    null,
+                                    null
+                                )
                                 showAddDialog = false
                             }
                         }
@@ -785,19 +843,24 @@ fun AddressesScreen(
             initialShowRoute = mapPickerShowRoute,
             onDismiss = {
                 showMapPicker = false
+                editingAddressId = null
                 mapPickerShowRoute = false
             },
             onConfirmLocation = { picked ->
                 onSaveAddress(
-                    null,
+                    editingAddressId,
                     picked.label,
                     picked.streetLine,
                     picked.landmark,
                     picked.city,
+                    picked.state,
                     picked.pincode,
-                    true
+                    true,
+                    picked.latitude,
+                    picked.longitude
                 )
                 showMapPicker = false
+                editingAddressId = null
                 mapPickerShowRoute = false
             }
         )

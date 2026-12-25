@@ -30,7 +30,10 @@
     <string name="update_permission_title">Allow App Installs</string>
     <string name="update_permission_message">To install updates directly inside Quiki, allow &quot;Install unknown apps&quot; in Android settings.</string>
     <string name="update_allow_install">Allow &amp; Install</string>
-    <string name="update_error_title">Download Failed</string>
+    <string name="update_error_title">Update Issue</string>
+    <string name="update_signature_mismatch_title">Reinstall Required Once</string>
+    <string name="update_signature_mismatch_message">This update uses a different signing key than your installed Quiki copy, so Android won\'t overwrite it in place. Open the link in your browser to save the new APK, uninstall Quiki once, and install the saved APK — all future updates will install automatically inside the app.</string>
+    <string name="update_uninstall_old">Uninstall Old App</string>
     <string name="update_open_browser">Open in Browser</string>
     <string name="app_version_title">App Version &amp; Updates</string>
     <string name="auth_title_phone">Sign in or sign up</string>
@@ -40,8 +43,8 @@
     <string name="auth_verify_otp">Verify &amp; Continue</string>
     <string name="auth_resend_otp">Resend OTP</string>
     <string name="auth_change_number">Edit</string>
-    <string name="auth_demo_otp_badge">Demo OTP: 123456 (no SMS sent)</string>
-    <string name="auth_autofill_otp">Autofill 123456</string>
+    <string name="auth_demo_otp_badge">Enter the 6-digit verification code sent via SMS</string>
+    <string name="auth_autofill_otp">Autofill OTP</string>
     <string name="auth_mobile_privacy_note">Your number stays private. No spam calls.</string>
     <string name="notif_perm_title">Enable Live Order Alerts</string>
     <string name="notif_perm_subtitle">Get instant kitchen prep, rider arrival &amp; promo notifications.</string>
