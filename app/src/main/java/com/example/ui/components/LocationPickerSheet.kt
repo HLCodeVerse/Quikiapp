@@ -1176,7 +1176,9 @@ private fun inferInitialGeoPoint(addressText: String?): GeoPoint {
     val pin = extractPin(addressText)
     val lower = addressText.orEmpty().lowercase()
     return when {
-        pin?.startsWith("761") == true || "berhampur" in lower || "ganjam" in lower || "odisha" in lower ->
+        pin == "761108" || "surada" in lower || "sorada" in lower || pin?.startsWith("761") == true || "ganjam" in lower ->
+            GeoPoint(19.75797, 84.428962)
+        "berhampur" in lower || "brahmapur" in lower ->
             GeoPoint(19.3149, 84.7941)
         pin?.startsWith("751") == true || "bhubaneswar" in lower ->
             GeoPoint(20.2961, 85.8245)
@@ -1192,7 +1194,7 @@ private fun inferInitialGeoPoint(addressText: String?): GeoPoint {
             GeoPoint(13.0827, 80.2707)
         pin?.startsWith("700") == true || "kolkata" in lower ->
             GeoPoint(22.5726, 88.3639)
-        else -> GeoPoint(12.9716, 77.5946) // Bengaluru city center default so street tiles render immediately
+        else -> GeoPoint(19.75797, 84.428962) // Surada, Ganjam default pilot center
     }
 }
 

@@ -580,6 +580,7 @@ private fun AuthenticatedQuickiApp(
                 ) {
                     when (pending) {
                         is PendingRazorpayAction.OrderAction -> {
+                            vm.clearCart()
                             navController.navigate("order_success/${pending.pendingPayment.referenceId}") {
                                 popUpTo(Routes.HOME) { inclusive = false }
                             }
@@ -1271,7 +1272,9 @@ private fun AuthenticatedQuickiApp(
                             quoteLoading = quoteLoading,
                             onRefreshQuote = { addr, tip -> vm.fetchOrderQuote(addr, tip) },
                             onPlaceOrderWithTip = handlePlaceOrder,
-                            onEditAddressWithMap = openCheckoutLocationSheet
+                            onEditAddressWithMap = openCheckoutLocationSheet,
+                            onIncrementItem = { vm.incrementCartItem(it) },
+                            onDecrementItem = { vm.decrementCartItem(it) }
                         )
                     }
 

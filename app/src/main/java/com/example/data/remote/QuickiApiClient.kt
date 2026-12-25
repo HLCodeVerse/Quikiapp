@@ -628,19 +628,19 @@ class QuickiApiClient(
             )
         }
         val data = requestObject("POST", "/v1/quotes", body = body, requireAuth = true)
-        val totalPaise = data.optLongCompat("total_paise", default = 0L)
+        val totalPaise = data.optLongCompat("total_paise", "totalPaise", default = 0L)
         return QuoteResult(
             quoteId = data.optStringOrNull("id", "quote_id").orEmpty(),
-            subtotalRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("subtotal_paise", default = 0L)),
-            deliveryFeeRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("delivery_fee_paise", default = 0L)),
-            platformFeeRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("platform_fee_paise", default = 0L)),
-            discountRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("discount_paise", default = 0L)),
-            coinDiscountRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("coin_discount_paise", default = 0L)),
+            subtotalRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("subtotal_paise", "subtotalPaise", default = 0L)),
+            deliveryFeeRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("delivery_fee_paise", "deliveryFeePaise", default = 0L)),
+            platformFeeRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("platform_fee_paise", "platformFeePaise", default = 0L)),
+            discountRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("discount_paise", "coupon_discount_paise", "couponDiscountPaise", default = 0L)),
+            coinDiscountRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("coin_discount_paise", "coinDiscountPaise", default = 0L)),
             totalRupees = ApiJsonMapper.paiseToRupees(totalPaise),
             totalPaise = totalPaise,
-            packingFeeRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("packing_fee_paise", default = 0L)),
-            taxRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("tax_paise", default = 0L)),
-            tipRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("tip_paise", default = tipPaise)),
+            packingFeeRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("packing_fee_paise", "packingFeePaise", default = 0L)),
+            taxRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("tax_paise", "taxPaise", default = 0L)),
+            tipRupees = ApiJsonMapper.paiseToRupees(data.optLongCompat("tip_paise", "tipPaise", default = tipPaise)),
             coinEarnEstimate = data.optLongCompat("coin_earn_estimate", "coins_to_earn", default = 0L),
             couponCode = data.optStringOrNull("coupon_code", "couponCode"),
             expiresAt = data.optStringOrNull("expires_at", "expiresAt")
@@ -966,8 +966,11 @@ class QuickiApiClient(
     ): PaymentCreateResult {
         val body = JSONObject().apply {
             put("purpose", referenceType)
-            put("reference_type", referenceType)
-            put("reference_id", referenceId)
+            when (referenceType) {
+                "order" -> put("order_id", referenceId)
+                "booking" -> put("booking_id", referenceId)
+                "wallet_topup" -> put("topup_intent_id", referenceId)
+            }
             put("amount_paise", amountPaise)
             put("provider", "razorpay")
         }
@@ -1175,7 +1178,7 @@ class QuickiApiClient(
 
     private fun parseTrackingSnapshot(entityId: String, data: JSONObject): TrackingSnapshotDto {
         val rider = data.optJSONObject("rider")
-        val riderLoc = data.optJSONObject("rider_location")
+        val riderLoc = data.optJSONObject("rider_location") ?: data.optJSONObject("live_rider_location")
         val pickup = data.optJSONObject("pickup_location")
         val drop = data.optJSONObject("drop_location")
         val ws = data.optJSONObject("websocket") ?: data.optJSONObject("channels")
@@ -1314,22 +1317,31 @@ class QuickiApiClient(
         }
 
         if (status == 401 && retryOn401 && requireAuth) {
-            val refreshed = tryRefreshToken(failedAccessToken = session.accessToken)
-            if (refreshed) {
-                return@withContext requestAny(
-                    method = method,
-                    path = path,
-                    query = query,
-                    body = body,
-                    requireAuth = requireAuth,
-                    idempotencyKey = idempotencyKey,
-                    retryOn401 = false,
-                    retryOnTransient = retryOnTransient
-                )
-            } else {
-                prefs.clearAuthSession()
-                onSessionExpired()
-                throw QuickiApiException(401, "UNAUTHENTICATED", "Your session expired. Please sign in again.")
+            when (tryRefreshToken(failedAccessToken = session.accessToken)) {
+                RefreshResult.SUCCESS -> {
+                    return@withContext requestAny(
+                        method = method,
+                        path = path,
+                        query = query,
+                        body = body,
+                        requireAuth = requireAuth,
+                        idempotencyKey = idempotencyKey,
+                        retryOn401 = false,
+                        retryOnTransient = retryOnTransient
+                    )
+                }
+                RefreshResult.TRANSIENT_FAILURE -> {
+                    throw QuickiApiException(
+                        503,
+                        "NETWORK_RETRY",
+                        "Server is waking up or connection was interrupted. Please try again."
+                    )
+                }
+                RefreshResult.REJECTED -> {
+                    prefs.clearAuthSession()
+                    onSessionExpired()
+                    throw QuickiApiException(401, "UNAUTHENTICATED", "Your session expired. Please sign in again.")
+                }
             }
         }
 
@@ -1355,12 +1367,14 @@ class QuickiApiClient(
         }
     }
 
-    private suspend fun tryRefreshToken(failedAccessToken: String): Boolean = refreshMutex.withLock {
+    private enum class RefreshResult { SUCCESS, REJECTED, TRANSIENT_FAILURE }
+
+    private suspend fun tryRefreshToken(failedAccessToken: String): RefreshResult = refreshMutex.withLock {
         val current = prefs.getAuthSessionSnapshot()
         if (current.accessToken.isNotBlank() && current.accessToken != failedAccessToken) {
-            return@withLock true
+            return@withLock RefreshResult.SUCCESS
         }
-        if (current.refreshToken.isBlank()) return@withLock false
+        if (current.refreshToken.isBlank()) return@withLock RefreshResult.REJECTED
 
         val payload = JSONObject().put("refresh_token", current.refreshToken)
         val req = Request.Builder()
@@ -1369,14 +1383,18 @@ class QuickiApiClient(
             .header("Accept", "application/json")
             .build()
 
-        val resp = runCatching { okHttpClient.newCall(req).execute() }.getOrNull() ?: return@withLock false
-        val bodyStr = resp.use { if (it.isSuccessful) it.body?.string() else null } ?: return@withLock false
-        val data = runCatching { JSONObject(bodyStr).optJSONObject("data") }.getOrNull() ?: return@withLock false
+        val resp = runCatching { okHttpClient.newCall(req).execute() }.getOrNull()
+            ?: return@withLock RefreshResult.TRANSIENT_FAILURE
+        val (code, bodyStr) = resp.use { it.code to it.body?.string() }
+        if (code == 401 || code == 403) return@withLock RefreshResult.REJECTED
+        if (code !in 200..299 || bodyStr.isNullOrBlank()) return@withLock RefreshResult.TRANSIENT_FAILURE
+        val data = runCatching { JSONObject(bodyStr).optJSONObject("data") }.getOrNull()
+            ?: return@withLock RefreshResult.TRANSIENT_FAILURE
         val newAccess = data.optStringOrNull("access_token", "accessToken").orEmpty()
         val newRefresh = data.optStringOrNull("refresh_token", "refreshToken").orEmpty()
-        if (newAccess.isBlank()) return@withLock false
+        if (newAccess.isBlank()) return@withLock RefreshResult.TRANSIENT_FAILURE
         prefs.updateTokens(newAccess, newRefresh)
-        true
+        RefreshResult.SUCCESS
     }
 
     private fun extractArray(source: Any?, vararg keys: String): JSONArray {

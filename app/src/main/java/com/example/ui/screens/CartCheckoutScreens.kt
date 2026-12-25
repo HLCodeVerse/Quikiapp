@@ -713,7 +713,9 @@ fun CheckoutScreen(
     quoteLoading: Boolean = false,
     onRefreshQuote: ((addressText: String, tipRupees: Int) -> Unit)? = null,
     onPlaceOrderWithTip: ((addressText: String, paymentMethod: PaymentMethod, tipRupees: Int) -> Unit)? = null,
-    onEditAddressWithMap: ((Address?) -> Unit)? = null
+    onEditAddressWithMap: ((Address?) -> Unit)? = null,
+    onIncrementItem: ((String) -> Unit)? = null,
+    onDecrementItem: ((String) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     val addresses = (addressesState as? UiState.Success)?.data.orEmpty()
@@ -766,15 +768,16 @@ fun CheckoutScreen(
     val localGrandTotal = cart.payableTotal(config, availableCoins) + tipRupees
     val localCoinsToEarn = cart.coinsToEarn(config, availableCoins)
 
-    val itemTotal = serverQuote?.subtotalRupees?.toInt() ?: localSubtotal
-    val packingFee = serverQuote?.packingFeeRupees?.toInt() ?: 0
-    val taxAmount = serverQuote?.taxRupees?.toInt() ?: 0
-    val deliveryFee = serverQuote?.deliveryFeeRupees?.toInt() ?: localDeliveryFee
-    val platformFee = serverQuote?.platformFeeRupees?.toInt() ?: localPlatformFee
-    val discount = serverQuote?.discountRupees?.toInt() ?: localDiscount
-    val coinDiscount = serverQuote?.coinDiscountRupees?.toInt() ?: localCoinDiscount
-    val effectiveTip = serverQuote?.tipRupees?.toInt() ?: tipRupees
-    val grandTotal = serverQuote?.totalRupees?.toInt() ?: localGrandTotal
+    val validQuote = serverQuote?.takeIf { it.totalRupees > 0L || it.subtotalRupees > 0L }
+    val itemTotal = validQuote?.subtotalRupees?.toInt() ?: localSubtotal
+    val packingFee = validQuote?.packingFeeRupees?.toInt() ?: 0
+    val taxAmount = validQuote?.taxRupees?.toInt() ?: 0
+    val deliveryFee = validQuote?.deliveryFeeRupees?.toInt() ?: localDeliveryFee
+    val platformFee = validQuote?.platformFeeRupees?.toInt() ?: localPlatformFee
+    val discount = validQuote?.discountRupees?.toInt() ?: localDiscount
+    val coinDiscount = validQuote?.coinDiscountRupees?.toInt() ?: localCoinDiscount
+    val effectiveTip = validQuote?.tipRupees?.toInt() ?: tipRupees
+    val grandTotal = validQuote?.totalRupees?.toInt() ?: localGrandTotal
     val coinsToEarn = serverQuote?.coinEarnEstimate?.takeIf { it > 0L } ?: localCoinsToEarn
     val walletEnough = walletBalance >= grandTotal
 
@@ -840,6 +843,62 @@ fun CheckoutScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = accent.textMuted
                             )
+                        }
+                    }
+                }
+
+                // 1b. Editable Items & Quantity Card
+                if (cart.items.isNotEmpty() && onIncrementItem != null && onDecrementItem != null) {
+                    item(key = "checkout_items_card") {
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(16.dp),
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                cart.items.forEachIndexed { index, line ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        VegIndicator(veg = line.veg, size = 12.dp)
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Text(
+                                                text = line.name,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = accent.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = formatRupees(line.lineTotal),
+                                                style = PriceTextStyle,
+                                                color = accent.textMuted
+                                            )
+                                        }
+                                        QtyStepper(
+                                            quantity = line.quantity,
+                                            maxQuantity = line.maxStock,
+                                            onDecrement = { onDecrementItem(line.key) },
+                                            onIncrement = { onIncrementItem(line.key) },
+                                            testTagPrefix = "checkout_"
+                                        )
+                                    }
+                                    if (index < cart.items.lastIndex) {
+                                        HorizontalDivider(
+                                            color = accent.divider,
+                                            modifier = Modifier.padding(horizontal = 14.dp)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

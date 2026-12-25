@@ -965,9 +965,7 @@ class QuickiViewModel(
         viewModelScope.launch {
             repository.prepareOrderRazorpay(currentCart, addressText, tipRupees)
                 .onSuccess { pending ->
-                    _cart.value = CartState()
-                    _activeQuoteState.value = null
-                    persistCartAsync()
+                    // Keep cart intact until Razorpay payment succeeds & is verified!
                     _isPlacingOrder.value = false
                     onReady(pending)
                 }

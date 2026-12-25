@@ -40,6 +40,8 @@ import androidx.compose.material.icons.filled.DeliveryDining
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -68,6 +70,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.core.OsmRouteResult
 import com.example.core.OsmRoutingService
@@ -212,13 +216,15 @@ fun LiveTrackingMapCard(
     val context = LocalContext.current
     val accent = LocalQuickiAccent.current
 
-    val showLiveTracking = isOutForDelivery && !isCompleted && !isCancelled
+    val hasAssignedRiderCoords = liveRiderLat != null && liveRiderLng != null
+    val showLiveTracking = (isOutForDelivery || hasAssignedRiderCoords) && !isCompleted && !isCancelled
 
     var hasLocationPermission by remember {
         mutableStateOf(QuickiNotificationHelper.hasLocationPermission(context))
     }
     var userGpsPoint by remember { mutableStateOf<GeoPoint?>(null) }
     var mapLayer by remember { mutableStateOf(QuickiMapLayer.STREET) }
+    var isFullScreen by remember { mutableStateOf(false) }
 
     val fallbackPoints = remember(seedKey) {
         buildDeterministicBengaluruRoute(seedKey)
@@ -239,7 +245,7 @@ fun LiveTrackingMapCard(
     val routePoints = osrmRoute?.points?.takeIf { it.size >= 2 } ?: defaultPath
 
     LaunchedEffect(seedKey, showLiveTracking, originPoint, destinationPoint) {
-        if (showLiveTracking && osrmRoute == null) {
+        if (osrmRoute == null && originPoint != destinationPoint) {
             osrmRoute = OsmRoutingService.fetchDrivingRoute(originPoint, destinationPoint)
         }
     }
@@ -302,7 +308,7 @@ fun LiveTrackingMapCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(260.dp)
+                    .height(if (isFullScreen) 560.dp else 260.dp)
                     .clip(RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp))
                     .background(Color(0xFFEEF2F6))
             ) {
@@ -397,7 +403,7 @@ fun LiveTrackingMapCard(
                             map.setTileSource(mapLayer.tileSource())
                             needsRedraw = true
                         }
-                        val desiredBase = if (showLiveTracking) routePoints else emptyList()
+                        val desiredBase = if (routePoints.size >= 2) routePoints else emptyList()
                         routeOverlayRef.value?.let { base ->
                             if (base.actualPoints != desiredBase) {
                                 base.setPoints(desiredBase)
@@ -409,6 +415,20 @@ fun LiveTrackingMapCard(
                             active.outlinePaint.color = accentColor.toArgb()
                             if (active.actualPoints != desiredActive) {
                                 active.setPoints(desiredActive)
+                                needsRedraw = true
+                            }
+                        }
+                        originMarkerRef.value?.let { origin ->
+                            if (origin.position != originPoint || origin.title != originLabel) {
+                                origin.position = originPoint
+                                origin.title = originLabel
+                                needsRedraw = true
+                            }
+                        }
+                        destMarkerRef.value?.let { dest ->
+                            if (dest.position != destinationPoint || dest.title != destinationLabel) {
+                                dest.position = destinationPoint
+                                dest.title = destinationLabel
                                 needsRedraw = true
                             }
                         }
@@ -537,6 +557,29 @@ fun LiveTrackingMapCard(
                         color = Color(0xFF334155),
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
+                }
+
+                // Top-end Full-Screen toggle button
+                Surface(
+                    onClick = { isFullScreen = !isFullScreen },
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.96f),
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .minimumInteractiveComponentSize()
+                        .size(38.dp)
+                        .testTag("tracking_map_fullscreen_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isFullScreen) Icons.Filled.Close else Icons.Filled.OpenInFull,
+                            contentDescription = if (isFullScreen) "Close full screen map" else "Open full screen live map",
+                            tint = Color(0xFF181A1F),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
 
                 // Bottom-end map controls: Zoom (+ / -), Recenter, and My Location
@@ -695,8 +738,8 @@ fun LiveTrackingMapCard(
 
 private fun buildDeterministicBengaluruRoute(seedKey: String): List<GeoPoint> {
     val hash = abs(seedKey.hashCode())
-    val baseLat = 12.9716 + ((hash % 40) - 20) * 0.0007
-    val baseLon = 77.5946 + (((hash / 40) % 40) - 20) * 0.0007
+    val baseLat = 19.75797 + ((hash % 40) - 20) * 0.0005
+    val baseLon = 84.428962 + (((hash / 40) % 40) - 20) * 0.0005
     val dLat = if (hash % 2 == 0) 0.0135 else -0.0125
     val dLon = if ((hash / 3) % 2 == 0) 0.0155 else -0.0135
 
@@ -711,7 +754,7 @@ private fun buildDeterministicBengaluruRoute(seedKey: String): List<GeoPoint> {
 }
 
 private fun interpolateAlongRoute(points: List<GeoPoint>, progress: Float): GeoPoint {
-    if (points.isEmpty()) return GeoPoint(12.9716, 77.5946)
+    if (points.isEmpty()) return GeoPoint(19.75797, 84.428962)
     if (points.size == 1 || progress <= 0f) return points.first()
     if (progress >= 1f) return points.last()
 
@@ -776,35 +819,60 @@ internal fun requestCurrentOrLastKnownGeoPoint(
     }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        val provider = when {
-            lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-            else -> null
+        val enabledProviders = buildList {
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) add(LocationManager.GPS_PROVIDER)
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) add(LocationManager.NETWORK_PROVIDER)
         }
-        if (provider != null) {
+        if (enabledProviders.isNotEmpty()) {
             var delivered = false
+            var bestFallback: Location? = null
+            var remaining = enabledProviders.size
             val handler = Handler(Looper.getMainLooper())
-            val signal = CancellationSignal()
+            val signals = enabledProviders.map { CancellationSignal() }
             val timeoutTask = Runnable {
                 if (!delivered) {
                     delivered = true
-                    runCatching { signal.cancel() }
-                    onResult(cached)
+                    signals.forEach { runCatching { it.cancel() } }
+                    val chosen = bestFallback
+                    onResult(chosen?.let { GeoPoint(it.latitude, it.longitude) } ?: cached)
                 }
             }
-            handler.postDelayed(timeoutTask, 3500L)
-            val started = runCatching {
-                lm.getCurrentLocation(provider, signal, context.mainExecutor) { loc ->
-                    if (!delivered) {
+            handler.postDelayed(timeoutTask, 8000L)
+            enabledProviders.forEachIndexed { idx, provider ->
+                runCatching {
+                    lm.getCurrentLocation(provider, signals[idx], context.mainExecutor) { loc ->
+                        if (delivered) return@getCurrentLocation
+                        if (loc != null) {
+                            // Prefer GPS fix immediately, or keep best network fix while waiting for GPS
+                            if (provider == LocationManager.GPS_PROVIDER || loc.accuracy <= 50f) {
+                                delivered = true
+                                handler.removeCallbacks(timeoutTask)
+                                signals.forEachIndexed { sIdx, s -> if (sIdx != idx) runCatching { s.cancel() } }
+                                onResult(GeoPoint(loc.latitude, loc.longitude))
+                                return@getCurrentLocation
+                            }
+                            if (bestFallback == null || loc.accuracy < bestFallback!!.accuracy) {
+                                bestFallback = loc
+                            }
+                        }
+                        remaining -= 1
+                        if (remaining <= 0 && !delivered) {
+                            delivered = true
+                            handler.removeCallbacks(timeoutTask)
+                            val chosen = bestFallback
+                            onResult(chosen?.let { GeoPoint(it.latitude, it.longitude) } ?: cached)
+                        }
+                    }
+                }.onFailure {
+                    remaining -= 1
+                    if (remaining <= 0 && !delivered) {
                         delivered = true
                         handler.removeCallbacks(timeoutTask)
-                        onResult(loc?.let { GeoPoint(it.latitude, it.longitude) } ?: cached)
+                        onResult(bestFallback?.let { GeoPoint(it.latitude, it.longitude) } ?: cached)
                     }
                 }
-                true
-            }.getOrDefault(false)
-            if (started) return
-            handler.removeCallbacks(timeoutTask)
+            }
+            return
         }
     }
     onResult(cached)
