@@ -287,7 +287,7 @@ class ApiQuickiStore(
             val couponJob = async { fetchOrCapture("Could not load coupons", failures) { api.getCoupons(lat, lng, addressId) } }
 
             val home = homeJob.await()
-            val stores = (storesJob.await().orEmpty().ifEmpty { home?.stores.orEmpty() }).distinctBy { it.id }
+            val stores = (storesJob.await().orEmpty().ifEmpty { home?.stores.orEmpty() }).filter { it.open }.distinctBy { it.id }
             val packages = (pkgJob.await().orEmpty().ifEmpty { home?.packages.orEmpty() }).distinctBy { it.id }
             val rawProviders = (provJob.await().orEmpty().ifEmpty { home?.providers.orEmpty() }).distinctBy { it.id }
             val providers = ApiJsonMapper.backfillProvidersFromPackages(rawProviders, packages)
@@ -301,10 +301,19 @@ class ApiQuickiStore(
 
             if (stores.isNotEmpty() || home != null) {
                 _stores.value = stores
-            }
-            if (home != null && home.items.isNotEmpty()) {
+                val openStoreIds = stores.map { it.id }.toSet()
+                val homeItemsByStore = home?.items.orEmpty()
+                    .filter { it.storeId in openStoreIds }
+                    .groupBy { it.storeId }
+                // Prune any cached items belonging to stores that are now closed or out of range
                 _storeItemsByStore.update { existing ->
-                    existing + home.items.groupBy { it.storeId }
+                    existing.filterKeys { it in openStoreIds } + homeItemsByStore
+                }
+            } else if (home != null && home.items.isNotEmpty()) {
+                val openStoreIds = _stores.value.filter { it.open }.map { it.id }.toSet()
+                _storeItemsByStore.update { existing ->
+                    existing.filterKeys { it in openStoreIds } +
+                        home.items.filter { it.storeId in openStoreIds }.groupBy { it.storeId }
                 }
             }
             if (providers.isNotEmpty() || home != null) {
@@ -401,13 +410,16 @@ class ApiQuickiStore(
             lng = loc.lng ?: defAddr?.lng,
             addressId = loc.addressId ?: defAddr?.id
         )
-        if (res.stores.isNotEmpty()) {
-            _stores.update { existing -> (existing + res.stores).distinctBy { it.id } }
+        val openSearchStores = res.stores.filter { it.open }
+        if (openSearchStores.isNotEmpty()) {
+            _stores.update { existing -> (existing.filter { it.open } + openSearchStores).distinctBy { it.id } }
         }
-        if (res.items.isNotEmpty()) {
+        val openStoreIds = (_stores.value.filter { it.open }.map { it.id } + openSearchStores.map { it.id }).toSet()
+        val openSearchItems = res.items.filter { it.storeId in openStoreIds }
+        if (openSearchItems.isNotEmpty()) {
             _storeItemsByStore.update { existing ->
-                val merged = existing.toMutableMap()
-                res.items.groupBy { it.storeId }.forEach { (sid, list) ->
+                val merged = existing.filterKeys { it in openStoreIds }.toMutableMap()
+                openSearchItems.groupBy { it.storeId }.forEach { (sid, list) ->
                     val prev = merged[sid].orEmpty()
                     merged[sid] = (prev + list).distinctBy { it.id }
                 }
@@ -1082,10 +1094,19 @@ class ApiQuickiStore(
                     wsClient.observeChannel(token, riderChannel).collect { ev ->
                         val lat = ev.payload.optDoubleOrNull("lat", "latitude")
                         val lng = ev.payload.optDoubleOrNull("lng", "longitude")
+                        val distKm = ev.payload.optDoubleOrNull("distance_km", "distanceKm")
+                        val speedKmh = ev.payload.optDoubleOrNull("speed_kmh", "speedKmh")
+                        val eta = ev.payload.optLongCompat("eta_minutes", "etaMinutes", default = -1L).takeIf { it > 0L }
                         if (lat != null && lng != null) {
                             _orders.update { list ->
                                 list.map { o ->
-                                    if (o.id == orderId) o.copy(riderLat = lat, riderLng = lng) else o
+                                    if (o.id == orderId) o.copy(
+                                        riderLat = lat,
+                                        riderLng = lng,
+                                        distanceKm = distKm ?: o.distanceKm,
+                                        speedKmh = speedKmh ?: o.speedKmh,
+                                        etaMinutes = eta ?: o.etaMinutes
+                                    ) else o
                                 }
                             }
                         }
@@ -1197,6 +1218,8 @@ class ApiQuickiStore(
                 else o.copy(
                     status = snap.status.takeIf { it.isNotBlank() }?.let { ApiJsonMapper.mapOrderStatus(it).name } ?: o.status,
                     etaMinutes = snap.etaMinutes ?: o.etaMinutes,
+                    distanceKm = snap.distanceKm ?: o.distanceKm,
+                    speedKmh = snap.speedKmh ?: o.speedKmh,
                     riderName = snap.riderName ?: o.riderName,
                     riderPhone = snap.riderPhone ?: o.riderPhone,
                     riderLat = snap.riderLat ?: o.riderLat,
@@ -1229,6 +1252,10 @@ class ApiQuickiStore(
     }
 
     private fun mergeOrderWithTracking(fresh: Order, old: Order): Order = fresh.copy(
+        deliveryOtp = if (fresh.deliveryOtp.isNotBlank() && fresh.deliveryOtp != "0000") fresh.deliveryOtp else old.deliveryOtp,
+        etaMinutes = if (fresh.etaMinutes > 0L && fresh.etaMinutes != 25L) fresh.etaMinutes else old.etaMinutes,
+        distanceKm = fresh.distanceKm ?: old.distanceKm,
+        speedKmh = fresh.speedKmh ?: old.speedKmh,
         riderName = fresh.riderName ?: old.riderName,
         riderPhone = fresh.riderPhone ?: old.riderPhone,
         riderLat = fresh.riderLat ?: old.riderLat,

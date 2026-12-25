@@ -35,7 +35,9 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LocationOn
@@ -576,7 +578,7 @@ fun RestaurantMenuScreen(
                                             imageUrl = dish.imageUrl ?: store.imageUrl,
                                             quantity = qtyInCart,
                                             description = dish.description,
-                                            inStock = dish.stock > 0L,
+                                            inStock = store.open && dish.stock > 0L,
                                             onAdd = {
                                                 if (dish.addOns.isNotEmpty()) selectedItemForSheet = dish
                                                 else onAddItem(dish, emptyList(), 1)
@@ -1176,30 +1178,14 @@ fun GroceryStoreScreen(
                                             .clickable { detailItem = prod }
                                     ) {
                                         Column(modifier = Modifier.padding(10.dp)) {
-                                            Box(modifier = Modifier.fillMaxWidth().height(84.dp)) {
-                                                StoreVisualTile(
-                                                    imageKey = prod.imageKey ?: "groc_veg",
-                                                    imageUrl = prod.imageUrl ?: store.imageUrl,
-                                                    accentHex = "#0B7A43",
-                                                    iconSize = 30.dp,
-                                                    cornerRadius = 12.dp,
-                                                    modifier = Modifier.fillMaxSize()
-                                                )
-                                                if (pctOff > 0) {
-                                                    Surface(
-                                                        color = accent.offer,
-                                                        shape = RoundedCornerShape(6.dp),
-                                                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                                                    ) {
-                                                        Text(
-                                                            text = "$pctOff% OFF",
-                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                            color = accent.offerText,
-                                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
+                                            StoreVisualTile(
+                                                imageKey = prod.imageKey ?: "groc_veg",
+                                                imageUrl = prod.imageUrl ?: store.imageUrl,
+                                                accentHex = "#0B7A43",
+                                                iconSize = 30.dp,
+                                                cornerRadius = 12.dp,
+                                                modifier = Modifier.fillMaxWidth().height(88.dp)
+                                            )
                                             Spacer(Modifier.height(8.dp))
                                             Text(
                                                 text = prod.name,
@@ -1229,11 +1215,23 @@ fun GroceryStoreScreen(
                                                 Column {
                                                     Text(formatRupees(prod.price), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
                                                     if (prod.mrp > prod.price) {
-                                                        Text(
-                                                            formatRupees(prod.mrp),
-                                                            style = MaterialTheme.typography.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
-                                                            color = accent.textMuted
-                                                        )
+                                                        Row(
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Text(
+                                                                formatRupees(prod.mrp),
+                                                                style = MaterialTheme.typography.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
+                                                                color = accent.textMuted
+                                                            )
+                                                            if (pctOff > 0) {
+                                                                Text(
+                                                                    "$pctOff% off",
+                                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                                    color = Color(0xFF0B7A43)
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1411,9 +1409,9 @@ fun ItemDetailAndAddOnSheet(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                        contentDescription = if (isFav) "Remove from favourites" else "Save to favourites",
-                                        tint = if (isFav) accent.danger else Color.White,
+                                        imageVector = if (isFav) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                                        contentDescription = if (isFav) "Remove from saved" else "Save item",
+                                        tint = if (isFav) accent.offer else Color.White,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -1433,8 +1431,17 @@ fun ItemDetailAndAddOnSheet(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 18.dp)
+                            .padding(horizontal = 20.dp, vertical = 12.dp)
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .width(38.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(accent.divider)
+                        )
+                        Spacer(Modifier.height(14.dp))
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1510,6 +1517,7 @@ fun ItemDetailAndAddOnSheet(
                                 color = accent.textPrimary
                             )
                             if (effectiveMrp > effectivePrice) {
+                                val pctOff = (((effectiveMrp - effectivePrice) * 100) / effectiveMrp).toInt()
                                 Text(
                                     text = formatRupees(effectiveMrp),
                                     style = MaterialTheme.typography.bodyMedium.copy(
@@ -1517,6 +1525,19 @@ fun ItemDetailAndAddOnSheet(
                                     ),
                                     color = accent.textMuted
                                 )
+                                if (pctOff > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(QuickiRadius.pill),
+                                        color = Color(0xFFE7F7EE)
+                                    ) {
+                                        Text(
+                                            text = "$pctOff% OFF",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = Color(0xFF0B7A43),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                         if (!item.description.isNullOrBlank()) {
@@ -1581,119 +1602,160 @@ fun ItemDetailAndAddOnSheet(
 
                         if (item.addOns.isNotEmpty()) {
                             Spacer(Modifier.height(18.dp))
-                            HorizontalDivider(color = accent.divider)
-                            Spacer(Modifier.height(14.dp))
-                            Text(
-                                text = "Customise with add-ons",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = accent.textPrimary
-                            )
-                            Spacer(Modifier.height(8.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                item.addOns.forEach { addOn ->
-                                    val checked = addOn in selectedAddOns
-                                    Surface(
-                                        onClick = {
-                                            if (checked) selectedAddOns.remove(addOn) else selectedAddOns.add(addOn)
-                                        },
-                                        shape = RoundedCornerShape(QuickiRadius.input),
-                                        color = if (checked) accent.tint else accent.surfaceSoft,
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (checked) accent.primary else Color.Transparent
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .minimumInteractiveComponentSize()
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = accent.surfaceSoft,
+                                border = BorderStroke(1.dp, accent.divider),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Row(
+                                        Column {
+                                            Text(
+                                                text = "Customise your order",
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = accent.textPrimary
+                                            )
+                                            Text(
+                                                text = if (selectedAddOns.isEmpty()) "Select optional extras" else "${selectedAddOns.size} selected",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = accent.textMuted
+                                            )
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(QuickiRadius.pill),
+                                            color = if (selectedAddOns.isEmpty()) Color.White else accent.tint,
+                                            border = BorderStroke(1.dp, if (selectedAddOns.isEmpty()) accent.divider else accent.primary.copy(alpha = 0.35f))
+                                        ) {
+                                            Text(
+                                                text = if (selectedAddOns.isEmpty()) "OPTIONAL" else "CUSTOMISED",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold, fontSize = 10.sp),
+                                                color = if (selectedAddOns.isEmpty()) accent.textMuted else accent.primary,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    item.addOns.forEach { addOn ->
+                                        val checked = addOn in selectedAddOns
+                                        Surface(
+                                            onClick = {
+                                                if (checked) selectedAddOns.remove(addOn) else selectedAddOns.add(addOn)
+                                            },
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = Color.White,
+                                            shadowElevation = if (checked) 2.dp else 0.dp,
+                                            border = BorderStroke(
+                                                width = if (checked) 1.5.dp else 1.dp,
+                                                color = if (checked) accent.primary else accent.divider
+                                            ),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                .minimumInteractiveComponentSize()
                                         ) {
-                                            Box(
+                                            Row(
                                                 modifier = Modifier
-                                                    .size(20.dp)
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(if (checked) accent.primary else Color.White)
-                                                    .border(
-                                                        width = 1.5.dp,
-                                                        color = if (checked) accent.primary else accent.divider,
-                                                        shape = RoundedCornerShape(6.dp)
-                                                    ),
-                                                contentAlignment = Alignment.Center
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
-                                                if (checked) {
-                                                    Icon(
-                                                        Icons.Filled.Check,
-                                                        contentDescription = null,
-                                                        tint = Color.White,
-                                                        modifier = Modifier.size(13.dp)
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(22.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (checked) accent.primary else accent.surfaceSoft)
+                                                        .border(
+                                                            width = if (checked) 0.dp else 1.5.dp,
+                                                            color = if (checked) Color.Transparent else accent.divider,
+                                                            shape = CircleShape
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    if (checked) {
+                                                        Icon(
+                                                            Icons.Filled.Check,
+                                                            contentDescription = null,
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = addOn.name,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                                        fontWeight = if (checked) FontWeight.Bold else FontWeight.Medium
+                                                    ),
+                                                    color = accent.textPrimary,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Surface(
+                                                    shape = RoundedCornerShape(QuickiRadius.pill),
+                                                    color = if (checked) accent.tint else accent.surfaceSoft
+                                                ) {
+                                                    Text(
+                                                        text = "+${formatRupees(addOn.price)}",
+                                                        style = MaterialTheme.typography.labelMedium.copy(
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontFeatureSettings = "tnum"
+                                                        ),
+                                                        color = if (checked) accent.primary else accent.textPrimary,
+                                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                                     )
                                                 }
                                             }
-                                            Text(
-                                                text = addOn.name,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Normal
-                                                ),
-                                                color = accent.textPrimary,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            Text(
-                                                text = "+${formatRupees(addOn.price)}",
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                color = if (checked) accent.primary else accent.textMuted
-                                            )
                                         }
                                     }
                                 }
                             }
                         }
 
-                        Spacer(Modifier.height(22.dp))
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            QtyStepper(
-                                quantity = quantity,
-                                maxQuantity = effectiveStock.toInt().coerceAtLeast(1),
-                                onDecrement = { if (quantity > 1) quantity-- },
-                                onIncrement = { if (quantity < effectiveStock) quantity++ },
-                                testTagPrefix = "sheet_qty"
-                            )
-                        }
+                        Spacer(Modifier.height(14.dp))
                     }
                 }
             }
 
-            // Pinned bottom CTA: "Add to Cart • ₹total"
+            // Pinned bottom CTA: compact qty stepper + bold "Add Item • ₹total"
             Surface(
                 color = Color.White,
-                shadowElevation = 8.dp,
+                shadowElevation = 10.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 12.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    PrimaryButton(
-                        text = if (effectiveStock > 0L) "Add to Cart • ${formatRupees(lineTotal)}" else "Out of Stock",
-                        enabled = effectiveStock > 0L,
-                        onClick = {
-                            if (onAddVariantToCart != null) {
-                                onAddVariantToCart(selectedVariant, selectedAddOns.toList(), quantity)
-                            } else {
-                                onAddToCart(selectedAddOns.toList(), quantity)
-                            }
-                        },
-                        testTag = "sheet_add_to_cart"
+                    QtyStepper(
+                        quantity = quantity,
+                        maxQuantity = effectiveStock.toInt().coerceAtLeast(1),
+                        onDecrement = { if (quantity > 1) quantity-- },
+                        onIncrement = { if (quantity < effectiveStock) quantity++ },
+                        testTagPrefix = "sheet_qty"
                     )
+                    Box(modifier = Modifier.weight(1f)) {
+                        PrimaryButton(
+                            text = if (effectiveStock > 0L) "Add Item • ${formatRupees(lineTotal)}" else "Out of Stock",
+                            enabled = effectiveStock > 0L,
+                            onClick = {
+                                if (onAddVariantToCart != null) {
+                                    onAddVariantToCart(selectedVariant, selectedAddOns.toList(), quantity)
+                                } else {
+                                    onAddToCart(selectedAddOns.toList(), quantity)
+                                }
+                            },
+                            testTag = "sheet_add_to_cart"
+                        )
+                    }
                 }
             }
         }

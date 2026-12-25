@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -12,18 +14,24 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -31,19 +39,24 @@ import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.LocalOffer
-import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PrivacyTip
@@ -51,7 +64,18 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stars
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.core.QuickiNotificationHelper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -68,12 +92,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -81,8 +108,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -90,9 +115,14 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import com.example.BuildConfig
 import com.example.R
 import com.example.core.formatRupees
@@ -105,8 +135,11 @@ import com.example.data.model.UserProfile
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.ListLoadingSkeleton
+import com.example.ui.components.PrimaryButton
 import com.example.ui.components.QuickiTopBar
+import com.example.ui.components.SecondaryButton
 import com.example.ui.components.TopBar
+import com.example.ui.theme.ErrorTint
 import com.example.ui.theme.FoodDark
 import com.example.ui.theme.FoodPrimary
 import com.example.ui.theme.FoodTint
@@ -118,6 +151,9 @@ import com.example.ui.theme.OfferGoldText
 import com.example.ui.theme.OfferGoldTint
 import com.example.ui.theme.QuickiRadius
 import com.example.ui.theme.QuickiSpacing
+import com.example.ui.theme.ServicesPrimary
+import com.example.ui.theme.ServicesTint
+import com.example.ui.theme.SuccessGreen
 import androidx.compose.ui.res.stringResource
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -145,10 +181,28 @@ fun ProfileScreen(
     ordersCount: Int = 0
 ) {
     val accent = LocalQuickiAccent.current
+    val context = LocalContext.current
+    val listState = rememberLazyListState()
+    val showHeaderDivider by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8
+        }
+    }
+
     var showDeleteDialog by remember { mutableStateOf(false) }
     var showEditSheet by remember { mutableStateOf(false) }
+    var copiedReferral by remember { mutableStateOf(false) }
 
-    val displayName = profile?.name?.trim()?.ifBlank { "Quiki Customer" } ?: "Quiki Customer"
+    LaunchedEffect(copiedReferral) {
+        if (copiedReferral) {
+            delay(2000)
+            copiedReferral = false
+        }
+    }
+
+    val isProfileLoaded = profile != null
+    val rawName = profile?.name?.trim().orEmpty()
+    val displayName = rawName.ifBlank { if (isProfileLoaded) "Quicki Customer" else "Your Account" }
     val initials = displayName
         .split(" ")
         .filter { it.isNotBlank() }
@@ -156,200 +210,396 @@ fun ProfileScreen(
         .joinToString("") { it.first().uppercase() }
         .ifBlank { "Q" }
     val phoneDigits = profile?.phone?.filter { it.isDigit() }?.takeLast(10).orEmpty()
-    val formattedPhone = if (phoneDigits.length == 10) "+91 ${phoneDigits.take(5)} ${phoneDigits.takeLast(5)}" else profile?.phone?.takeIf { it.isNotBlank() }?.let { "+91 $it" }
+    val formattedPhone = when {
+        phoneDigits.length == 10 -> "+91 ${phoneDigits.take(5)} ${phoneDigits.takeLast(5)}"
+        !profile?.phone.isNullOrBlank() -> "+91 ${profile.phone}"
+        else -> null
+    }
+    val isProfileIncomplete = isProfileLoaded && (
+        rawName.isBlank() ||
+            rawName.equals("Quiki Customer", ignoreCase = true) ||
+            rawName.equals("Quicki Customer", ignoreCase = true) ||
+            phoneDigits.length != 10
+        )
+
     val coins = profile?.coinsBalance ?: 0L
     val walletBalance = profile?.walletBalance ?: 0L
+    val walletFrozen = profile?.walletFrozen == true
     val favCount = (profile?.favoriteStoreIds?.size ?: 0) + (profile?.favoriteItemKeys?.size ?: 0)
     val addressSnippet = profile?.defaultAddressText?.trim()?.takeIf { it.isNotBlank() }
+    val referralCode = profile?.referralCode?.trim()?.takeIf { it.isNotBlank() }
     val currentCode = BuildConfig.VERSION_CODE.toLong()
     val hasUpdate = config.latestVersionCode > currentCode
 
-    val pageBg = Color(0xFFF4F5F8)
-    val cardBorder = Color(0xFFE9EBF0)
-
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(pageBg),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .background(accent.surfaceSoft)
     ) {
-        // 1. Sleek Top Title Row
-        item(key = "profile_top_bar") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Profile",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = accent.textPrimary
-                )
-                Surface(
-                    onClick = { showEditSheet = true },
-                    shape = RoundedCornerShape(QuickiRadius.pill),
-                    color = Color.White,
-                    border = BorderStroke(1.dp, cardBorder),
+        // Seamless white top header matching the Scaffold's white status bar inset
+        Surface(
+            color = accent.card,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                Row(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("profile_edit_button")
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .padding(start = QuickiSpacing.screenHorizontal, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    Text(
+                        text = stringResource(R.string.nav_profile),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.3).sp
+                        ),
+                        color = accent.textPrimary,
+                        modifier = Modifier.semantics { heading() }
+                    )
+                    Surface(
+                        onClick = { showEditSheet = true },
+                        shape = RoundedCornerShape(QuickiRadius.pill),
+                        color = accent.tint,
+                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.2f)),
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .semantics { role = Role.Button }
+                            .testTag("profile_edit_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = "Edit profile",
-                            tint = accent.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Edit",
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = accent.textPrimary
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = null,
+                                tint = accent.dark,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Edit",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = accent.dark
+                            )
+                        }
                     }
+                }
+                if (showHeaderDivider) {
+                    HorizontalDivider(color = accent.divider, thickness = 1.dp)
                 }
             }
         }
 
-        // 2. Modern Obsidian Hero Identity Card with subtle radial glow
-        item(key = "profile_hero_card") {
-            val glowColor = accent.primary
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = Color(0xFF14171F),
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(24.dp))
-                    .testTag("profile_mobile_verified_card")
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .drawBehind {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(glowColor.copy(alpha = 0.32f), Color.Transparent),
-                                    center = Offset(size.width * 0.92f, size.height * 0.12f),
-                                    radius = size.width * 0.72f
-                                ),
-                                center = Offset(size.width * 0.92f, size.height * 0.12f),
-                                radius = size.width * 0.72f
-                            )
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(GroceryPrimary.copy(alpha = 0.18f), Color.Transparent),
-                                    center = Offset(size.width * 0.10f, size.height * 1.0f),
-                                    radius = size.width * 0.55f
-                                ),
-                                center = Offset(size.width * 0.10f, size.height * 1.0f),
-                                radius = size.width * 0.55f
-                            )
-                        }
-                        .padding(20.dp)
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // 1. Warm Local Identity + Quick Actions Band (white backing for seamless top flow)
+            item(key = "profile_identity_band", contentType = "identity") {
+                Surface(
+                    color = accent.card,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = QuickiSpacing.screenHorizontal,
+                                end = QuickiSpacing.screenHorizontal,
+                                top = 6.dp,
+                                bottom = 18.dp
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        // Identity Card — warm subtle wash aligned with Quicki Local palette
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = accent.card,
+                            border = BorderStroke(1.dp, accent.border),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .testTag("profile_mobile_verified_card")
                         ) {
-                            // Luminous monogram avatar
-                            Box(
+                            Column(
                                 modifier = Modifier
-                                    .size(68.dp)
-                                    .clip(CircleShape)
+                                    .fillMaxWidth()
                                     .background(
                                         Brush.linearGradient(
-                                            listOf(accent.primary, Color(0xFFFF7A59))
+                                            colors = listOf(
+                                                accent.tint.copy(alpha = 0.65f),
+                                                accent.card
+                                            )
                                         )
                                     )
-                                    .padding(2.5.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF1F2430)),
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    ProfileAvatar(
+                                        photoUrl = profile?.photoUrl,
+                                        initials = initials,
+                                        displayName = displayName,
+                                        size = 64.dp
+                                    )
+
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(
+                                            text = displayName,
+                                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = accent.textPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (!formattedPhone.isNullOrBlank()) {
+                                            Text(
+                                                text = formattedPhone,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                color = accent.textMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        profile?.email?.takeIf { it.isNotBlank() }?.let { email ->
+                                            Text(
+                                                text = email,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = accent.textMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(Modifier.height(2.dp))
+                                        // Verification / sync badge (icon + text, never color alone)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isCloudAccount) Icons.Filled.CloudDone else Icons.Filled.VerifiedUser,
+                                                contentDescription = null,
+                                                tint = SuccessGreen,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = when {
+                                                    !isProfileLoaded -> "Loading account details…"
+                                                    isCloudAccount -> "Verified · Cloud synced"
+                                                    else -> "Verified account"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (isProfileLoaded) Color(0xFF0C6E36) else accent.textMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Actionable nudge when name or valid mobile number is missing
+                                if (isProfileIncomplete) {
+                                    Surface(
+                                        onClick = { showEditSheet = true },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = accent.card,
+                                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.28f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .minimumInteractiveComponentSize()
+                                            .semantics { role = Role.Button }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Person,
+                                                contentDescription = null,
+                                                tint = accent.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Text(
+                                                text = if (phoneDigits.length != 10) {
+                                                    "Add your mobile number for live order updates"
+                                                } else {
+                                                    "Add your name to personalize your account"
+                                                },
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = accent.textPrimary,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Filled.ChevronRight,
+                                                contentDescription = null,
+                                                tint = accent.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Bento Quick-Actions Row (Orders | Wallet | Coins)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ProfileStatTile(
+                                icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                                iconTint = ServicesPrimary,
+                                iconBg = ServicesTint,
+                                value = if (ordersCount > 0) "$ordersCount" else "View",
+                                label = "Orders",
+                                onClick = onOpenOrders,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_quick_orders")
+                            )
+                            ProfileStatTile(
+                                icon = if (walletFrozen) Icons.Filled.ErrorOutline else Icons.Filled.AccountBalanceWallet,
+                                iconTint = if (walletFrozen) accent.danger else FoodPrimary,
+                                iconBg = if (walletFrozen) ErrorTint else FoodTint,
+                                value = if (isProfileLoaded) formatRupees(walletBalance) else "—",
+                                label = if (walletFrozen) "Frozen" else "Wallet",
+                                labelColor = if (walletFrozen) accent.danger else accent.textMuted,
+                                onClick = onOpenWallet,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_wallet_row")
+                            )
+                            ProfileStatTile(
+                                icon = Icons.Filled.Stars,
+                                iconTint = OfferGoldText,
+                                iconBg = OfferGoldTint,
+                                value = if (isProfileLoaded) "$coins" else "—",
+                                label = "Coins",
+                                onClick = onOpenRewards,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("profile_rewards_row")
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. Referral Code Strip (shown only when a real referral code exists)
+            if (referralCode != null) {
+                item(key = "profile_referral_strip", contentType = "referral") {
+                    val copyBg by animateColorAsState(
+                        targetValue = if (copiedReferral) GroceryTint else accent.card,
+                        animationSpec = tween(180),
+                        label = "copy_btn_bg"
+                    )
+                    val copyTint by animateColorAsState(
+                        targetValue = if (copiedReferral) GroceryPrimary else OfferGoldText,
+                        animationSpec = tween(180),
+                        label = "copy_btn_tint"
+                    )
+                    Surface(
+                        onClick = onOpenRewards,
+                        shape = RoundedCornerShape(18.dp),
+                        color = OfferGoldTint,
+                        border = BorderStroke(1.dp, OfferGold.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = QuickiSpacing.screenHorizontal)
+                            .semantics { role = Role.Button }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(OfferGold.copy(alpha = 0.25f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = initials,
-                                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = Color.White
+                                Icon(
+                                    imageVector = Icons.Filled.CardGiftcard,
+                                    contentDescription = null,
+                                    tint = OfferGoldText,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
                             ) {
                                 Text(
-                                    text = displayName,
-                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = Color.White,
+                                    text = "Refer & earn coins",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = OfferGoldText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (!formattedPhone.isNullOrBlank()) {
-                                    Text(
-                                        text = formattedPhone,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = Color.White.copy(alpha = 0.78f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                profile?.email?.takeIf { it.isNotBlank() }?.let { email ->
-                                    Text(
-                                        text = email,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White.copy(alpha = 0.62f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.12f))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isCloudAccount) Icons.Filled.CloudDone else Icons.Filled.VerifiedUser,
-                                    contentDescription = "Account verification status",
-                                    tint = Color(0xFF34D399),
-                                    modifier = Modifier.size(16.dp)
-                                )
                                 Text(
-                                    text = if (isCloudAccount) "Verified & Cloud Synced" else "Verified Account",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = Color.White.copy(alpha = 0.9f)
+                                    text = "Code: $referralCode",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.5.sp
+                                    ),
+                                    color = OfferGoldText.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (!profile?.referralCode.isNullOrBlank()) {
-                                Surface(
-                                    onClick = onOpenRewards,
-                                    color = Color.White.copy(alpha = 0.12f),
-                                    shape = RoundedCornerShape(QuickiRadius.pill),
-                                    modifier = Modifier.minimumInteractiveComponentSize()
+                            Surface(
+                                onClick = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("Quicki referral code", referralCode))
+                                    copiedReferral = true
+                                },
+                                shape = RoundedCornerShape(QuickiRadius.pill),
+                                color = copyBg,
+                                border = BorderStroke(1.dp, copyTint.copy(alpha = 0.28f)),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .semantics {
+                                        role = Role.Button
+                                        contentDescription = if (copiedReferral) "Referral code copied" else "Copy referral code $referralCode"
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
+                                    Icon(
+                                        imageVector = if (copiedReferral) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                                        contentDescription = null,
+                                        tint = copyTint,
+                                        modifier = Modifier.size(14.dp)
+                                    )
                                     Text(
-                                        text = "Code: ${profile.referralCode}",
+                                        text = if (copiedReferral) "Copied" else "Copy",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = OfferGold,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        color = copyTint,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -357,293 +607,183 @@ fun ProfileScreen(
                     }
                 }
             }
-        }
 
-        // 3. Bento Quick-Stats Row (Orders | Wallet | Coins)
-        item(key = "profile_bento_stats") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                ProfileStatTile(
-                    icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                    iconTint = Color(0xFF4F46E5),
-                    iconBg = Color(0xFFEEF2FF),
-                    value = if (ordersCount > 0) "$ordersCount" else "View",
-                    label = "Orders",
-                    onClick = onOpenOrders,
+            // 3. Saved & Offers Group
+            item(key = "profile_group_saved", contentType = "menu_group") {
+                Column(modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)) {
+                    ProfileSectionLabel("SAVED & OFFERS")
+                    Spacer(Modifier.height(8.dp))
+                    ProfileMenuGroupCard(borderColor = accent.border) {
+                        ProfileModernRow(
+                            icon = Icons.Filled.LocationOn,
+                            iconTint = GroceryPrimary,
+                            iconBg = GroceryTint,
+                            title = "Saved Addresses",
+                            subtitle = addressSnippet ?: "Add your delivery location",
+                            onClick = onOpenAddresses,
+                            modifier = Modifier.testTag("profile_quick_addresses")
+                        )
+                        ProfileGroupDivider()
+                        ProfileModernRow(
+                            icon = Icons.Filled.Favorite,
+                            iconTint = FoodPrimary,
+                            iconBg = FoodTint,
+                            title = "Favourites",
+                            subtitle = "Saved restaurants, stores & dishes",
+                            badgeText = favCount.takeIf { it > 0 }?.toString(),
+                            onClick = onOpenFavorites,
+                            modifier = Modifier.testTag("profile_quick_favs")
+                        )
+                        ProfileGroupDivider()
+                        ProfileModernRow(
+                            icon = Icons.Filled.LocalOffer,
+                            iconTint = OfferGoldText,
+                            iconBg = OfferGoldTint,
+                            title = "Deals & Coupons",
+                            subtitle = "Browse active offers & savings",
+                            onClick = onOpenDeals
+                        )
+                    }
+                }
+            }
+
+            // 4. Preferences & Support Group
+            item(key = "profile_group_support", contentType = "menu_group") {
+                Column(modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)) {
+                    ProfileSectionLabel("SUPPORT & PREFERENCES")
+                    Spacer(Modifier.height(8.dp))
+                    ProfileMenuGroupCard(borderColor = accent.border) {
+                        ProfileModernRow(
+                            icon = Icons.Filled.Notifications,
+                            iconTint = ServicesPrimary,
+                            iconBg = ServicesTint,
+                            title = "Notifications",
+                            subtitle = "Order updates, OTPs & offers",
+                            badgeText = unreadNotifications.takeIf { it > 0 }?.let { "$it new" },
+                            badgeBg = accent.tint,
+                            badgeColor = accent.dark,
+                            onClick = onOpenNotifications
+                        )
+                        ProfileGroupDivider()
+                        ProfileModernRow(
+                            icon = Icons.AutoMirrored.Filled.HelpOutline,
+                            iconTint = Color(0xFF0284C7),
+                            iconBg = Color(0xFFE0F2FE),
+                            title = "Help & Support",
+                            subtitle = "Tickets, refunds & assistance",
+                            onClick = onOpenHelp
+                        )
+                        ProfileGroupDivider()
+                        ProfileModernRow(
+                            icon = Icons.Filled.PrivacyTip,
+                            iconTint = Color(0xFF0F766E),
+                            iconBg = Color(0xFFCCFBF1),
+                            title = "Privacy & Controls",
+                            subtitle = "Notification settings, consents & data",
+                            onClick = onOpenPrivacy
+                        )
+                    }
+                }
+            }
+
+            // 5. App & Account Group
+            item(key = "profile_group_app", contentType = "menu_group") {
+                Column(modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)) {
+                    ProfileSectionLabel("APP & ACCOUNT")
+                    Spacer(Modifier.height(8.dp))
+                    ProfileMenuGroupCard(borderColor = accent.border) {
+                        ProfileModernRow(
+                            icon = Icons.Filled.SystemUpdate,
+                            iconTint = if (hasUpdate) accent.primary else accent.textMuted,
+                            iconBg = if (hasUpdate) accent.tint else accent.surfaceSoft,
+                            title = stringResource(R.string.app_version_title),
+                            subtitle = if (hasUpdate) {
+                                "Version ${config.latestVersionName} available"
+                            } else {
+                                "Up to date · v${BuildConfig.VERSION_NAME}"
+                            },
+                            badgeText = if (hasUpdate) "Update" else "v${BuildConfig.VERSION_NAME}",
+                            badgeBg = if (hasUpdate) accent.primary else accent.surfaceSoft,
+                            badgeColor = if (hasUpdate) Color.White else accent.textMuted,
+                            onClick = onOpenUpdate,
+                            modifier = Modifier.testTag("profile_update_row")
+                        )
+                        ProfileGroupDivider()
+                        ProfileModernRow(
+                            icon = Icons.AutoMirrored.Filled.Logout,
+                            iconTint = accent.danger,
+                            iconBg = ErrorTint,
+                            title = stringResource(R.string.logout),
+                            subtitle = "Sign out of this device",
+                            titleColor = accent.danger,
+                            showChevron = false,
+                            onClick = onLogout,
+                            modifier = Modifier.testTag("logout_button")
+                        )
+                    }
+                }
+            }
+
+            // 6. Quiet Destructive & Version Footer
+            item(key = "profile_footer", contentType = "footer") {
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("profile_quick_orders")
-                )
-                ProfileStatTile(
-                    icon = Icons.Filled.AccountBalanceWallet,
-                    iconTint = FoodPrimary,
-                    iconBg = FoodTint,
-                    value = formatRupees(walletBalance),
-                    label = "Wallet",
-                    onClick = onOpenWallet,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("profile_wallet_row")
-                )
-                ProfileStatTile(
-                    icon = Icons.Filled.Stars,
-                    iconTint = OfferGoldText,
-                    iconBg = OfferGoldTint,
-                    value = "$coins",
-                    label = "Coins",
-                    onClick = onOpenRewards,
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("profile_rewards_row")
-                )
-            }
-        }
-
-        // 4. Saved & Offers Group
-        item(key = "profile_group_saved") {
-            ProfileSectionLabel("SAVED & OFFERS")
-            Spacer(Modifier.height(8.dp))
-            ProfileMenuGroupCard(borderColor = cardBorder) {
-                ProfileModernRow(
-                    icon = Icons.Filled.LocationOn,
-                    iconTint = GroceryPrimary,
-                    iconBg = GroceryTint,
-                    title = "Saved Addresses",
-                    subtitle = addressSnippet ?: "Add your delivery location",
-                    onClick = onOpenAddresses,
-                    modifier = Modifier.testTag("profile_quick_addresses")
-                )
-                ProfileGroupDivider()
-                ProfileModernRow(
-                    icon = Icons.Filled.Favorite,
-                    iconTint = FoodPrimary,
-                    iconBg = FoodTint,
-                    title = "Favourites",
-                    subtitle = "Saved restaurants, stores & dishes",
-                    badgeText = favCount.takeIf { it > 0 }?.toString(),
-                    onClick = onOpenFavorites,
-                    modifier = Modifier.testTag("profile_quick_favs")
-                )
-                ProfileGroupDivider()
-                ProfileModernRow(
-                    icon = Icons.Filled.LocalOffer,
-                    iconTint = OfferGoldText,
-                    iconBg = OfferGoldTint,
-                    title = "Deals & Coupons",
-                    subtitle = "Browse active offers & savings",
-                    onClick = onOpenDeals
-                )
-            }
-        }
-
-        // 5. Preferences & Support Group
-        item(key = "profile_group_support") {
-            ProfileSectionLabel("SUPPORT & PREFERENCES")
-            Spacer(Modifier.height(8.dp))
-            ProfileMenuGroupCard(borderColor = cardBorder) {
-                ProfileModernRow(
-                    icon = Icons.Filled.Notifications,
-                    iconTint = Color(0xFF4F46E5),
-                    iconBg = Color(0xFFEEF2FF),
-                    title = "Notifications",
-                    subtitle = "Order updates, OTPs & offers",
-                    badgeText = unreadNotifications.takeIf { it > 0 }?.let { "$it new" },
-                    badgeBg = accent.tint,
-                    badgeColor = accent.primary,
-                    onClick = onOpenNotifications
-                )
-                ProfileGroupDivider()
-                ProfileModernRow(
-                    icon = Icons.AutoMirrored.Filled.HelpOutline,
-                    iconTint = Color(0xFF0284C7),
-                    iconBg = Color(0xFFE0F2FE),
-                    title = "Help & Support",
-                    subtitle = "Tickets, refunds & 24/7 assistance",
-                    onClick = onOpenHelp
-                )
-                ProfileGroupDivider()
-                ProfileModernRow(
-                    icon = Icons.Filled.PrivacyTip,
-                    iconTint = Color(0xFF0F766E),
-                    iconBg = Color(0xFFCCFBF1),
-                    title = "Privacy & Controls",
-                    subtitle = "Notification settings, consents & data",
-                    onClick = onOpenPrivacy
-                )
-            }
-        }
-
-        // 6. App Update & Sign Out
-        item(key = "profile_group_app") {
-            ProfileSectionLabel("APP & ACCOUNT")
-            Spacer(Modifier.height(8.dp))
-            ProfileMenuGroupCard(borderColor = cardBorder) {
-                ProfileModernRow(
-                    icon = Icons.Filled.SystemUpdate,
-                    iconTint = if (hasUpdate) accent.primary else accent.textMuted,
-                    iconBg = if (hasUpdate) accent.tint else Color(0xFFF1F5F9),
-                    title = stringResource(R.string.app_version_title),
-                    subtitle = if (hasUpdate) "New update v${config.latestVersionName} ready" else "Up to date · v${BuildConfig.VERSION_NAME}",
-                    badgeText = if (hasUpdate) "Update" else "v${BuildConfig.VERSION_NAME}",
-                    badgeBg = if (hasUpdate) accent.primary else Color(0xFFF1F5F9),
-                    badgeColor = if (hasUpdate) Color.White else accent.textMuted,
-                    onClick = onOpenUpdate,
-                    modifier = Modifier.testTag("profile_update_row")
-                )
-                ProfileGroupDivider()
-                ProfileModernRow(
-                    icon = Icons.AutoMirrored.Filled.Logout,
-                    iconTint = accent.danger,
-                    iconBg = Color(0xFFFEE2E2),
-                    title = "Log Out",
-                    subtitle = "Sign out of this device",
-                    titleColor = accent.danger,
-                    showChevron = false,
-                    onClick = onLogout,
-                    modifier = Modifier.testTag("logout_button")
-                )
-            }
-        }
-
-        // 7. Minimal Footer
-        item(key = "profile_footer") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                TextButton(
-                    onClick = { showDeleteDialog = true },
-                    modifier = Modifier.testTag("delete_account_button")
+                        .fillMaxWidth()
+                        .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Icon(
-                        Icons.Filled.DeleteForever,
-                        contentDescription = null,
-                        tint = accent.textMuted,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
+                    TextButton(
+                        onClick = { showDeleteDialog = true },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("delete_account_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteForever,
+                            contentDescription = null,
+                            tint = accent.textMuted,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Delete Account & Data",
+                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                            color = accent.textMuted
+                        )
+                    }
                     Text(
-                        text = "Delete Account & Data",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                        color = accent.textMuted
+                        text = "${stringResource(R.string.app_name)} v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent.textMuted.copy(alpha = 0.72f)
                     )
                 }
-                Text(
-                    text = "Quiki v${BuildConfig.VERSION_NAME}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accent.textMuted.copy(alpha = 0.7f)
-                )
             }
         }
     }
 
     if (showEditSheet) {
-        var nameInput by remember(profile) { mutableStateOf(profile?.name.orEmpty()) }
-        var phoneInput by remember(profile) { mutableStateOf(profile?.phone?.filter { it.isDigit() }?.takeLast(10).orEmpty()) }
-        var editError by remember { mutableStateOf<String?>(null) }
-
-        ModalBottomSheet(
-            onDismissRequest = { showEditSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            containerColor = Color.White,
-            shape = RoundedCornerShape(topStart = QuickiRadius.sheetTop, topEnd = QuickiRadius.sheetTop)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .imePadding()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Text(
-                    text = "Edit Profile",
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = accent.textPrimary
-                )
-                OutlinedTextField(
-                    value = nameInput,
-                    onValueChange = {
-                        nameInput = it
-                        editError = null
-                    },
-                    label = { Text("Full Name") },
-                    leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("edit_profile_name")
-                )
-                OutlinedTextField(
-                    value = phoneInput,
-                    onValueChange = {
-                        phoneInput = it.filter { ch -> ch.isDigit() }.take(10)
-                        editError = null
-                    },
-                    label = { Text("10-digit Mobile Number") },
-                    leadingIcon = { Icon(Icons.Filled.Phone, contentDescription = null) },
-                    prefix = { Text("+91 ") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("edit_profile_phone")
-                )
-                if (!editError.isNullOrBlank()) {
-                    Text(editError!!, style = MaterialTheme.typography.bodySmall, color = accent.error)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { showEditSheet = false },
-                        shape = RoundedCornerShape(QuickiRadius.pill),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(50.dp)
-                    ) {
-                        Text("Cancel", fontWeight = FontWeight.Bold)
-                    }
-                    Button(
-                        onClick = {
-                            when {
-                                nameInput.trim().length < 2 -> editError = "Enter at least 2 characters for name."
-                                phoneInput.length != 10 -> editError = "Enter a valid 10-digit mobile number."
-                                else -> {
-                                    onUpdateProfile(nameInput.trim(), phoneInput)
-                                    showEditSheet = false
-                                }
-                            }
-                        },
-                        shape = RoundedCornerShape(QuickiRadius.pill),
-                        colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
-                        modifier = Modifier
-                            .weight(1.4f)
-                            .height(50.dp)
-                            .testTag("edit_profile_save")
-                    ) {
-                        Text("Save Changes", fontWeight = FontWeight.Bold)
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
+        EditProfileSheet(
+            profile = profile,
+            initials = initials,
+            onDismiss = { showEditSheet = false },
+            onSave = { name, phone ->
+                onUpdateProfile(name, phone)
+                showEditSheet = false
             }
-        }
+        )
     }
 
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Delete Account?", fontWeight = FontWeight.Bold) },
+            containerColor = accent.card,
+            title = { Text("Delete Account?", fontWeight = FontWeight.Bold, color = accent.textPrimary) },
             text = {
-                Text("This permanently deletes your profile, saved addresses, orders, bookings, reviews, and notifications from Quiki.")
+                Text(
+                    "This permanently deletes your profile, saved addresses, orders, bookings, reviews, and notifications from Quicki. This cannot be undone.",
+                    color = accent.textMuted
+                )
             },
             confirmButton = {
                 TextButton(
@@ -656,9 +796,244 @@ fun ProfileScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDeleteDialog = false }) { Text("Cancel") }
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text("Cancel", color = accent.textPrimary)
+                }
             }
         )
+    }
+}
+
+@Composable
+private fun ProfileAvatar(
+    photoUrl: String?,
+    initials: String,
+    displayName: String,
+    size: Dp,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalQuickiAccent.current
+    val context = LocalContext.current
+    val isInspection = LocalInspectionMode.current
+    val cleanUrl = photoUrl?.trim()?.takeIf { it.isNotBlank() }
+    var imageFailed by remember(cleanUrl) { mutableStateOf(false) }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(accent.primaryGradient)
+            .padding(2.5.dp)
+            .clip(CircleShape)
+            .background(accent.tint),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = initials,
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = (size.value * 0.34f).sp
+            ),
+            color = accent.dark,
+            maxLines = 1
+        )
+        if (!isInspection && cleanUrl != null && !imageFailed) {
+            val request = remember(cleanUrl) {
+                ImageRequest.Builder(context)
+                    .data(cleanUrl)
+                    .crossfade(true)
+                    .build()
+            }
+            AsyncImage(
+                model = request,
+                contentDescription = "Profile photo of $displayName",
+                contentScale = ContentScale.Crop,
+                onError = { imageFailed = true },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EditProfileSheet(
+    profile: UserProfile?,
+    initials: String,
+    onDismiss: () -> Unit,
+    onSave: (name: String, phone: String) -> Unit
+) {
+    val accent = LocalQuickiAccent.current
+    val focusManager = LocalFocusManager.current
+    val initialName = remember(profile) { profile?.name.orEmpty().trim() }
+    val initialPhone = remember(profile) { profile?.phone?.filter { it.isDigit() }?.takeLast(10).orEmpty() }
+
+    var nameInput by remember(profile) { mutableStateOf(initialName) }
+    var phoneInput by remember(profile) { mutableStateOf(initialPhone) }
+    var nameError by remember { mutableStateOf<String?>(null) }
+    var phoneError by remember { mutableStateOf<String?>(null) }
+
+    val hasChanges = nameInput.trim() != initialName || phoneInput != initialPhone
+
+    fun attemptSave() {
+        val trimmedName = nameInput.trim()
+        nameError = if (trimmedName.length < 2) "Enter at least 2 characters for your name." else null
+        phoneError = if (phoneInput.length != 10) "Enter a valid 10-digit mobile number." else null
+        if (nameError == null && phoneError == null) {
+            focusManager.clearFocus()
+            onSave(trimmedName, phoneInput)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = accent.card,
+        shape = RoundedCornerShape(topStart = QuickiRadius.sheetTop, topEnd = QuickiRadius.sheetTop)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Edit Profile",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                    color = accent.textPrimary
+                )
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Close",
+                        tint = accent.textMuted
+                    )
+                }
+            }
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                ProfileAvatar(
+                    photoUrl = profile?.photoUrl,
+                    initials = nameInput.trim()
+                        .split(" ")
+                        .filter { it.isNotBlank() }
+                        .take(2)
+                        .joinToString("") { it.first().uppercase() }
+                        .ifBlank { initials },
+                    displayName = nameInput.trim().ifBlank { "Customer" },
+                    size = 52.dp
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = nameInput.trim().ifBlank { "Your name" },
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = accent.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Used on delivery labels and invoices",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = accent.textMuted
+                    )
+                }
+            }
+
+            val fieldColors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = accent.primary,
+                focusedLabelColor = accent.primary,
+                cursorColor = accent.primary,
+                unfocusedBorderColor = accent.border,
+                errorBorderColor = accent.error,
+                errorLabelColor = accent.error
+            )
+
+            OutlinedTextField(
+                value = nameInput,
+                onValueChange = {
+                    nameInput = it
+                    nameError = null
+                },
+                label = { Text("Full Name") },
+                leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
+                singleLine = true,
+                isError = nameError != null,
+                supportingText = nameError?.let { err -> { Text(err) } },
+                shape = RoundedCornerShape(QuickiRadius.input),
+                colors = fieldColors,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Words,
+                    imeAction = ImeAction.Next
+                ),
+                keyboardActions = KeyboardActions(
+                    onNext = { focusManager.moveFocus(FocusDirection.Down) }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edit_profile_name")
+            )
+            OutlinedTextField(
+                value = phoneInput,
+                onValueChange = {
+                    phoneInput = it.filter { ch -> ch.isDigit() }.take(10)
+                    phoneError = null
+                },
+                label = { Text("10-digit Mobile Number") },
+                leadingIcon = { Icon(Icons.Filled.Phone, contentDescription = null) },
+                prefix = { Text("+91 ") },
+                singleLine = true,
+                isError = phoneError != null,
+                supportingText = phoneError?.let { err -> { Text(err) } },
+                shape = RoundedCornerShape(QuickiRadius.input),
+                colors = fieldColors,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Phone,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(
+                    onDone = { attemptSave() }
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("edit_profile_phone")
+            )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SecondaryButton(
+                    text = "Cancel",
+                    onClick = onDismiss,
+                    strokeColor = accent.border,
+                    textColor = accent.textPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                PrimaryButton(
+                    text = "Save Changes",
+                    onClick = ::attemptSave,
+                    enabled = hasChanges,
+                    testTag = "edit_profile_save",
+                    modifier = Modifier.weight(1.4f)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+        }
     }
 }
 
@@ -667,9 +1042,14 @@ private fun ProfileSectionLabel(text: String) {
     val accent = LocalQuickiAccent.current
     Text(
         text = text,
-        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.7.sp
+        ),
         color = accent.textMuted,
-        modifier = Modifier.padding(horizontal = 6.dp)
+        modifier = Modifier
+            .padding(horizontal = 6.dp)
+            .semantics { heading() }
     )
 }
 
@@ -678,11 +1058,11 @@ private fun ProfileMenuGroupCard(
     borderColor: Color,
     content: @Composable () -> Unit
 ) {
+    val accent = LocalQuickiAccent.current
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = Color.White,
+        color = accent.card,
         border = BorderStroke(1.dp, borderColor),
-        shadowElevation = 0.5.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -693,8 +1073,10 @@ private fun ProfileMenuGroupCard(
 
 @Composable
 private fun ProfileGroupDivider() {
+    val accent = LocalQuickiAccent.current
     HorizontalDivider(
-        color = Color(0xFFF0F2F5),
+        color = accent.divider,
+        thickness = 1.dp,
         modifier = Modifier.padding(start = 68.dp, end = 16.dp)
     )
 }
@@ -707,41 +1089,46 @@ private fun ProfileStatTile(
     value: String,
     label: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    labelColor: Color? = null
 ) {
     val accent = LocalQuickiAccent.current
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = Color.White,
-        border = BorderStroke(1.dp, Color(0xFFE9EBF0)),
-        shadowElevation = 0.5.dp,
-        modifier = modifier.minimumInteractiveComponentSize()
+        shape = RoundedCornerShape(16.dp),
+        color = accent.card,
+        border = BorderStroke(1.dp, accent.border),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .semantics { role = Role.Button }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 14.dp),
+                .padding(horizontal = 8.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(11.dp))
                     .background(iconBg),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
-                    contentDescription = label,
+                    contentDescription = null,
                     tint = iconTint,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
             }
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFeatureSettings = "tnum"
+                ),
                 color = accent.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -749,8 +1136,9 @@ private fun ProfileStatTile(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = accent.textMuted,
-                maxLines = 1
+                color = labelColor ?: accent.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -775,8 +1163,10 @@ private fun ProfileModernRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 60.dp)
+            .semantics(mergeDescendants = true) { role = Role.Button }
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 13.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -796,7 +1186,7 @@ private fun ProfileModernRow(
         Spacer(Modifier.width(14.dp))
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(1.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = title,
@@ -808,7 +1198,7 @@ private fun ProfileModernRow(
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.bodySmall,
                     color = accent.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -823,8 +1213,12 @@ private fun ProfileModernRow(
             ) {
                 Text(
                     text = badgeText,
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum"
+                    ),
                     color = badgeColor ?: accent.textPrimary,
+                    maxLines = 1,
                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                 )
             }

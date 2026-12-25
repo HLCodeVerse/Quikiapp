@@ -87,6 +87,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.autofill.contentType
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -340,7 +342,7 @@ fun OnboardingScreen(onFinishOnboarding: () -> Unit) {
                 bgTop = Color(0xFFFFF1E8),
                 bgBottom = Color(0xFFFFE2CE),
                 ringColor = Color(0xFFFFB28A),
-                imageRes = R.drawable.img_onboard_biryani_bowl
+                imageRes = R.drawable.quicki_onboarding_food
             ),
             OnboardingPage(
                 stickerText = "FRESH IN 12M",
@@ -353,7 +355,7 @@ fun OnboardingScreen(onFinishOnboarding: () -> Unit) {
                 bgTop = Color(0xFFEAFBF2),
                 bgBottom = Color(0xFFD0F4E2),
                 ringColor = Color(0xFF75D6A5),
-                imageRes = R.drawable.img_onboard_grocery_bowl
+                imageRes = R.drawable.quicki_onboarding_grocery
             ),
             OnboardingPage(
                 stickerText = "PROS ON TAP",
@@ -366,13 +368,25 @@ fun OnboardingScreen(onFinishOnboarding: () -> Unit) {
                 bgTop = Color(0xFFEDF4FF),
                 bgBottom = Color(0xFFD8E7FF),
                 ringColor = Color(0xFF8CB6FF),
-                imageRes = R.drawable.img_onboard_services_kit
+                imageRes = R.drawable.quicki_onboarding_services
             )
         )
     }
 
     val pagerState = rememberPagerState(pageCount = { pages.size })
     val scope = rememberCoroutineScope()
+    var hasFinished by remember { mutableStateOf(false) }
+    val finishOnce: () -> Unit = {
+        if (!hasFinished) {
+            hasFinished = true
+            onFinishOnboarding()
+        }
+    }
+
+    BackHandler(enabled = pagerState.currentPage > 0) {
+        scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+    }
+
     val currentPage = pages[pagerState.currentPage]
     val currentAccent by animateColorAsState(currentPage.accent, tween(320), label = "onb_accent")
     val currentBgTop by animateColorAsState(currentPage.bgTop, tween(360), label = "onb_bg_top")
@@ -450,7 +464,7 @@ fun OnboardingScreen(onFinishOnboarding: () -> Unit) {
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
-                        .clickable(onClick = onFinishOnboarding)
+                        .clickable(enabled = !hasFinished, onClick = finishOnce)
                         .testTag("onboarding_skip_button")
                 ) {
                     Text(
@@ -669,9 +683,10 @@ fun OnboardingScreen(onFinishOnboarding: () -> Unit) {
                     if (!isLastPage) {
                         scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
                     } else {
-                        onFinishOnboarding()
+                        finishOnce()
                     }
                 },
+                enabled = !hasFinished,
                 shape = RoundedCornerShape(28.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = currentAccent,
@@ -702,7 +717,8 @@ fun OnboardingScreen(onFinishOnboarding: () -> Unit) {
             Spacer(Modifier.height(4.dp))
 
             TextButton(
-                onClick = onFinishOnboarding,
+                onClick = finishOnce,
+                enabled = !hasFinished,
                 modifier = Modifier
                     .height(48.dp)
                     .testTag("onboarding_signin_link")
@@ -923,7 +939,7 @@ fun MobileOtpSignInScreen(
                     .height(276.dp)
             ) {
                 HeroDrawableImage(
-                    drawableRes = R.drawable.img_food_showcase,
+                    drawableRes = R.drawable.quicki_auth_hero,
                     contentDescription = "Quiki food, groceries and services",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -1190,6 +1206,7 @@ fun MobileOtpSignInScreen(
                                                 modifier = Modifier
                                                     .weight(1f)
                                                     .focusRequester(phoneFocusRequester)
+                                                    .contentType(ContentType.PhoneNumber)
                                                     .testTag("auth_phone_input")
                                             )
                                             if (isPhoneValid) {

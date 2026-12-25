@@ -62,6 +62,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -407,7 +412,13 @@ fun QuickiSearchBar(
             .height(48.dp)
             .let {
                 if (onClickInsteadOfEdit != null) {
-                    it.clip(RoundedCornerShape(QuickiRadius.input)).clickable(onClick = onClickInsteadOfEdit)
+                    it
+                        .clip(RoundedCornerShape(QuickiRadius.input))
+                        .semantics {
+                            role = Role.Button
+                            contentDescription = placeholder
+                        }
+                        .clickable(onClick = onClickInsteadOfEdit)
                 } else it
             }
             .testTag(testTag)
@@ -1105,6 +1116,10 @@ fun QuickiBottomNav(
                             .weight(1f)
                             .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(14.dp))
+                            .semantics {
+                                role = Role.Tab
+                                this.selected = selected
+                            }
                             .clickable { onSelect(item) }
                             .padding(vertical = 4.dp)
                             .testTag("bottom_tab_${item.label.lowercase()}"),

@@ -348,11 +348,16 @@ class QuickiApiClient(
         val foodStores = extractArray(foodObj, "stores").mapObjects(ApiJsonMapper::parseStore)
         val groceryStores = extractArray(groceryObj, "stores").mapObjects(ApiJsonMapper::parseStore)
         val directStores = extractArray(data, "stores").mapObjects(ApiJsonMapper::parseStore)
-        val allStores = (foodStores + groceryStores + directStores).distinctBy { it.id }
+        val allStores = (foodStores + groceryStores + directStores)
+            .filter { it.open }
+            .distinctBy { it.id }
+        val openStoreIds = allStores.map { it.id }.toSet()
 
         val foodItems = extractArray(foodObj, "items").mapObjects { ApiJsonMapper.parseStoreItem(it, fallbackVertical = Vertical.FOOD) }
         val groceryItems = extractArray(groceryObj, "products", "items").mapObjects { ApiJsonMapper.parseStoreItem(it, fallbackVertical = Vertical.GROCERY) }
-        val allItems = (foodItems + groceryItems).distinctBy { "${it.storeId}:${it.id}" }
+        val allItems = (foodItems + groceryItems)
+            .filter { it.storeId in openStoreIds }
+            .distinctBy { "${it.storeId}:${it.id}" }
 
         val providers = extractArray(servicesObj, "providers").ifEmpty { extractArray(data, "providers") }
             .mapObjects(ApiJsonMapper::parseProvider)
@@ -656,8 +661,17 @@ class QuickiApiClient(
 
     suspend fun getOrderDetail(orderId: String): Order {
         val data = requestObject("GET", "/v1/orders/$orderId", requireAuth = true)
-        val obj = data.optJSONObject("order") ?: data
-        return ApiJsonMapper.parseOrder(obj)
+        val rawOrder = data.optJSONObject("order") ?: data
+        val merged = JSONObject(rawOrder.toString())
+        val outerOtp = data.optStringOrNull("delivery_otp", "delivery_otp_owner_only", "otp")
+        if (!outerOtp.isNullOrBlank() && merged.optStringOrNull("delivery_otp", "deliveryOtp").isNullOrBlank()) {
+            merged.put("delivery_otp", outerOtp)
+        }
+        val outerItems = data.optJSONArray("items")
+        if (outerItems != null && merged.optJSONArray("items") == null) {
+            merged.put("items", outerItems)
+        }
+        return ApiJsonMapper.parseOrder(merged)
     }
 
     suspend fun placeOrder(
@@ -729,9 +743,15 @@ class QuickiApiClient(
             requireAuth = true,
             idempotencyKey = UUID.randomUUID().toString()
         )
-        val obj = data.optJSONObject("order") ?: data
-        val totalPaise = obj.optLongCompat("total_paise", default = ApiJsonMapper.rupeesToPaise(ApiJsonMapper.parseOrder(obj).total))
-        return ApiJsonMapper.parseOrder(obj) to totalPaise
+        val rawOrder = data.optJSONObject("order") ?: data
+        val merged = JSONObject(rawOrder.toString())
+        val outerOtp = data.optStringOrNull("delivery_otp_owner_only", "delivery_otp", "otp")
+        if (!outerOtp.isNullOrBlank() && merged.optStringOrNull("delivery_otp", "deliveryOtp").isNullOrBlank()) {
+            merged.put("delivery_otp", outerOtp)
+        }
+        val parsed = ApiJsonMapper.parseOrder(merged)
+        val totalPaise = merged.optLongCompat("total_paise", "totalPaise", default = ApiJsonMapper.rupeesToPaise(parsed.total))
+        return parsed to totalPaise
     }
 
     suspend fun cancelOrder(orderId: String, reason: String = "Cancelled by customer") {
@@ -1185,7 +1205,10 @@ class QuickiApiClient(
         return TrackingSnapshotDto(
             entityId = entityId,
             status = data.optStringOrNull("status").orEmpty(),
-            etaMinutes = data.optLongCompat("eta_minutes", default = -1L).takeIf { it > 0L },
+            etaMinutes = (data.optLongCompat("eta_minutes", default = -1L).takeIf { it > 0L })
+                ?: (riderLoc?.optLongCompat("eta_minutes", default = -1L)?.takeIf { it > 0L }),
+            distanceKm = data.optDoubleOrNull("distance_km") ?: riderLoc?.optDoubleOrNull("distance_km"),
+            speedKmh = data.optDoubleOrNull("speed_kmh") ?: riderLoc?.optDoubleOrNull("speed_kmh"),
             riderName = rider?.optStringOrNull("full_name", "name") ?: data.optStringOrNull("rider_name"),
             riderPhone = rider?.optStringOrNull("phone") ?: data.optStringOrNull("rider_phone"),
             riderLat = riderLoc?.optDoubleOrNull("lat", "latitude") ?: data.optDoubleOrNull("rider_lat"),

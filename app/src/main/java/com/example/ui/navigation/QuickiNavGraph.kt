@@ -9,6 +9,7 @@ import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -16,8 +17,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,9 +33,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Search
@@ -58,6 +65,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,15 +109,20 @@ import com.example.data.repository.ApiQuickiStore
 import com.example.data.repository.PendingOnlinePayment
 import com.example.data.repository.QuickiRepository
 import com.example.data.repository.performSafeSignOut
+import com.example.ui.components.EmptyStateView
+import com.example.ui.components.ErrorStateView
+import com.example.ui.components.ListLoadingSkeleton
 import com.example.ui.components.LocationPickerSheet
 import com.example.ui.components.QuickiBottomNav
 import com.example.ui.components.QuickiNavTabItem
 import com.example.ui.components.StickyCartBar
+import com.example.ui.components.TopBar
 import com.example.ui.components.UpdatePromptDialog
 import com.example.ui.components.openExternalUpdateUrl
 import com.example.ui.screens.AddressesScreen
 import com.example.ui.screens.BookingTrackingScreen
 import com.example.ui.screens.CartScreen
+import com.example.ui.screens.CategoriesScreen
 import com.example.ui.screens.CatalogModeScreen
 import com.example.ui.screens.CheckoutScreen
 import com.example.ui.screens.DealsAndOffersScreen
@@ -146,6 +159,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 private object Routes {
@@ -153,6 +167,7 @@ private object Routes {
     const val SEARCH = "search"
     const val ORDERS = "orders"
     const val PROFILE = "profile"
+    const val CATEGORIES = "categories"
     const val STORE = "store/{storeId}"
     const val SUBCATEGORY = "subcategory/{vertical}/{subcategory}"
     const val DEALS = "deals"
@@ -206,6 +221,7 @@ private data class ActiveLocationSheetConfig(
 private val bottomTabs = listOf(
     QuickiNavTabItem(Routes.HOME, "Home", Icons.Filled.Home, Icons.Outlined.Home),
     QuickiNavTabItem(Routes.SEARCH, "Search", Icons.Filled.Search, Icons.Outlined.Search),
+    QuickiNavTabItem(Routes.CATEGORIES, "Categories", Icons.Filled.Category, Icons.Filled.Category),
     QuickiNavTabItem(Routes.ORDERS, "Orders", Icons.AutoMirrored.Filled.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
     QuickiNavTabItem(Routes.PROFILE, "Profile", Icons.Filled.Person, Icons.Outlined.Person)
 )
@@ -213,9 +229,17 @@ private val bottomTabs = listOf(
 private val tabOrder = mapOf(
     Routes.HOME to 0,
     Routes.SEARCH to 1,
-    Routes.ORDERS to 2,
-    Routes.PROFILE to 3
+    Routes.CATEGORIES to 2,
+    Routes.ORDERS to 3,
+    Routes.PROFILE to 4
 )
+
+private enum class RootStage {
+    SPLASH,
+    ONBOARDING,
+    AUTH,
+    AUTHENTICATED
+}
 
 @Composable
 fun QuickiAppRoot(
@@ -225,6 +249,8 @@ fun QuickiAppRoot(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val prefs = remember(context) { QuickiPrefsDataStore(context) }
+    // Concrete defaults keep the root routable while DataStore emits its first value.
+    // A nullable initial state previously left the app visually stuck on Splash on some devices.
     val onboardingDone by prefs.onboardingDone.collectAsStateWithLifecycle(initialValue = false)
     val authSession by prefs.authSession.collectAsStateWithLifecycle(initialValue = PersistedAuthSession())
     val apiClient = remember(prefs) {
@@ -238,79 +264,98 @@ fun QuickiAppRoot(
         apiClient.warmUpServer()
     }
 
-    var showSplash by remember { mutableStateOf(true) }
-    val isAuthenticated = authSession.isAuthenticated
+    var splashTimerDone by rememberSaveable { mutableStateOf(false) }
 
-    when {
-        showSplash -> QuickiTheme(Vertical.FOOD) {
-            SplashScreen(onFinished = { showSplash = false })
-        }
-        !isAuthenticated && !onboardingDone -> QuickiTheme(Vertical.FOOD) {
-            OnboardingScreen(
-                onFinishOnboarding = {
-                    scope.launch { prefs.setOnboardingDone(true) }
-                }
-            )
-        }
-        !isAuthenticated -> QuickiTheme(Vertical.FOOD) {
-            MobileOtpSignInScreen(
-                apiClient = apiClient,
-                onAuthSuccess = { res, phone ->
-                    prefs.saveAuthSession(
-                        accessToken = res.accessToken,
-                        refreshToken = res.refreshToken,
-                        userId = res.user.uid.ifBlank { res.user.id },
-                        phone = res.user.phone.ifBlank { phone },
-                        name = res.user.name,
-                        email = res.user.email
+    val stage = when {
+        !splashTimerDone -> RootStage.SPLASH
+        authSession.isAuthenticated -> RootStage.AUTHENTICATED
+        !onboardingDone -> RootStage.ONBOARDING
+        else -> RootStage.AUTH
+    }
+
+    AnimatedContent(
+        targetState = stage,
+        transitionSpec = {
+            fadeIn(tween(260, easing = FastOutSlowInEasing)) togetherWith
+                fadeOut(tween(180, easing = FastOutSlowInEasing))
+        },
+        label = "quicki_root_stage"
+    ) { currentStage ->
+        when (currentStage) {
+            RootStage.SPLASH -> QuickiTheme(Vertical.FOOD, useLightStatusBarIcons = false) {
+                SplashScreen(onFinished = { splashTimerDone = true })
+            }
+            RootStage.ONBOARDING -> QuickiTheme(Vertical.FOOD, useLightStatusBarIcons = false) {
+                OnboardingScreen(
+                    onFinishOnboarding = {
+                        scope.launch { prefs.setOnboardingDone(true) }
+                    }
+                )
+            }
+            RootStage.AUTH -> QuickiTheme(Vertical.FOOD, useLightStatusBarIcons = true) {
+                MobileOtpSignInScreen(
+                    apiClient = apiClient,
+                    onAuthSuccess = { res, phone ->
+                        prefs.saveAuthSession(
+                            accessToken = res.accessToken,
+                            refreshToken = res.refreshToken,
+                            userId = res.user.uid.ifBlank { res.user.id },
+                            phone = res.user.phone.ifBlank { phone },
+                            name = res.user.name,
+                            email = res.user.email
+                        )
+                    }
+                )
+            }
+            RootStage.AUTHENTICATED -> {
+                val activeSession = authSession
+                val sessionKey = activeSession.userId.ifBlank { "user_${activeSession.userPhone}" }
+                key(sessionKey) {
+                    val vm: QuickiViewModel = viewModel(
+                        key = sessionKey,
+                        factory = viewModelFactory {
+                            initializer {
+                                val app = checkNotNull(this[APPLICATION_KEY])
+                                val appPrefs = QuickiPrefsDataStore(app)
+                                val apiStore = ApiQuickiStore(
+                                    api = apiClient,
+                                    wsClient = QuickiWebSocketClient(apiClient.okHttpClient),
+                                    prefs = appPrefs,
+                                    initialUserId = activeSession.userId,
+                                    initialPhone = activeSession.userPhone,
+                                    initialName = activeSession.userName,
+                                    initialEmail = activeSession.userEmail
+                                )
+                                QuickiViewModel(
+                                    repository = QuickiRepository(apiStore = apiStore),
+                                    prefs = appPrefs,
+                                    currentUserId = sessionKey,
+                                    userEmail = activeSession.userEmail.ifBlank { "+91 ${activeSession.userPhone}" },
+                                    userDisplayName = activeSession.userName.ifBlank { "Quicki Customer" },
+                                    userPhotoUrl = null,
+                                    isCloudAccount = true,
+                                    onSystemNotify = { title, body, notifId, route ->
+                                        QuickiNotificationHelper.showOrderOrBookingNotification(app, title, body, notifId, route)
+                                    }
+                                )
+                            }
+                        }
+                    )
+                    AuthenticatedQuickiApp(
+                        vm = vm,
+                        pendingDeepLinkRoute = pendingDeepLinkRoute,
+                        onDeepLinkConsumed = onDeepLinkConsumed,
+                        onSignedOut = {
+                            scope.launch {
+                                try {
+                                    runCatching { withTimeoutOrNull(3000L) { apiClient.logout() } }
+                                } finally {
+                                    prefs.clearAuthSession()
+                                }
+                            }
+                        }
                     )
                 }
-            )
-        }
-        else -> {
-            val sessionKey = authSession.userId.ifBlank { "user_${authSession.userPhone}" }
-            key(sessionKey) {
-                val vm: QuickiViewModel = viewModel(
-                    key = sessionKey,
-                    factory = viewModelFactory {
-                        initializer {
-                            val app = checkNotNull(this[APPLICATION_KEY])
-                            val appPrefs = QuickiPrefsDataStore(app)
-                            val apiStore = ApiQuickiStore(
-                                api = apiClient,
-                                wsClient = QuickiWebSocketClient(apiClient.okHttpClient),
-                                prefs = appPrefs,
-                                initialUserId = authSession.userId,
-                                initialPhone = authSession.userPhone,
-                                initialName = authSession.userName,
-                                initialEmail = authSession.userEmail
-                            )
-                            QuickiViewModel(
-                                repository = QuickiRepository(apiStore = apiStore),
-                                prefs = appPrefs,
-                                currentUserId = sessionKey,
-                                userEmail = authSession.userEmail.ifBlank { "+91 ${authSession.userPhone}" },
-                                userDisplayName = authSession.userName.ifBlank { "Quiki Customer" },
-                                userPhotoUrl = null,
-                                isCloudAccount = true,
-                                onSystemNotify = { title, body, notifId, route ->
-                                    QuickiNotificationHelper.showOrderOrBookingNotification(app, title, body, notifId, route)
-                                }
-                            )
-                        }
-                    }
-                )
-                AuthenticatedQuickiApp(
-                    vm = vm,
-                    pendingDeepLinkRoute = pendingDeepLinkRoute,
-                    onDeepLinkConsumed = onDeepLinkConsumed,
-                    onSignedOut = {
-                        scope.launch {
-                            apiClient.logout()
-                            prefs.clearAuthSession()
-                        }
-                    }
-                )
             }
         }
     }
@@ -629,6 +674,7 @@ private fun AuthenticatedQuickiApp(
         currentRoute == Routes.SUBCATEGORY || currentRoute == Routes.CATALOG -> {
             safeEnum(navBackStackEntry?.arguments?.getString("vertical"), Vertical.FOOD)
         }
+        currentRoute == Routes.CATEGORIES -> activeVertical
         currentRoute in listOf(
             Routes.SERVICES,
             Routes.PROVIDERS,
@@ -940,6 +986,18 @@ private fun AuthenticatedQuickiApp(
                         }
                     }
 
+                    composable(Routes.CATEGORIES) {
+                        CategoriesScreen(
+                            activeVertical = activeVertical,
+                            categories = categoriesState,
+                            onSelectVertical = { vm.setVertical(it) },
+                            onOpenSubcategory = { vertical, category ->
+                                vm.setVertical(vertical)
+                                navController.navigate("subcategory/${vertical.name}/${Uri.encode(category)}")
+                            }
+                        )
+                    }
+
                     composable(Routes.ORDERS) {
                         OrdersAndBookingsScreen(
                             ordersState = ordersState,
@@ -978,14 +1036,14 @@ private fun AuthenticatedQuickiApp(
                                     restoreState = true
                                 }
                             },
-                            onOpenWallet = { navController.navigate(Routes.WALLET) },
-                            onOpenAddresses = { navController.navigate(Routes.ADDRESSES) },
-                            onOpenFavorites = { navController.navigate(Routes.FAVOURITES) },
-                            onOpenRewards = { navController.navigate(Routes.REWARDS) },
-                            onOpenDeals = { navController.navigate(Routes.DEALS) },
-                            onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) },
-                            onOpenHelp = { navController.navigate(Routes.HELP) },
-                            onOpenPrivacy = { navController.navigate(Routes.PRIVACY) },
+                            onOpenWallet = { navController.navigate(Routes.WALLET) { launchSingleTop = true } },
+                            onOpenAddresses = { navController.navigate(Routes.ADDRESSES) { launchSingleTop = true } },
+                            onOpenFavorites = { navController.navigate(Routes.FAVOURITES) { launchSingleTop = true } },
+                            onOpenRewards = { navController.navigate(Routes.REWARDS) { launchSingleTop = true } },
+                            onOpenDeals = { navController.navigate(Routes.DEALS) { launchSingleTop = true } },
+                            onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) { launchSingleTop = true } },
+                            onOpenHelp = { navController.navigate(Routes.HELP) { launchSingleTop = true } },
+                            onOpenPrivacy = { navController.navigate(Routes.PRIVACY) { launchSingleTop = true } },
                             onOpenUpdate = {
                                 if (hasUpdate) {
                                     dismissedVersionCode = 0L
@@ -1170,6 +1228,33 @@ private fun AuthenticatedQuickiApp(
                                     },
                                     reviewsState = targetReviews
                                 )
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.White)
+                                    .statusBarsPadding()
+                            ) {
+                                TopBar(
+                                    title = "Store",
+                                    onBack = { navController.popBackStack() },
+                                    showBottomDivider = true
+                                )
+                                when (storesState) {
+                                    is UiState.Loading -> ListLoadingSkeleton(3)
+                                    is UiState.Error -> ErrorStateView(
+                                        message = (storesState as UiState.Error).message,
+                                        onRetry = { vm.refreshCatalog(force = true) }
+                                    )
+                                    is UiState.Success -> EmptyStateView(
+                                        icon = Icons.Filled.Storefront,
+                                        title = "Store not found",
+                                        subtitle = "This store may have moved or is temporarily unavailable.",
+                                        actionLabel = "Go Back",
+                                        onAction = { navController.popBackStack() }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1507,6 +1592,32 @@ private fun AuthenticatedQuickiApp(
                                     }
                                 }
                             )
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.White)
+                            ) {
+                                TopBar(
+                                    title = "Service Provider",
+                                    onBack = { navController.popBackStack() },
+                                    showBottomDivider = true
+                                )
+                                when (providersState) {
+                                    is UiState.Loading -> ListLoadingSkeleton(3)
+                                    is UiState.Error -> ErrorStateView(
+                                        message = (providersState as UiState.Error).message,
+                                        onRetry = { vm.refreshCatalog(force = true) }
+                                    )
+                                    is UiState.Success -> EmptyStateView(
+                                        icon = Icons.Filled.Handyman,
+                                        title = "Provider not found",
+                                        subtitle = "This service professional may be temporarily unavailable.",
+                                        actionLabel = "Go Back",
+                                        onAction = { navController.popBackStack() }
+                                    )
+                                }
+                            }
                         }
                     }
 

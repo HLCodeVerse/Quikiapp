@@ -9,10 +9,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,14 +33,11 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.LocalOffer
-import androidx.compose.material.icons.filled.Sell
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,11 +57,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
 import com.example.core.formatRupees
 import com.example.core.safeEnum
 import com.example.data.model.Banner
@@ -79,28 +76,27 @@ import com.example.data.model.StoreItem
 import com.example.data.model.UiState
 import com.example.data.model.Vertical
 import com.example.ui.components.AddButton
-import com.example.ui.components.CategoryCircle
 import com.example.ui.components.ErrorStateView
 import com.example.ui.components.HomeLoadingSkeleton
 import com.example.ui.components.OfferPill
 import com.example.ui.components.QtyStepper
 import com.example.ui.components.QuickiShowcaseImage
-import com.example.ui.components.RestaurantCard
 import com.example.ui.components.ShimmerBox
 import com.example.ui.components.VegIndicator
+import com.example.ui.components.catalogIconForKey
 import com.example.ui.components.photoDrawableForKey
 import com.example.ui.theme.DealAmber
-import com.example.ui.theme.DealAmberTint
 import com.example.ui.theme.FoodGradientEnd
 import com.example.ui.theme.FoodGradientStart
 import com.example.ui.theme.FoodPrimary
 import com.example.ui.theme.FoodTint
 import com.example.ui.theme.GroceryPrimary
-import com.example.ui.theme.GroceryTint
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.PriceTextStyle
 import com.example.ui.theme.QuickiRadius
 import com.example.ui.theme.QuickiSpacing
+import com.example.ui.theme.ServicesPrimary
+import com.example.ui.theme.SuccessGreen
 
 @Composable
 fun FoodAppHome(
@@ -135,14 +131,29 @@ fun FoodAppHome(
     val accent = LocalQuickiAccent.current
     var kitchenFilter by remember { mutableStateOf("ALL") }
 
+    // STRICT RULE: Never display closed stores or any of their dishes/products on Home.
     val storesList = (storesState as? UiState.Success)?.data.orEmpty()
-    val foodStores = remember(storesList, pureVegOnly) {
-        storesList
-            .filter { it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) }
-            .filter { !pureVegOnly || it.vegOnly }
+    val openFoodStores = remember(storesList) {
+        storesList.filter { it.open && it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) }
+    }
+    val openFoodStoreIds = remember(openFoodStores) {
+        openFoodStores.map { it.id }.toSet()
+    }
+    val storeMap = remember(openFoodStores) {
+        openFoodStores.associateBy { it.id }
+    }
+
+    val foodStores = remember(openFoodStores, pureVegOnly) {
+        openFoodStores.filter { !pureVegOnly || it.vegOnly }
+    }
+    val popularStores = remember(foodStores) {
+        foodStores.sortedWith(
+            compareByDescending<Store> { it.rating }
+                .thenBy { if (it.etaMinutes > 0L) it.etaMinutes else Long.MAX_VALUE }
+        )
     }
     val fastestStores = remember(foodStores) {
-        foodStores.sortedBy { it.etaMinutes }.take(6)
+        foodStores.filter { it.etaMinutes > 0L }.sortedBy { it.etaMinutes }.take(8)
     }
     val favoriteFoodStores = remember(foodStores, favStores) {
         foodStores.filter { it.id in favStores }
@@ -155,24 +166,30 @@ fun FoodAppHome(
             else -> foodStores
         }
     }
-    val storeMap = remember(storesList) { storesList.associateBy { it.id } }
+
     val allItems = (allItemsState as? UiState.Success)?.data.orEmpty()
-    val foodItems = remember(allItems, pureVegOnly) {
+    val foodItems = remember(allItems, openFoodStoreIds, pureVegOnly) {
         allItems
             .filter { it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) }
+            .filter { it.storeId in openFoodStoreIds }
             .filter { !pureVegOnly || it.veg }
     }
     val popularDishes = remember(foodItems) {
         val recommended = foodItems.filter { it.recommended }
-        (if (recommended.isNotEmpty()) recommended else foodItems).take(10)
+        (if (recommended.isNotEmpty()) recommended else foodItems).take(12)
     }
-    val vegFavorites = remember(allItems, pureVegOnly) {
+    val vegFavorites = remember(allItems, openFoodStoreIds, pureVegOnly) {
         if (pureVegOnly) emptyList()
         else allItems
-            .filter { it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) && it.veg }
+            .filter {
+                it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) &&
+                    it.storeId in openFoodStoreIds &&
+                    it.veg
+            }
             .sortedByDescending { it.recommended }
             .take(10)
     }
+
     val activeFoodOrder = remember(ordersState) {
         (ordersState as? UiState.Success)?.data.orEmpty()
             .firstOrNull { safeEnum(it.status, OrderStatus.PLACED).active }
@@ -187,40 +204,42 @@ fun FoodAppHome(
     val cartQtyByItemId = remember(cart.items) {
         cart.items.groupBy { it.itemId }.mapValues { (_, list) -> list.sumOf { it.quantity } }
     }
-    val foodGradient = remember { Brush.horizontalGradient(listOf(FoodGradientStart, FoodGradientEnd)) }
-    val groceryGradient = remember { Brush.horizontalGradient(listOf(Color(0xFF19A957), Color(0xFF0C6E36))) }
-    val servicesGradient = remember { Brush.horizontalGradient(listOf(Color(0xFF6366F1), Color(0xFF3730A3))) }
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White),
-        contentPadding = PaddingValues(top = 12.dp, bottom = 110.dp)
+            .background(accent.surfaceSoft),
+        contentPadding = PaddingValues(top = 10.dp, bottom = 110.dp)
     ) {
-        // 0. Live Active Order Status Strip (whenever an order is currently in progress)
+        // 0. Live Active Order Banner (shown whenever an order is in progress)
         if (activeFoodOrder != null) {
             item(key = "active_order_banner", contentType = "active_order") {
                 ActiveOrderMiniBanner(
                     order = activeFoodOrder,
                     onClick = { onOpenOrder(activeFoodOrder.id) },
-                    modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 4.dp)
+                    modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)
                 )
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
             }
         }
 
-        // 1. DB-backed Banner Carousel + Pager Dots (no hardcoded fallback banner or images)
+        // 1. Editorial Dark-to-Warm Promo Banner Carousel (Reference 1 & 2 style)
         item(key = "food_banners", contentType = "banners") {
             when (bannersState) {
                 is UiState.Loading -> Box(Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)) {
-                    ShimmerBox(Modifier.fillMaxWidth().height(148.dp), cornerRadius = QuickiRadius.card)
+                    ShimmerBox(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(148.dp),
+                        cornerRadius = QuickiRadius.card
+                    )
                 }
                 else -> {
                     val rawBanners = (bannersState as? UiState.Success)?.data.orEmpty()
                     val orderedBanners = remember(rawBanners) {
                         rawBanners
                             .filter { it.title.isNotBlank() || !it.imageUrl.isNullOrBlank() }
-                            .sortedByDescending { it.vertical == Vertical.FOOD.name }
+                            .sortedByDescending { it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) }
                     }
                     if (orderedBanners.isNotEmpty()) {
                         val pagerState = rememberPagerState(pageCount = { orderedBanners.size })
@@ -231,21 +250,20 @@ fun FoodAppHome(
                                 pageSpacing = 12.dp
                             ) { idx ->
                                 val b = orderedBanners[idx]
-                                val bgBrush = when (b.vertical.uppercase()) {
-                                    "GROCERY" -> groceryGradient
-                                    "SERVICES" -> servicesGradient
-                                    else -> foodGradient
+                                val accentColor = when (b.vertical.uppercase()) {
+                                    "GROCERY" -> GroceryPrimary
+                                    "SERVICES" -> ServicesPrimary
+                                    else -> FoodPrimary
                                 }
-                                FoodGradientOfferCard(
+                                EditorialPromoBannerCard(
                                     headline = b.title,
                                     subtitle = listOfNotNull(
                                         b.subtitle.takeIf { it.isNotBlank() },
-                                        b.couponCode?.takeIf { it.isNotBlank() }
+                                        b.couponCode?.takeIf { it.isNotBlank() }?.let { "Use code $it" }
                                     ).joinToString(" · "),
-                                    ctaLabel = b.ctaLabel,
-                                    imageRes = 0,
+                                    ctaLabel = b.ctaLabel.ifBlank { "Order Now" },
                                     imageUrl = b.imageUrl,
-                                    brush = bgBrush,
+                                    accentColor = accentColor,
                                     onClick = {
                                         if (onOpenBanner != null) {
                                             onOpenBanner(b)
@@ -262,17 +280,17 @@ fun FoodAppHome(
                                 )
                             }
                             if (orderedBanners.size > 1) {
-                                Spacer(Modifier.height(8.dp))
+                                Spacer(Modifier.height(10.dp))
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     repeat(orderedBanners.size) { dotIdx ->
                                         val selected = pagerState.currentPage == dotIdx
                                         Box(
                                             modifier = Modifier
-                                                .height(6.dp)
-                                                .width(if (selected) 18.dp else 6.dp)
+                                                .height(5.dp)
+                                                .width(if (selected) 20.dp else 6.dp)
                                                 .clip(CircleShape)
                                                 .background(if (selected) FoodPrimary else accent.divider)
                                         )
@@ -285,7 +303,7 @@ fun FoodAppHome(
             }
         }
 
-        // 3. "What's on your mind?" DB-backed Cuisine & Category Strip
+        // 2. Pill Category Chips Row (Reference 1 style: circular thumbnail + label pill)
         item(key = "food_cats_row", contentType = "cats_row") {
             val liveFoodCats = remember(categories, foodItems) {
                 val fromTable = categories.filter { it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) }
@@ -312,85 +330,72 @@ fun FoodAppHome(
             }
             if (liveFoodCats.isNotEmpty()) {
                 Spacer(Modifier.height(18.dp))
-                Text(
-                    text = "What's on your mind?",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = accent.textPrimary,
-                    modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)
-                )
-                Spacer(Modifier.height(10.dp))
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(liveFoodCats, key = { "live_${it.id}" }) { cat ->
-                        CategoryCircle(
-                            label = cat.name.take(14),
-                            imageKey = cat.imageKey,
-                            imageUrl = cat.imageUrl,
-                            onClick = { onOpenSubcategory(Vertical.FOOD, cat.name) },
-                            modifier = Modifier.testTag("home_subcat_${cat.id}")
-                        )
-                    }
-                    item(key = "food_cat_more") {
-                        CategoryCircle(
-                            label = "All Menus",
-                            imageKey = null,
-                            iconOverride = Icons.Filled.GridView,
-                            onClick = { onOpenSubcategory(Vertical.FOOD, "ALL") },
-                            modifier = Modifier.testTag("home_subcat_more")
-                        )
-                    }
-                }
-            }
-        }
-
-        // 4. "Your Saved Kitchens" horizontal quick-pick (when user has favourites)
-        if (favoriteFoodStores.isNotEmpty()) {
-            item(key = "section_saved_kitchens", contentType = "saved_kitchens") {
-                Spacer(Modifier.height(18.dp))
                 SectionHeaderRow(
-                    title = "Your Favourites",
-                    icon = Icons.Filled.Favorite,
-                    iconTint = accent.danger,
+                    title = "Categories",
                     actionLabel = "See All",
-                    onAction = onOpenFavorites
+                    onAction = { onOpenSubcategory(Vertical.FOOD, "ALL") }
                 )
+                val catSlots = remember(liveFoodCats) {
+                    val displayed = liveFoodCats.take(11)
+                    val entries = displayed.map { cat -> cat as CategoryItem? } + listOf<CategoryItem?>(null)
+                    entries.chunked(2)
+                }
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    items(favoriteFoodStores, key = { "fav_${it.id}" }, contentType = { "fast_card" }) { store ->
-                        FastDeliveryStoreCard(
-                            store = store,
-                            onClick = { onOpenStore(store) }
-                        )
+                    items(catSlots.size, key = { "cat_col_$it" }) { colIdx ->
+                        val pair = catSlots[colIdx]
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            pair.forEach { cat ->
+                                if (cat != null) {
+                                    FoodCategoryCircleTile(
+                                        label = cat.name,
+                                        imageKey = cat.imageKey,
+                                        imageUrl = cat.imageUrl,
+                                        onClick = { onOpenSubcategory(Vertical.FOOD, cat.name) },
+                                        modifier = Modifier.testTag("home_subcat_${cat.id}")
+                                    )
+                                } else {
+                                    FoodCategoryCircleTile(
+                                        label = "More",
+                                        imageKey = null,
+                                        iconOverride = Icons.Filled.GridView,
+                                        onClick = { onOpenSubcategory(Vertical.FOOD, "ALL") },
+                                        modifier = Modifier.testTag("home_subcat_more")
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // 5. "Top Restaurants" + See All -> horizontal RestaurantCards (DB only)
+        // 3. "Popular Restaurants Near You" — compact 3-up style cards (Reference 1)
         when (storesState) {
             is UiState.Loading -> item(key = "food_loading", contentType = "skeleton") {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(18.dp))
                 HomeLoadingSkeleton()
             }
             is UiState.Error -> item(key = "food_error", contentType = "error") {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(18.dp))
                 ErrorStateView(storesState.message, onRetry)
             }
             is UiState.Success -> {
                 if (foodStores.isEmpty()) {
                     item(key = "food_seed", contentType = "seed") {
-                        Spacer(Modifier.height(16.dp))
+                        Spacer(Modifier.height(18.dp))
                         SeedPromptCard(isSeeding = isSeeding, onSeedDemo = onSeedDemo)
                     }
                 } else {
                     item(key = "header_top_restaurants", contentType = "section_header") {
                         Spacer(Modifier.height(20.dp))
                         SectionHeaderRow(
-                            title = "Restaurants",
+                            title = "Popular Restaurants Near You",
                             actionLabel = "See All",
                             onAction = { onOpenCatalogMode(Vertical.FOOD, "STORES") },
                             actionTestTag = "home_top_restaurants_see_all"
@@ -401,28 +406,13 @@ fun FoodAppHome(
                             contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            items(foodStores, key = { "top_${it.id}" }) { store ->
-                                val ratingCountStr = if (store.reviewCount >= 1000L) {
-                                    "${store.reviewCount / 1000}k+"
-                                } else if (store.reviewCount > 0L) {
-                                    "${store.reviewCount}"
-                                } else ""
-                                RestaurantCard(
-                                    name = store.name,
-                                    imageKey = store.imageKey,
-                                    imageUrl = store.imageUrl,
-                                    rating = store.rating,
-                                    ratingCountLabel = ratingCountStr,
-                                    etaLabel = if (store.etaMinutes > 0L) "${store.etaMinutes} min" else "",
+                            items(popularStores, key = { "top_${it.id}" }) { store ->
+                                CompactPopularRestaurantCard(
+                                    store = store,
                                     isFavorite = store.id in favStores,
-                                    offerBadge = store.offerBadge,
-                                    subtitle = store.cuisineOrCategory,
                                     onToggleFavorite = { onToggleFavoriteStore(store.id) },
                                     onClick = { onOpenStore(store) },
-                                    testTag = "store_card_${store.id}",
-                                    modifier = Modifier
-                                        .width(276.dp)
-                                        .height(168.dp)
+                                    modifier = Modifier.testTag("store_card_${store.id}")
                                 )
                             }
                         }
@@ -431,12 +421,12 @@ fun FoodAppHome(
             }
         }
 
-        // 6. "Popular Dishes" horizontal photo cards with price, MRP, discount, rating & AddButton
+        // 4. "Picks For You" — crisp dish photo cards with + / QtyStepper (Reference 1)
         if (popularDishes.isNotEmpty()) {
             item(key = "food_popular_dishes", contentType = "dish_carousel") {
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(22.dp))
                 SectionHeaderRow(
-                    title = "Dishes",
+                    title = "Picks For You",
                     actionLabel = "See All",
                     onAction = { onOpenCatalogMode(Vertical.FOOD, "BESTSELLERS") }
                 )
@@ -465,10 +455,35 @@ fun FoodAppHome(
             }
         }
 
-        // 7. "Order Again" dynamic section when user has past orders
+        // 5. "Your Favourites" (only open saved kitchens)
+        if (favoriteFoodStores.isNotEmpty()) {
+            item(key = "section_saved_kitchens", contentType = "saved_kitchens") {
+                Spacer(Modifier.height(22.dp))
+                SectionHeaderRow(
+                    title = "Your Favourites",
+                    icon = Icons.Filled.Favorite,
+                    iconTint = accent.danger,
+                    actionLabel = "See All",
+                    onAction = onOpenFavorites
+                )
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(favoriteFoodStores, key = { "fav_${it.id}" }, contentType = { "fast_card" }) { store ->
+                        FastDeliveryStoreCard(
+                            store = store,
+                            onClick = { onOpenStore(store) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 6. "Order Again" (only past orders from currently OPEN stores)
         if (recentOrderedStores.isNotEmpty()) {
             item(key = "section_order_again", contentType = "order_again") {
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(22.dp))
                 SectionHeaderRow(title = "Order Again", icon = Icons.Filled.History)
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
@@ -485,10 +500,10 @@ fun FoodAppHome(
             }
         }
 
-        // 8. "Fast Delivery" quickest kitchens carousel (only when stores have real ETA)
-        if (fastestStores.any { it.etaMinutes > 0L }) {
+        // 7. "Fast Delivery" (only open stores with ETA > 0)
+        if (fastestStores.isNotEmpty()) {
             item(key = "section_fast_delivery", contentType = "fast_delivery") {
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(22.dp))
                 SectionHeaderRow(
                     title = "Fast Delivery",
                     icon = Icons.Filled.Bolt
@@ -497,7 +512,7 @@ fun FoodAppHome(
                     contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(fastestStores.filter { it.etaMinutes > 0L }, key = { "fast_${it.id}" }, contentType = { "fast_card" }) { store ->
+                    items(fastestStores, key = { "fast_${it.id}" }, contentType = { "fast_card" }) { store ->
                         FastDeliveryStoreCard(
                             store = store,
                             onClick = { onOpenStore(store) }
@@ -507,10 +522,10 @@ fun FoodAppHome(
             }
         }
 
-        // 9. "Pure Veg Favorites" horizontal dish cards (DB only)
+        // 8. "Vegetarian" dishes from open stores only
         if (vegFavorites.isNotEmpty()) {
             item(key = "section_veg_favorites", contentType = "dish_carousel") {
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(22.dp))
                 SectionHeaderRow(
                     title = "Vegetarian",
                     icon = Icons.Filled.Eco,
@@ -541,10 +556,10 @@ fun FoodAppHome(
             }
         }
 
-        // 12. "All Kitchens Nearby" with interactive filter pills & clean native cards
+        // 9. "All Restaurants" — crisp Reference 2 card list with filter pills & green rating badge
         if (foodStores.isNotEmpty()) {
             item(key = "header_nearby_kitchens", contentType = "section_header") {
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(24.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -553,17 +568,23 @@ fun FoodAppHome(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "All Kitchens Nearby",
-                        style = MaterialTheme.typography.titleMedium,
+                        text = "Restaurants Nearby",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                         color = accent.textPrimary
                     )
-                    Text(
-                        text = "${filteredKitchens.size} open",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = accent.textMuted
-                    )
+                    Surface(
+                        color = FoodTint,
+                        shape = RoundedCornerShape(QuickiRadius.pill)
+                    ) {
+                        Text(
+                            text = "${filteredKitchens.size} open",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = FoodPrimary,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
                 }
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 val filters = listOf(
                     "ALL" to "All",
                     "FAST" to "Fastest",
@@ -589,12 +610,12 @@ fun FoodAppHome(
                                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                                 ),
                                 color = if (active) Color.White else accent.textPrimary,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                             )
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
             }
             if (filteredKitchens.isEmpty()) {
                 item(key = "nearby_empty", contentType = "empty_filter") {
@@ -605,22 +626,368 @@ fun FoodAppHome(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "No kitchens match this filter right now.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = if (foodStores.isEmpty()) "We're coming to your area soon!" else "No open kitchens match this filter right now.",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = accent.textPrimary
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = if (foodStores.isEmpty()) "We're expanding fast and will be delivering to your city shortly." else "Try removing a filter to see more nearby kitchens.",
+                            style = MaterialTheme.typography.bodySmall,
                             color = accent.textMuted
                         )
-                        TextButton(onClick = { kitchenFilter = "ALL" }) {
-                            Text("Show All Kitchens", color = FoodPrimary, fontWeight = FontWeight.Bold)
+                        if (foodStores.isNotEmpty()) {
+                            TextButton(onClick = { kitchenFilter = "ALL" }) {
+                                Text("Show All Kitchens", color = FoodPrimary, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
             } else {
                 items(filteredKitchens, key = { "nearby_${it.id}" }, contentType = { "kitchen_row" }) { store ->
-                    NearbyKitchenListRow(
+                    NearbyKitchenCard(
                         store = store,
                         isFavorite = store.id in favStores,
                         onToggleFavorite = { onToggleFavoriteStore(store.id) },
-                        onClick = { onOpenStore(store) }
+                        onClick = { onOpenStore(store) },
+                        modifier = Modifier.padding(
+                            horizontal = QuickiSpacing.screenHorizontal,
+                            vertical = 6.dp
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorialPromoBannerCard(
+    headline: String,
+    subtitle: String,
+    ctaLabel: String,
+    imageUrl: String?,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val hasImage = !imageUrl.isNullOrBlank()
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(148.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(Color(0xFF1D130D), Color(0xFF3A1E0C))
+                )
+            )
+            .clickable(onClick = onClick)
+            .testTag("food_showcase_card")
+    ) {
+        if (hasImage) {
+            QuickiShowcaseImage(
+                drawableRes = 0,
+                imageUrl = imageUrl,
+                contentDescription = headline,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth(0.56f)
+                    .fillMaxHeight()
+                    .align(Alignment.CenterEnd)
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            0.0f to Color(0xFF1D130D),
+                            0.44f to Color(0xFF1D130D).copy(alpha = 0.94f),
+                            0.72f to Color(0xFF1D130D).copy(alpha = 0.36f),
+                            1.0f to Color.Transparent
+                        )
+                    )
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(listOf(FoodGradientStart, FoodGradientEnd))
+                    )
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(if (hasImage) 0.66f else 1f)
+                .fillMaxHeight()
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = headline,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 20.sp,
+                        lineHeight = 24.sp
+                    ),
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (ctaLabel.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(QuickiRadius.pill),
+                    color = if (hasImage) accentColor else Color.White
+                ) {
+                    Text(
+                        text = ctaLabel,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = if (hasImage) Color.White else FoodPrimary,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FoodCategoryCircleTile(
+    label: String,
+    imageKey: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    iconOverride: ImageVector? = null,
+    imageUrl: String? = null
+) {
+    val accent = LocalQuickiAccent.current
+    val hasRemote = iconOverride == null && !imageUrl.isNullOrBlank()
+    val photoRes = remember(imageKey, iconOverride) {
+        if (iconOverride == null) photoDrawableForKey(imageKey) else null
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .width(74.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp)
+    ) {
+        Surface(
+            shape = CircleShape,
+            color = if (iconOverride != null) FoodTint else Color.White,
+            shadowElevation = if (iconOverride != null) 0.dp else 2.dp,
+            border = BorderStroke(1.dp, if (iconOverride != null) FoodPrimary.copy(alpha = 0.25f) else accent.divider),
+            modifier = Modifier.size(66.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(FoodTint),
+                contentAlignment = Alignment.Center
+            ) {
+                if (hasRemote || photoRes != null) {
+                    QuickiShowcaseImage(
+                        drawableRes = photoRes ?: 0,
+                        imageUrl = imageUrl,
+                        contentDescription = label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(
+                        imageVector = iconOverride ?: catalogIconForKey(imageKey),
+                        contentDescription = label,
+                        tint = FoodPrimary,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 11.5.sp,
+                fontWeight = if (iconOverride != null) FontWeight.Bold else FontWeight.SemiBold,
+                lineHeight = 14.sp
+            ),
+            color = if (iconOverride != null) FoodPrimary else accent.textPrimary,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}
+
+@Composable
+private fun CompactPopularRestaurantCard(
+    store: Store,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalQuickiAccent.current
+    val photoRes = remember(store.imageKey) { photoDrawableForKey(store.imageKey) }
+    val reviewLabel = when {
+        store.reviewCount >= 1000L -> "${store.reviewCount / 1000}k+"
+        store.reviewCount > 0L -> "${store.reviewCount}"
+        else -> ""
+    }
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = BorderStroke(1.dp, accent.divider),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.5.dp),
+        modifier = modifier
+            .width(168.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(104.dp)
+                    .background(FoodTint)
+            ) {
+                if (!store.imageUrl.isNullOrBlank() || photoRes != null) {
+                    QuickiShowcaseImage(
+                        drawableRes = photoRes ?: 0,
+                        imageUrl = store.imageUrl,
+                        contentDescription = store.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (!store.offerBadge.isNullOrBlank()) {
+                    OfferPill(
+                        text = store.offerBadge,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(6.dp)
+                    )
+                }
+                Surface(
+                    onClick = onToggleFavorite,
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.42f),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(6.dp)
+                        .size(28.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            contentDescription = if (isFavorite) "Remove ${store.name} from favourites" else "Save ${store.name}",
+                            tint = if (isFavorite) accent.danger else Color.White,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (store.vegOnly) {
+                        VegIndicator(veg = true, size = 11.dp)
+                    }
+                    Text(
+                        text = store.name,
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
+                        color = accent.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+                if (store.cuisineOrCategory.isNotBlank()) {
+                    Text(
+                        text = store.cuisineOrCategory,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    if (store.rating > 0.0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                tint = DealAmber,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = if (reviewLabel.isNotBlank()) {
+                                    "${String.format("%.1f", store.rating)} ($reviewLabel)"
+                                } else {
+                                    String.format("%.1f", store.rating)
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = accent.textPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
+                    if (store.etaMinutes > 0L) {
+                        Text(
+                            text = "${store.etaMinutes} min",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = FoodPrimary,
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (store.costForTwo > 0L) {
+                    Text(
+                        text = "${formatRupees(store.costForTwo)} for two",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = accent.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -638,9 +1005,9 @@ private fun ActiveOrderMiniBanner(
     val status = safeEnum(order.status, OrderStatus.PLACED)
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(QuickiRadius.card),
+        shape = RoundedCornerShape(16.dp),
         color = Color(0xFF161616),
-        shadowElevation = 4.dp,
+        shadowElevation = 3.dp,
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_active_order_banner")
@@ -648,21 +1015,21 @@ private fun ActiveOrderMiniBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
                 shape = CircleShape,
                 color = FoodPrimary,
-                modifier = Modifier.size(38.dp)
+                modifier = Modifier.size(36.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Filled.DeliveryDining,
                         contentDescription = null,
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
@@ -675,7 +1042,7 @@ private fun ActiveOrderMiniBanner(
                         modifier = Modifier
                             .size(7.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF22C55E))
+                            .background(SuccessGreen)
                     )
                     Text(
                         text = "${status.label} · ${order.etaMinutes}m ETA",
@@ -703,59 +1070,6 @@ private fun ActiveOrderMiniBanner(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun QuickFeatureTile(
-    title: String,
-    icon: ImageVector,
-    iconTint: Color,
-    bgTint: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    testTag: String? = null
-) {
-    val accent = LocalQuickiAccent.current
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = accent.surfaceSoft,
-        border = BorderStroke(1.dp, accent.divider),
-        modifier = modifier
-            .minimumInteractiveComponentSize()
-            .let { if (testTag != null) it.testTag(testTag) else it }
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = bgTint,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = title,
-                        tint = iconTint,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp
-                ),
-                color = accent.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 }
@@ -789,7 +1103,7 @@ private fun SectionHeaderRow(
             Column {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                     color = accent.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -816,7 +1130,12 @@ private fun SectionHeaderRow(
                     color = FoodPrimary
                 )
                 Spacer(Modifier.width(2.dp))
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = FoodPrimary, modifier = Modifier.size(14.dp))
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    tint = FoodPrimary,
+                    modifier = Modifier.size(13.dp)
+                )
             }
         }
     }
@@ -831,13 +1150,13 @@ private fun OrderAgainCard(
     val accent = LocalQuickiAccent.current
     val photoRes = photoDrawableForKey(store.imageKey)
     Card(
-        shape = RoundedCornerShape(QuickiRadius.card),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         border = BorderStroke(1.dp, accent.divider),
         elevation = CardDefaults.cardElevation(0.dp),
         modifier = Modifier
             .width(216.dp)
-            .clip(RoundedCornerShape(QuickiRadius.card))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -849,7 +1168,7 @@ private fun OrderAgainCard(
                 modifier = Modifier
                     .size(56.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(accent.tint)
+                    .background(FoodTint)
             ) {
                 if (!store.imageUrl.isNullOrBlank() || photoRes != null) {
                     QuickiShowcaseImage(
@@ -869,8 +1188,12 @@ private fun OrderAgainCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val meta = listOfNotNull(
+                    "$lastOrderItemsCount items",
+                    store.etaMinutes.takeIf { it > 0L }?.let { "$it min" }
+                ).joinToString(" · ")
                 Text(
-                    text = "$lastOrderItemsCount items · ${store.etaMinutes} min",
+                    text = meta,
                     style = MaterialTheme.typography.labelSmall,
                     color = accent.textMuted,
                     maxLines = 1
@@ -894,13 +1217,13 @@ private fun FastDeliveryStoreCard(
     val accent = LocalQuickiAccent.current
     val photoRes = photoDrawableForKey(store.imageKey)
     Card(
-        shape = RoundedCornerShape(QuickiRadius.card),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         border = BorderStroke(1.dp, accent.divider),
         elevation = CardDefaults.cardElevation(0.dp),
         modifier = Modifier
             .width(164.dp)
-            .clip(RoundedCornerShape(QuickiRadius.card))
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
     ) {
         Column {
@@ -908,7 +1231,7 @@ private fun FastDeliveryStoreCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(98.dp)
-                    .background(accent.tint)
+                    .background(FoodTint)
             ) {
                 if (!store.imageUrl.isNullOrBlank() || photoRes != null) {
                     QuickiShowcaseImage(
@@ -919,22 +1242,29 @@ private fun FastDeliveryStoreCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                Surface(
-                    shape = RoundedCornerShape(QuickiRadius.pill),
-                    color = Color.White.copy(alpha = 0.94f),
-                    modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                if (store.etaMinutes > 0L) {
+                    Surface(
+                        shape = RoundedCornerShape(QuickiRadius.pill),
+                        color = Color.White.copy(alpha = 0.94f),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp)
                     ) {
-                        Icon(Icons.Filled.Bolt, contentDescription = null, tint = FoodPrimary, modifier = Modifier.size(12.dp))
-                        Text(
-                            text = "${store.etaMinutes} min",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = accent.textPrimary
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(Icons.Filled.Bolt, contentDescription = null, tint = FoodPrimary, modifier = Modifier.size(12.dp))
+                            Text(
+                                text = "${store.etaMinutes} min",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = accent.textPrimary
+                            )
+                        }
                     }
                 }
             }
@@ -946,8 +1276,12 @@ private fun FastDeliveryStoreCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val subtitle = listOfNotNull(
+                    store.rating.takeIf { it > 0.0 }?.let { "${String.format("%.1f", it)}★" },
+                    store.cuisineOrCategory.takeIf { it.isNotBlank() }
+                ).joinToString(" · ")
                 Text(
-                    text = "${String.format("%.1f", store.rating)}★ · ${store.cuisineOrCategory}",
+                    text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = accent.textMuted,
                     maxLines = 1,
@@ -958,83 +1292,41 @@ private fun FastDeliveryStoreCard(
     }
 }
 
+/**
+ * Reference 2-inspired clean white restaurant card with square photo on left,
+ * details in center, green rating pill on top-right, and favorite heart on bottom-right.
+ */
 @Composable
-private fun HomeCouponMiniCard(
-    coupon: Coupon,
-    onClick: () -> Unit
-) {
-    val accent = LocalQuickiAccent.current
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = FoodTint,
-        border = BorderStroke(1.dp, FoodPrimary.copy(alpha = 0.30f)),
-        modifier = Modifier.width(196.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = FoodPrimary,
-                modifier = Modifier.size(34.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.LocalOffer, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                }
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = coupon.title,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    color = accent.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Code ${coupon.code}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = FoodPrimary,
-                    maxLines = 1
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun NearbyKitchenListRow(
+private fun NearbyKitchenCard(
     store: Store,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val accent = LocalQuickiAccent.current
     val photoRes = photoDrawableForKey(store.imageKey)
-    val reviewLabel = when {
-        store.reviewCount >= 1000L -> "${store.reviewCount / 1000}k+"
-        store.reviewCount > 0L -> "${store.reviewCount}"
-        else -> ""
-    }
-    Column(
-        modifier = Modifier
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, accent.divider),
+        shadowElevation = 0.5.dp,
+        modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
             .testTag("nearby_store_row_${store.id}")
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp),
+                .padding(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
                     .size(84.dp)
-                    .clip(RoundedCornerShape(QuickiRadius.image))
-                    .background(accent.tint)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(FoodTint)
             ) {
                 if (!store.imageUrl.isNullOrBlank() || photoRes != null) {
                     QuickiShowcaseImage(
@@ -1052,15 +1344,18 @@ private fun NearbyKitchenListRow(
                             .fillMaxWidth()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
+                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.80f))
                                 )
                             )
-                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                            .padding(horizontal = 4.dp, vertical = 3.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = store.offerBadge,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            ),
                             color = Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1068,8 +1363,13 @@ private fun NearbyKitchenListRow(
                     }
                 }
             }
+
             Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -1079,179 +1379,110 @@ private fun NearbyKitchenListRow(
                     }
                     Text(
                         text = store.name,
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        ),
                         color = accent.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = store.cuisineOrCategory,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = accent.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (store.rating > 0.0 || store.etaMinutes > 0L || store.distanceKm > 0.0) {
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (store.rating > 0.0) {
-                            Icon(
-                                imageVector = Icons.Filled.Star,
-                                contentDescription = null,
-                                tint = accent.success,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = if (reviewLabel.isNotBlank()) "${String.format("%.1f", store.rating)} ($reviewLabel)"
-                                else String.format("%.1f", store.rating),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                color = accent.textPrimary
-                            )
-                        }
-                        val etaParts = listOfNotNull(
-                            store.etaMinutes.takeIf { it > 0L }?.let { "$it min" },
-                            store.distanceKm.takeIf { it > 0.0 }?.let { "${String.format("%.1f", it)} km" }
-                        ).joinToString(" · ")
-                        if (etaParts.isNotBlank()) {
-                            if (store.rating > 0.0) Text("·", color = accent.textMuted)
-                            Icon(
-                                imageVector = Icons.Filled.AccessTime,
-                                contentDescription = null,
-                                tint = accent.textMuted,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text(
-                                text = etaParts,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = accent.textMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-                if (store.costForTwo > 0L) {
-                    Spacer(Modifier.height(2.dp))
+                if (store.cuisineOrCategory.isNotBlank()) {
                     Text(
-                        text = "${formatRupees(store.costForTwo)} for two",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accent.textMuted
-                    )
-                }
-            }
-            IconButton(
-                onClick = onToggleFavorite,
-                modifier = Modifier.minimumInteractiveComponentSize()
-            ) {
-                Icon(
-                    imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    contentDescription = if (isFavorite) "Remove ${store.name} from favourites" else "Save ${store.name}",
-                    tint = if (isFavorite) accent.danger else accent.textMuted,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
-        HorizontalDivider(
-            color = accent.divider,
-            modifier = Modifier.padding(start = QuickiSpacing.screenHorizontal + 96.dp, end = QuickiSpacing.screenHorizontal)
-        )
-    }
-}
-
-@Composable
-private fun FoodGradientOfferCard(
-    headline: String,
-    subtitle: String,
-    ctaLabel: String,
-    imageRes: Int,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    imageUrl: String? = null,
-    brush: Brush = Brush.horizontalGradient(listOf(FoodGradientStart, FoodGradientEnd))
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(148.dp)
-            .clip(RoundedCornerShape(QuickiRadius.card))
-            .background(brush)
-            .clickable(onClick = onClick)
-            .testTag("food_showcase_card")
-    ) {
-        val hasBannerImage = !imageUrl.isNullOrBlank() || imageRes != 0
-        if (hasBannerImage) {
-            Surface(
-                shape = CircleShape,
-                color = Color.White,
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .size(160.dp)
-                    .align(Alignment.CenterEnd)
-                    .offset(x = 34.dp, y = 4.dp)
-            ) {
-                QuickiShowcaseImage(
-                    drawableRes = imageRes,
-                    imageUrl = imageUrl,
-                    contentDescription = headline,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(if (hasBannerImage) 0.64f else 1f)
-                .fillMaxSize()
-                .padding(18.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text(
-                    text = headline,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (subtitle.isNotBlank()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = subtitle,
+                        text = store.cuisineOrCategory,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.90f),
-                        maxLines = 2,
+                        color = accent.textMuted,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-            }
-            if (ctaLabel.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(QuickiRadius.pill),
-                    color = Color.White
-                ) {
+                val etaParts = listOfNotNull(
+                    store.etaMinutes.takeIf { it > 0L }?.let { "$it min" },
+                    store.distanceKm.takeIf { it > 0.0 }?.let { "${String.format("%.1f", it)} km" }
+                ).joinToString(" · ")
+                if (etaParts.isNotBlank()) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = ctaLabel,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = FoodPrimary
-                        )
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            imageVector = Icons.Filled.AccessTime,
                             contentDescription = null,
-                            tint = FoodPrimary,
-                            modifier = Modifier.size(13.dp)
+                            tint = accent.textMuted,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = etaParts,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = accent.textMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
+                }
+                if (store.costForTwo > 0L) {
+                    Text(
+                        text = "${formatRupees(store.costForTwo)} for two",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = FoodPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            Spacer(Modifier.width(8.dp))
+
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.height(80.dp)
+            ) {
+                if (store.rating > 0.0) {
+                    Surface(
+                        color = SuccessGreen,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = String.format("%.1f", store.rating),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontFeatureSettings = "tnum"
+                                ),
+                                color = Color.White
+                            )
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.height(1.dp))
+                }
+
+                Box(
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .clickable(onClick = onToggleFavorite),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = if (isFavorite) "Remove ${store.name} from favourites" else "Save ${store.name}",
+                        tint = if (isFavorite) accent.danger else accent.textMuted,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }
@@ -1273,13 +1504,13 @@ private fun PopularDishPhotoCard(
         (((item.mrp - item.price) * 100) / item.mrp).toInt()
     } else 0
     Card(
-        shape = RoundedCornerShape(QuickiRadius.card),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         border = BorderStroke(1.dp, accent.divider),
-        elevation = CardDefaults.cardElevation(0.dp),
+        elevation = CardDefaults.cardElevation(0.5.dp),
         modifier = Modifier
-            .width(160.dp)
-            .clip(RoundedCornerShape(QuickiRadius.card))
+            .width(158.dp)
+            .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onOpenDetail)
             .testTag("home_item_${item.id}")
     ) {
@@ -1287,9 +1518,9 @@ private fun PopularDishPhotoCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(106.dp)
-                    .clip(RoundedCornerShape(QuickiRadius.image))
-                    .background(accent.tint)
+                    .height(102.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(FoodTint)
             ) {
                 if (!item.imageUrl.isNullOrBlank() || photoRes != null) {
                     QuickiShowcaseImage(
@@ -1299,28 +1530,38 @@ private fun PopularDishPhotoCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
+                } else {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Icon(
+                            imageVector = Icons.Filled.Restaurant,
+                            contentDescription = null,
+                            tint = FoodPrimary.copy(alpha = 0.5f),
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
                 }
-                Box(modifier = Modifier.align(Alignment.TopStart).padding(6.dp)) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                ) {
                     VegIndicator(veg = item.veg, size = 13.dp)
                 }
-                if (pctOff >= 10) {
-                    OfferPill(
-                        text = "$pctOff% OFF",
-                        modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
-                    )
-                }
+
                 if (item.rating > 0.0) {
                     Surface(
                         shape = RoundedCornerShape(QuickiRadius.pill),
                         color = Color.White.copy(alpha = 0.94f),
-                        modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Icon(Icons.Filled.Star, contentDescription = null, tint = accent.success, modifier = Modifier.size(10.dp))
+                            Icon(Icons.Filled.Star, contentDescription = null, tint = SuccessGreen, modifier = Modifier.size(10.dp))
                             Text(
                                 text = String.format("%.1f", item.rating),
                                 style = MaterialTheme.typography.labelSmall.copy(
@@ -1336,7 +1577,10 @@ private fun PopularDishPhotoCard(
             Spacer(Modifier.height(8.dp))
             Text(
                 text = item.name,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold
+                ),
                 color = accent.textPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -1344,7 +1588,7 @@ private fun PopularDishPhotoCard(
             if (storeName.isNotBlank()) {
                 Text(
                     text = storeName,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                     color = accent.textMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -1359,15 +1603,36 @@ private fun PopularDishPhotoCard(
                 Column {
                     Text(
                         text = formatRupees(item.price),
-                        style = PriceTextStyle,
+                        style = PriceTextStyle.copy(
+                            fontSize = 14.5.sp,
+                            fontFeatureSettings = "tnum"
+                        ),
                         color = accent.textPrimary
                     )
                     if (item.mrp > item.price) {
-                        Text(
-                            text = formatRupees(item.mrp),
-                            style = MaterialTheme.typography.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
-                            color = accent.textMuted
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = formatRupees(item.mrp),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 10.5.sp,
+                                    textDecoration = TextDecoration.LineThrough
+                                ),
+                                color = accent.textMuted
+                            )
+                            if (pctOff >= 10) {
+                                Text(
+                                    text = "$pctOff% off",
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = SuccessGreen
+                                )
+                            }
+                        }
                     }
                 }
                 if (qtyInCart > 0) {

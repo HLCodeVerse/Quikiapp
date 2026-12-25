@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Tune
@@ -68,6 +69,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -195,7 +197,7 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(accent.surfaceSoft)
     ) {
         // Animated modern search header with focus glow and rotating hints
         AnimatedVisibility(
@@ -485,6 +487,12 @@ fun SearchScreen(
                             contentPadding = PaddingValues(top = 10.dp, bottom = 108.dp)
                         ) {
                             if (phase == "DISCOVER") {
+                                item(key = "search_discovery_hero", contentType = "search_hero") {
+                                    SearchDiscoveryHero(
+                                        onFocusSearch = { focusRequester.requestFocus() },
+                                        modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 6.dp)
+                                    )
+                                }
                                 if (recentSearches.isNotEmpty()) {
                                     item(key = "recent_searches", contentType = "recent") {
                                         Row(
@@ -669,25 +677,58 @@ fun SearchScreen(
                                     }
                                     items(filteredStores, key = { "s_${it.id}" }, contentType = { "store_card" }) { store ->
                                         val ratingCountStr = if (store.reviewCount >= 1000L) "${store.reviewCount / 1000}k+" else if (store.reviewCount > 0L) "${store.reviewCount}" else ""
-                                        RestaurantCard(
-                                            name = store.name,
-                                            imageKey = store.imageKey,
-                                            imageUrl = store.imageUrl,
-                                            rating = store.rating,
-                                            ratingCountLabel = ratingCountStr,
-                                            etaLabel = "${store.etaMinutes} min",
-                                            isFavorite = store.id in favStores,
-                                            offerBadge = store.offerBadge,
-                                            subtitle = store.cuisineOrCategory,
-                                            onToggleFavorite = { onToggleFavoriteStore(store.id) },
-                                            onClick = {
-                                                if (query.isNotBlank()) onSaveRecent(query)
-                                                onOpenStore(store)
-                                            },
+                                        Box(
                                             modifier = Modifier
+                                                .fillMaxWidth()
                                                 .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 6.dp)
                                                 .animateItem()
-                                        )
+                                        ) {
+                                            RestaurantCard(
+                                                name = store.name,
+                                                imageKey = store.imageKey,
+                                                imageUrl = store.imageUrl,
+                                                rating = store.rating,
+                                                ratingCountLabel = ratingCountStr,
+                                                etaLabel = if (store.open) "${store.etaMinutes} min" else "Closed",
+                                                isFavorite = store.id in favStores,
+                                                offerBadge = if (store.open) store.offerBadge else (store.offerBadge ?: "Closed • Opens soon"),
+                                                subtitle = if (store.open) store.cuisineOrCategory else "Unavailable right now • Outside operating hours",
+                                                onToggleFavorite = { onToggleFavoriteStore(store.id) },
+                                                onClick = {
+                                                    if (query.isNotBlank()) onSaveRecent(query)
+                                                    if (store.open) onOpenStore(store)
+                                                },
+                                                modifier = if (store.open) Modifier else Modifier.alpha(0.50f)
+                                            )
+                                            if (!store.open) {
+                                                Surface(
+                                                    color = Color(0xE6181A1F),
+                                                    shape = RoundedCornerShape(999.dp),
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(12.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Lock,
+                                                            contentDescription = "Closed",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                        Text(
+                                                            text = store.offerBadge ?: "CLOSED",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = Color.White,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -798,6 +839,66 @@ fun SearchScreen(
                 detailPair = null
             }
         )
+    }
+}
+
+@Composable
+private fun SearchDiscoveryHero(
+    onFocusSearch: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalQuickiAccent.current
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = accent.primary,
+        shadowElevation = 2.dp,
+        modifier = modifier.fillMaxWidth().testTag("search_discovery_hero")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    androidx.compose.ui.graphics.Brush.linearGradient(
+                        listOf(accent.gradientStart, accent.gradientEnd, accent.dark)
+                    )
+                )
+                .padding(horizontal = 18.dp, vertical = 18.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Find your next favourite",
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.35).sp
+                    ),
+                    color = Color.White
+                )
+                Text(
+                    text = "Search across food, groceries, and trusted local pros.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color.White.copy(alpha = 0.86f)
+                )
+                Surface(
+                    onClick = onFocusSearch,
+                    shape = RoundedCornerShape(13.dp),
+                    color = Color.White,
+                    modifier = Modifier.minimumInteractiveComponentSize()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Search, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Start searching",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = accent.textPrimary
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

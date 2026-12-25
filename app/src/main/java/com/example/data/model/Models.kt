@@ -341,6 +341,8 @@ data class Order(
     val status: String = OrderStatus.PLACED.name,
     val deliveryOtp: String = "0000",
     val etaMinutes: Long = 25L,
+    val distanceKm: Double? = null,
+    val speedKmh: Double? = null,
     val statusChangedAtMs: Long = 0L,
     val reviewed: Boolean = false,
     val userRating: Long? = null,

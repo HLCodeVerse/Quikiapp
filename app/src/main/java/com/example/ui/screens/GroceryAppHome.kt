@@ -97,12 +97,18 @@ fun GroceryAppHome(
     val accent = LocalQuickiAccent.current
     val storesList = (storesState as? UiState.Success)?.data.orEmpty()
     val groceryStores = remember(storesList) {
-        storesList.filter { it.vertical.equals(Vertical.GROCERY.name, ignoreCase = true) }
+        storesList.filter { it.open && it.vertical.equals(Vertical.GROCERY.name, ignoreCase = true) }
     }
-    val storeMap = remember(storesList) { storesList.associateBy { it.id } }
+    val openGroceryStoreIds = remember(groceryStores) {
+        groceryStores.map { it.id }.toSet()
+    }
+    val storeMap = remember(groceryStores) { groceryStores.associateBy { it.id } }
     val allItems = (allItemsState as? UiState.Success)?.data.orEmpty()
-    val groceryItems = remember(allItems) {
-        allItems.filter { it.vertical.equals(Vertical.GROCERY.name, ignoreCase = true) }
+    val groceryItems = remember(allItems, openGroceryStoreIds) {
+        allItems.filter {
+            it.vertical.equals(Vertical.GROCERY.name, ignoreCase = true) &&
+                it.storeId in openGroceryStoreIds
+        }
     }
     val groceryBanners = remember(bannersState) {
         (bannersState as? UiState.Success)?.data.orEmpty()

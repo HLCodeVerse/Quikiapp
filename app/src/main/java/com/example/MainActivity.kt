@@ -84,6 +84,14 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
         val route = intent?.getStringExtra(QuickiNotificationHelper.EXTRA_DEEP_LINK_ROUTE)
         if (!route.isNullOrBlank()) {
             pendingDeepLink.value = route
+            return
+        }
+        val uri = intent?.data
+        if (uri != null && uri.scheme == "quiki" && uri.host == "order_track") {
+            val orderId = uri.pathSegments.firstOrNull()
+            if (!orderId.isNullOrBlank()) {
+                pendingDeepLink.value = "order_track/$orderId"
+            }
         }
     }
 

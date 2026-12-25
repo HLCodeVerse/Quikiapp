@@ -124,6 +124,8 @@ data class TrackingSnapshotDto(
     val entityId: String,
     val status: String,
     val etaMinutes: Long?,
+    val distanceKm: Double? = null,
+    val speedKmh: Double? = null,
     val riderName: String?,
     val riderPhone: String?,
     val riderLat: Double?,
@@ -508,7 +510,7 @@ object ApiJsonMapper {
             distanceKm = distanceKm,
             costForTwo = costTwo,
             vegOnly = obj.optBooleanCompat("veg_only", "vegOnly", default = false),
-            offerBadge = obj.optStringOrNull("offer_badge", "offerBadge"),
+            offerBadge = if (!openFlag) (obj.optStringOrNull("store_status_label", "storeStatusLabel") ?: "Closed • Opens soon") else obj.optStringOrNull("offer_badge", "offerBadge"),
             imageKey = obj.optStringOrNull("image_key", "imageKey").orEmpty(),
             imageUrl = imageUrl,
             accentHex = obj.optStringOrNull("accent_hex", "accentHex"),
@@ -893,8 +895,10 @@ object ApiJsonMapper {
             addressText = addrText,
             paymentMethod = mapPaymentMethod(obj.optStringOrNull("payment_method", "paymentMethod")).name,
             status = mapOrderStatus(obj.optStringOrNull("status")).name,
-            deliveryOtp = obj.optStringOrNull("delivery_otp", "deliveryOtp", "otp", "handover_otp", "handoverOtp") ?: "0000",
+            deliveryOtp = obj.optStringOrNull("delivery_otp", "deliveryOtp", "delivery_otp_owner_only", "otp", "handover_otp", "handoverOtp") ?: "0000",
             etaMinutes = obj.optLongCompat("eta_minutes", "etaMinutes", default = 25L),
+            distanceKm = obj.optDoubleOrNull("distance_km", "distanceKm"),
+            speedKmh = obj.optDoubleOrNull("speed_kmh", "speedKmh"),
             statusChangedAtMs = System.currentTimeMillis(),
             reviewed = obj.optBooleanCompat("reviewed", default = false),
             userRating = obj.optLongCompat("user_rating", "userRating", default = -1L).takeIf { it > 0L },
@@ -1003,33 +1007,49 @@ object ApiJsonMapper {
 
     fun parseOrderInvoice(obj: JSONObject, orderIdFallback: String = ""): OrderInvoiceDto {
         val inv = obj.optJSONObject("invoice") ?: obj
+        val breakdown = inv.optJSONObject("breakdown")
         fun money(vararg keys: String): Long {
-            val p = inv.optLongCompat(*keys, default = -1L)
-            return if (p >= 0L) paiseToRupees(p) else 0L
+            val top = inv.optLongCompat(*keys, default = -1L)
+            if (top >= 0L) return paiseToRupees(top)
+            val nested = breakdown?.optLongCompat(*keys, default = -1L) ?: -1L
+            return if (nested >= 0L) paiseToRupees(nested) else 0L
         }
         val itemsArr = inv.optJSONArray("items") ?: inv.optJSONArray("line_items") ?: JSONArray()
         val lineItems = buildList {
             for (i in 0 until itemsArr.length()) {
                 val itObj = itemsArr.optJSONObject(i) ?: continue
-                val unitPaise = itObj.optLongCompat("unit_price_paise", "price_paise", default = -1L)
+                val unitPaise = itObj.optLongCompat("unit_price_paise", "unitPricePaise", "price_paise", default = -1L)
                 val unitPrice = if (unitPaise >= 0L) paiseToRupees(unitPaise) else itObj.optLongCompat("unit_price", "price", default = 0L)
+                val addOnPaise = itObj.optLongCompat("addons_total_paise", "addonsTotalPaise", "addon_total_paise", default = -1L)
+                val addOnTotal = if (addOnPaise >= 0L) paiseToRupees(addOnPaise) else 0L
                 add(
                     OrderLineItem(
                         itemId = itObj.optStringOrNull("item_id", "itemId").orEmpty(),
-                        name = itObj.optStringOrNull("item_name", "name") ?: "Item",
-                        quantity = itObj.optLongCompat("quantity", default = 1L),
-                        unitPrice = unitPrice
+                        name = itObj.optStringOrNull("item_name", "itemNameSnapshot", "itemName", "name") ?: "Item",
+                        quantity = itObj.optLongCompat("quantity", "qty", default = 1L),
+                        unitPrice = unitPrice,
+                        addOnTotal = addOnTotal
                     )
                 )
             }
         }
+        val addrObj = inv.optJSONObject("customer_address")
+        val resolvedAddress = inv.optStringOrNull("address_text", "addressText")?.takeIf { it.isNotBlank() }
+            ?: addrObj?.let {
+                listOfNotNull(
+                    it.optStringOrNull("line1", "full_address"),
+                    it.optStringOrNull("landmark"),
+                    it.optStringOrNull("city"),
+                    it.optStringOrNull("pincode")
+                ).filter { s -> s.isNotBlank() }.joinToString(", ")
+            }.orEmpty()
         return OrderInvoiceDto(
             orderId = inv.optStringOrNull("order_id", "orderId") ?: orderIdFallback,
-            invoiceNo = inv.optStringOrNull("invoice_no", "invoiceNo", "receipt_no") ?: "INV-${orderIdFallback.take(8).uppercase()}",
+            invoiceNo = inv.optStringOrNull("invoice_no", "invoiceNo", "order_no", "receipt_no") ?: "INV-${orderIdFallback.take(8).uppercase()}",
             issuedAt = inv.optStringOrNull("issued_at", "issuedAt", "created_at", "createdAt"),
             storeName = inv.optStringOrNull("store_name", "storeName") ?: "Quiki Partner Store",
             customerName = inv.optStringOrNull("customer_name", "customerName") ?: "Customer",
-            addressText = inv.optStringOrNull("address_text", "addressText") ?: "",
+            addressText = resolvedAddress,
             paymentMethod = mapPaymentMethod(inv.optStringOrNull("payment_method", "paymentMethod")).label,
             paymentStatus = (inv.optStringOrNull("payment_status", "paymentStatus") ?: "PENDING").uppercase(),
             subtotal = money("subtotal_paise", "subtotalPaise").let { if (it > 0L) it else inv.optLongCompat("subtotal", default = 0L) },
@@ -1038,7 +1058,7 @@ object ApiJsonMapper {
             platformFee = money("platform_fee_paise", "platformFeePaise"),
             taxAmount = money("tax_paise", "taxPaise", "gst_paise"),
             tipAmount = money("tip_paise", "tipPaise"),
-            discount = money("discount_paise", "discountPaise"),
+            discount = money("discount_paise", "discountPaise", "coupon_discount_paise", "couponDiscountPaise"),
             coinDiscount = money("coin_discount_paise", "coinDiscountPaise"),
             total = money("total_paise", "totalPaise").let { if (it > 0L) it else inv.optLongCompat("total", default = 0L) },
             lineItems = lineItems

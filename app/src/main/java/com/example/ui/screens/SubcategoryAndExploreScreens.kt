@@ -29,7 +29,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
@@ -149,23 +151,38 @@ fun CatalogItemRowCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    VegIndicator(veg = item.veg, size = 14.dp)
-                    if (pctOff >= 10) {
-                        OfferPill("$pctOff% OFF")
-                    } else if (item.recommended) {
-                        Surface(color = accent.offerTint, shape = RoundedCornerShape(4.dp)) {
-                            Text(
-                                text = "POPULAR",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = accent.offerText,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        VegIndicator(veg = item.veg, size = 14.dp)
+                        if (pctOff >= 10) {
+                            OfferPill("$pctOff% OFF")
+                        } else if (item.recommended) {
+                            Surface(color = accent.offerTint, shape = RoundedCornerShape(4.dp)) {
+                                Text(
+                                    text = "POPULAR",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.offerText,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
+                        RatingBadge(item.rating, compact = true)
                     }
-                    RatingBadge(item.rating, compact = true)
+                    Icon(
+                        imageVector = if (isFav) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                        contentDescription = "Save ${item.name}",
+                        tint = if (isFav) accent.primary else accent.textMuted,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggleFav)
+                    )
                 }
                 Spacer(Modifier.height(5.dp))
                 Text(
@@ -223,27 +240,14 @@ fun CatalogItemRowCard(
             }
             Spacer(Modifier.width(10.dp))
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(modifier = Modifier.size(76.dp)) {
-                    StoreVisualTile(
-                        imageKey = item.imageKey ?: store?.imageKey ?: "food_curry",
-                        imageUrl = item.imageUrl ?: store?.imageUrl,
-                        accentHex = store?.accentHex ?: if (item.veg) "#0B7A43" else "#D93A24",
-                        iconSize = 26.dp,
-                        cornerRadius = 12.dp,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    IconButton(
-                        onClick = onToggleFav,
-                        modifier = Modifier.align(Alignment.TopEnd)
-                    ) {
-                        Icon(
-                            imageVector = if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            contentDescription = "Favourite ${item.name}",
-                            tint = if (isFav) FoodPrimary else Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
+                StoreVisualTile(
+                    imageKey = item.imageKey ?: store?.imageKey ?: "food_curry",
+                    imageUrl = item.imageUrl ?: store?.imageUrl,
+                    accentHex = store?.accentHex ?: if (item.veg) "#0B7A43" else "#D93A24",
+                    iconSize = 26.dp,
+                    cornerRadius = 12.dp,
+                    modifier = Modifier.size(80.dp)
+                )
                 Spacer(Modifier.height(6.dp))
                 QuantityStepper(
                     quantity = qtyInCart,
@@ -333,7 +337,8 @@ fun SubcategoryExplorerScreen(
     val subcatStats = remember(subcats, allItemsForVertical) {
         subcats.associate { sub ->
             val matching = allItemsForVertical.filter { item ->
-                item.category.equals(sub.name, ignoreCase = true) ||
+                (!item.categoryId.isNullOrBlank() && item.categoryId == sub.id) ||
+                    item.category.equals(sub.name, ignoreCase = true) ||
                     item.category.equals(sub.slug, ignoreCase = true)
             }
             sub.id to (matching.size to matching.minOfOrNull { it.price })
@@ -454,7 +459,8 @@ fun SubcategoryExplorerScreen(
                             allItemsForVertical
                                 .filter { item ->
                                     val matchesCat = activeCat == null ||
-                                        item.category.equals(activeCat.name, ignoreCase = true) ||
+                                        (!item.categoryId.isNullOrBlank() && item.categoryId == activeCat.id) ||
+                            item.category.equals(activeCat.name, ignoreCase = true) ||
                                         item.category.equals(activeCat.slug, ignoreCase = true)
                                     val matchesVeg = !vegOnly || item.veg
                                     val matchesPrice = !under200 || item.price <= 200L
@@ -1006,6 +1012,89 @@ fun DealsAndOffersScreen(
 }
 
 @Composable
+private fun CatalogPremiumHero(
+    vertical: Vertical,
+    title: String,
+    isBudget: Boolean,
+    isStores: Boolean
+) {
+    val accent = LocalQuickiAccent.current
+    val eyebrow = when {
+        isBudget -> "SMART PICKS"
+        isStores && vertical == Vertical.FOOD -> "NEARBY KITCHENS"
+        isStores -> "LOCAL STORES"
+        else -> "CURATED FOR YOU"
+    }
+    val subtitle = when {
+        isBudget -> "Good food, thoughtful prices, ready when you are."
+        isStores -> "Trusted places, clear delivery times, and easy reordering."
+        else -> "Popular picks selected from your neighbourhood."
+    }
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = accent.primary,
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("catalog_premium_hero")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(accent.primaryGradient)
+                .padding(horizontal = 18.dp, vertical = 17.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = eyebrow,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.2.sp
+                ),
+                color = Color.White.copy(alpha = 0.78f)
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.4).sp
+                ),
+                color = Color.White
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.86f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                modifier = Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CatalogHeroBadge("Verified listings")
+                CatalogHeroBadge(if (vertical == Vertical.FOOD) "Live ETAs" else "Easy checkout")
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogHeroBadge(label: String) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Color.White.copy(alpha = 0.16f)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
 fun CatalogModeScreen(
     vertical: Vertical,
     mode: String,
@@ -1036,7 +1125,7 @@ fun CatalogModeScreen(
     val favStores = userProfile?.favoriteStoreIds.orEmpty()
     val favItems = userProfile?.favoriteItemKeys.orEmpty()
 
-    Box(modifier = Modifier.fillMaxSize().background(accent.background)) {
+    Box(modifier = Modifier.fillMaxSize().background(accent.surfaceSoft)) {
         Column(modifier = Modifier.fillMaxSize()) {
             TopBar(title = title, onBack = onBack, showBottomDivider = true)
 
@@ -1053,6 +1142,15 @@ fun CatalogModeScreen(
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 110.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        item(key = "catalog_premium_hero", contentType = "catalog_hero") {
+                            CatalogPremiumHero(
+                                vertical = vertical,
+                                title = title,
+                                isBudget = isBudget,
+                                isStores = isStores
+                            )
+                        }
+
                         if (vertical == Vertical.FOOD) {
                             item {
                                 FilterChip(

@@ -652,6 +652,10 @@ class QuickiViewModel(
         quantity: Int = 1,
         selectedVariant: ItemVariant? = null
     ) {
+        if (!store.open) {
+            emitMessage("${store.name} is currently closed and unavailable.")
+            return
+        }
         val effectiveStock = selectedVariant?.stock ?: item.stock
         if (effectiveStock <= 0L) {
             emitMessage("${item.name} is currently out of stock.")

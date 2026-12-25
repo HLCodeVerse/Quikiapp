@@ -188,7 +188,7 @@ fun HomeScreen(
 
     val fastestGroceryEta = remember(storesState) {
         (storesState as? UiState.Success)?.data
-            ?.filter { it.vertical.equals(Vertical.GROCERY.name, ignoreCase = true) && it.etaMinutes > 0L }
+            ?.filter { it.open && it.vertical.equals(Vertical.GROCERY.name, ignoreCase = true) && it.etaMinutes > 0L }
             ?.minOfOrNull { it.etaMinutes }
     }
 
@@ -373,37 +373,55 @@ fun HomeScreen(
                                 }
                             }
 
-                            // Saved / Favourites shortcut icon
-                            IconButton(
+                            // Saved / Favourites shortcut icon in soft rounded circle (matches reference header)
+                            Surface(
                                 onClick = onOpenFavorites,
-                                modifier = Modifier.testTag("home_favorites_button")
+                                shape = CircleShape,
+                                color = accent.surfaceSoft,
+                                border = BorderStroke(1.dp, accent.divider),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(38.dp)
+                                    .testTag("home_favorites_button")
                             ) {
-                                Icon(
-                                    imageVector = if (favStores.isNotEmpty()) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                    contentDescription = "Saved kitchens & items",
-                                    tint = if (favStores.isNotEmpty()) accent.danger else accent.textPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (favStores.isNotEmpty()) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                        contentDescription = "Saved kitchens & items",
+                                        tint = if (favStores.isNotEmpty()) accent.danger else accent.textPrimary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
 
-                            // Notifications Bell with dot
+                            Spacer(Modifier.width(6.dp))
+
+                            // Notifications Bell with dot in soft rounded circle
                             Box {
-                                IconButton(
+                                Surface(
                                     onClick = onOpenNotifications,
-                                    modifier = Modifier.testTag("home_notifications_button")
+                                    shape = CircleShape,
+                                    color = accent.surfaceSoft,
+                                    border = BorderStroke(1.dp, accent.divider),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(38.dp)
+                                        .testTag("home_notifications_button")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.NotificationsNone,
-                                        contentDescription = "Notifications",
-                                        tint = accent.textPrimary,
-                                        modifier = Modifier.size(23.dp)
-                                    )
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.NotificationsNone,
+                                            contentDescription = "Notifications",
+                                            tint = accent.textPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                                 if (unreadNotifications > 0) {
                                     Box(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
-                                            .padding(top = 11.dp, end = 12.dp)
+                                            .padding(top = 6.dp, end = 6.dp)
                                             .size(9.dp)
                                             .clip(CircleShape)
                                             .background(Color.White)

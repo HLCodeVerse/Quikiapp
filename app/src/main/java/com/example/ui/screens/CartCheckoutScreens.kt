@@ -56,6 +56,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -847,6 +848,54 @@ fun CheckoutScreen(
                     }
                 }
 
+                // 1a. Dynamic Delivery Fee Slab Nudge (Swiggy/Blinkit-style)
+                run {
+                    val nextTierText = when {
+                        itemTotal < 500 -> "Add ₹${500 - itemTotal} more to lower delivery fee from ₹20 to ₹15!"
+                        itemTotal < 800 -> "Add ₹${800 - itemTotal} more to lower delivery fee from ₹15 to ₹10!"
+                        itemTotal < 20000 -> "Delivery fee locked at ₹10 • Free above ₹20,000"
+                        else -> "FREE delivery unlocked on this order!"
+                    }
+                    val nudgeProgress = when {
+                        itemTotal < 500 -> (itemTotal / 500f).coerceIn(0f, 1f)
+                        itemTotal < 800 -> ((itemTotal - 500) / 300f).coerceIn(0f, 1f)
+                        else -> 1f
+                    }
+                    item(key = "checkout_delivery_slab_nudge") {
+                        Surface(
+                            color = if (itemTotal >= 800) Color(0xFFECFDF5) else Color(0xFFFFF7ED),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(
+                                1.dp,
+                                if (itemTotal >= 800) Color(0xFFA7F3D0) else Color(0xFFFED7AA)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = nextTierText,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (itemTotal >= 800) Color(0xFF065F46) else Color(0xFF9A3412)
+                                )
+                                LinearProgressIndicator(
+                                    progress = { nudgeProgress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(RoundedCornerShape(999.dp)),
+                                    color = if (itemTotal >= 800) Color(0xFF10B981) else Color(0xFFF97316),
+                                    trackColor = Color.White.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // 1b. Editable Items & Quantity Card
                 if (cart.items.isNotEmpty() && onIncrementItem != null && onDecrementItem != null) {
                     item(key = "checkout_items_card") {
@@ -1086,74 +1135,6 @@ fun CheckoutScreen(
                                 }
                             }
 
-                            HorizontalDivider(
-                                color = cardBorder,
-                                modifier = Modifier.padding(horizontal = 14.dp)
-                            )
-
-                            // Inline delivery speed chips
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Schedule,
-                                        contentDescription = null,
-                                        tint = accent.textMuted,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "Delivery time",
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = accent.textMuted
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    speedOptions.forEachIndexed { idx, (label, sub) ->
-                                        val selected = selectedSpeedIdx == idx
-                                        Surface(
-                                            onClick = { selectedSpeedIdx = idx },
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = if (selected) accent.tint else pageBg,
-                                            border = BorderStroke(
-                                                width = if (selected) 1.25.dp else 1.dp,
-                                                color = if (selected) accent.primary else cardBorder
-                                            ),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .minimumInteractiveComponentSize()
-                                                .testTag("checkout_time_$idx")
-                                        ) {
-                                            Column(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally
-                                            ) {
-                                                Text(
-                                                    text = label,
-                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                    color = if (selected) accent.primary else accent.textPrimary,
-                                                    maxLines = 1
-                                                )
-                                                Text(
-                                                    text = sub,
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                    color = accent.textMuted,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
                         }
                     }
                 }
@@ -1256,7 +1237,6 @@ fun CheckoutScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onBack() }
                                     .padding(horizontal = 14.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1280,7 +1260,7 @@ fun CheckoutScreen(
                                         text = if (cart.appliedCoupon != null) {
                                             "${cart.appliedCoupon.code} applied"
                                         } else {
-                                            "Apply coupon"
+                                            "Coupons locked"
                                         },
                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                                         color = accent.textPrimary
