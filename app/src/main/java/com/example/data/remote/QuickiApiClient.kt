@@ -546,7 +546,7 @@ class QuickiApiClient(
         items.forEach { item ->
             val itemBody = JSONObject().apply {
                 put("item_id", item.itemId)
-                put("quantity", item.quantity)
+                put("qty", item.quantity)
                 if (!item.variantId.isNullOrBlank()) put("variant_id", item.variantId)
                 if (item.addonIds.isNotEmpty()) put("addon_ids", JSONArray(item.addonIds))
             }
@@ -618,7 +618,7 @@ class QuickiApiClient(
                         put(
                             JSONObject().apply {
                                 put("item_id", item.itemId)
-                                put("quantity", item.quantity)
+                                put("qty", item.quantity)
                                 if (!item.variantId.isNullOrBlank()) put("variant_id", item.variantId)
                                 if (item.addonIds.isNotEmpty()) put("addon_ids", JSONArray(item.addonIds))
                             }
@@ -713,7 +713,7 @@ class QuickiApiClient(
                         put(
                             JSONObject().apply {
                                 put("item_id", item.itemId)
-                                put("quantity", item.quantity)
+                                put("qty", item.quantity)
                                 if (!item.variantId.isNullOrBlank()) put("variant_id", item.variantId)
                                 if (item.addonIds.isNotEmpty()) put("addon_ids", JSONArray(item.addonIds))
                             }

@@ -681,9 +681,11 @@ class ApiQuickiStore(
         val loc = prefs.getActiveLocationSnapshot()
         val lat = activeAddress?.lat ?: loc.lat
         val lng = activeAddress?.lng ?: loc.lng
+        val serverCartId = api.syncServerCart(storeId, cart.items) ?: activeCartId
+        activeCartId = serverCartId
         api.createQuote(
             storeId = storeId,
-            cartId = activeCartId,
+            cartId = serverCartId,
             items = cart.items,
             address = activeAddress,
             lat = lat,
