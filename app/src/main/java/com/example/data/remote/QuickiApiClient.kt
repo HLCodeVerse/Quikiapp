@@ -679,9 +679,48 @@ class QuickiApiClient(
         )
     }
 
+    suspend fun getCoupons(): List<Coupon> {
+        val data = requestAny("GET", "/v1/coupons", requireAuth = false)
+        return extractArray(data, "coupons", "items").mapObjects(ApiJsonMapper::parseCoupon)
+    }
+
+    suspend fun getCategories(vertical: Vertical? = null): JSONArray {
+        val query = buildMap<String, String> {
+            if (vertical != null) put("vertical", ApiJsonMapper.toBackendVertical(vertical))
+        }
+        val data = requestAny("GET", "/v1/categories", query = query, requireAuth = false)
+        return extractArray(data, "categories", "items")
+    }
+
     suspend fun getBookingTracking(bookingId: String): TrackingSnapshotDto {
         val data = requestObject("GET", "/v1/bookings/$bookingId/tracking", requireAuth = true)
         return parseTrackingSnapshot(bookingId, data)
+    }
+
+    suspend fun createWarrantyClaim(
+        bookingId: String,
+        reason: String,
+        details: String? = null
+    ): JSONObject {
+        val body = JSONObject().apply {
+            put("reason", reason.trim())
+            if (!details.isNullOrBlank()) put("details", details.trim())
+        }
+        return requestObject(
+            "POST",
+            "/v1/bookings/$bookingId/warranty-claims",
+            body = body,
+            requireAuth = true
+        )
+    }
+
+    suspend fun getWarrantyClaims(bookingId: String): JSONArray {
+        val data = requestAny(
+            "GET",
+            "/v1/bookings/$bookingId/warranty-claims",
+            requireAuth = true
+        )
+        return extractArray(data, "claims", "items")
     }
 
     // ---------- Payments & Wallet ----------
