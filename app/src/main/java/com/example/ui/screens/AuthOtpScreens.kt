@@ -82,7 +82,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -252,7 +251,6 @@ fun MobileOtpSignInScreen(
     onAuthSuccess: suspend (result: OtpVerifyResult, phone: String) -> Unit = { _, _ -> },
     onMobileVerified: (suspend (phone: String, name: String) -> Unit)? = null
 ) {
-    val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
     val phoneFocusRequester = remember { FocusRequester() }
@@ -351,11 +349,7 @@ fun MobileOtpSignInScreen(
                     if (res != null) {
                         otpSendResult = res
                         isSignupFlow = res.purpose.equals("signup", ignoreCase = true)
-                        otpCode = if (res.autofillEnabled && !res.otpAutofill.isNullOrBlank()) {
-                            res.otpAutofill.filter(Char::isDigit).take(6)
-                        } else {
-                            ""
-                        }
+                        otpCode = "" // Disabled auto-fill as per user instruction
                         resendSeconds = 30
                         smsRetrieverRestartKey += 1
                         step = MobileAuthStep.VERIFY_OTP
@@ -430,7 +424,12 @@ fun MobileOtpSignInScreen(
                 isLoading = false
                 if (isWrongOtpException(err)) {
                     isWrongOtpError = true
-                    errorMessage = "Incorrect code. Try again."
+                    val apiMsg = (err as? QuickiApiException)?.message.orEmpty()
+                    errorMessage = when {
+                        apiMsg.contains("already used", ignoreCase = true) -> "Code already used. Please request a new code."
+                        apiMsg.contains("expired", ignoreCase = true) -> "Code expired. Please request a new code."
+                        else -> "Incorrect code. Try again."
+                    }
                     shakeTrigger += 1
                 } else {
                     isWrongOtpError = false
@@ -987,7 +986,7 @@ private fun OtpVerificationScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Code sent to $formattedPhone",
+                        text = "Code sent to $formattedPhone on WhatsApp",
                         style = AuthTokens.BodyStyle,
                         color = AuthTokens.TextSecondary
                     )

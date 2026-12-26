@@ -40,7 +40,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.History
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.ui.platform.LocalContext
+import com.example.core.FuzzySearchMatcher
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Tune
@@ -86,11 +96,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CartState
 import com.example.data.model.ItemAddOn
+import com.example.data.model.ItemVariant
 import com.example.data.model.ServiceProvider
 import com.example.data.model.Store
 import com.example.data.model.StoreItem
 import com.example.data.model.UiState
 import com.example.data.model.UserProfile
+import com.example.data.remote.SearchSuggestionsDto
 import com.example.ui.components.DishRow
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ErrorStateView
@@ -136,12 +148,14 @@ fun SearchScreen(
     onOpenStore: (Store) -> Unit,
     onOpenProvider: (ServiceProvider) -> Unit,
     onAddItem: (Store, StoreItem, List<ItemAddOn>, Int) -> Unit,
+    onAddItemWithVariant: ((Store, StoreItem, List<ItemAddOn>, Int, ItemVariant?) -> Unit)? = null,
     onDecrementItem: (String) -> Unit,
     onToggleFavoriteStore: (String) -> Unit,
     onToggleFavoriteItem: (String) -> Unit,
     onRetry: () -> Unit,
     onQueryChanged: (String) -> Unit = {},
-    onBack: (() -> Unit)? = null
+    onBack: (() -> Unit)? = null,
+    searchSuggestions: SearchSuggestionsDto? = null
 ) {
     val accent = LocalQuickiAccent.current
     val focusRequester = remember { FocusRequester() }
@@ -157,6 +171,40 @@ fun SearchScreen(
     var detailPair by remember { mutableStateOf<Pair<Store, StoreItem>?>(null) }
     var headerVisible by remember { mutableStateOf(false) }
     var placeholderIdx by remember { mutableIntStateOf(0) }
+    var voiceAlternatives by remember { mutableStateOf<List<String>>(emptyList()) }
+    val searchContext = LocalContext.current
+    val voiceLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.distinct()
+                .orEmpty()
+            val top = matches.firstOrNull()
+            if (top != null) {
+                query = top
+                voiceAlternatives = matches.drop(1).take(3)
+                onSaveRecent(top)
+            }
+        }
+    }
+    val launchGoogleMic: () -> Unit = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "en-IN")
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 4)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak what you want (e.g. chicken, biryani, milk)")
+        }
+        try {
+            voiceLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(searchContext, "Voice search is not available on this device.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     LaunchedEffect(query) {
         onQueryChanged(query)
@@ -174,10 +222,12 @@ fun SearchScreen(
     val activeFilterCount = listOf(vegOnly, highRated, under300, fastDelivery, verticalFilter != "ALL", sortBy != SearchSort.RELEVANCE).count { it }
     val favStores = userProfile?.favoriteStoreIds.orEmpty()
     val favItems = userProfile?.favoriteItemKeys.orEmpty()
-    val allStoresList = (storesState as? UiState.Success)?.data.orEmpty()
-    val allItemsList = (allItemsState as? UiState.Success)?.data.orEmpty()
-    val allProvidersList = (providersState as? UiState.Success)?.data.orEmpty()
+    val allStoresList = remember(storesState) { (storesState as? UiState.Success)?.data.orEmpty().filter { it.open } }
     val storeMap = remember(allStoresList) { allStoresList.associateBy { it.id } }
+    val allItemsList = remember(allItemsState, storeMap) {
+        (allItemsState as? UiState.Success)?.data.orEmpty().filter { it.storeId in storeMap }
+    }
+    val allProvidersList = (providersState as? UiState.Success)?.data.orEmpty()
     val cartQtyByItemId = remember(cart.items) {
         cart.items.groupBy { it.itemId }.mapValues { (_, list) -> list.sumOf { it.quantity } }
     }
@@ -266,7 +316,10 @@ fun SearchScreen(
                                 }
                                 BasicTextField(
                                     value = query,
-                                    onValueChange = { query = it },
+                                    onValueChange = {
+                                        query = it
+                                        if (voiceAlternatives.isNotEmpty()) voiceAlternatives = emptyList()
+                                    },
                                     singleLine = true,
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                                         color = accent.textPrimary,
@@ -288,13 +341,37 @@ fun SearchScreen(
                                 exit = fadeOut(tween(120)) + scaleOut(tween(120))
                             ) {
                                 IconButton(
-                                    onClick = { query = "" },
-                                    modifier = Modifier.size(48.dp)
+                                    onClick = {
+                                        query = ""
+                                        voiceAlternatives = emptyList()
+                                    },
+                                    modifier = Modifier.size(36.dp)
                                 ) {
                                     Surface(shape = CircleShape, color = accent.surfaceSoft, modifier = Modifier.size(24.dp)) {
                                         Box(contentAlignment = Alignment.Center) {
                                             Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = accent.textMuted, modifier = Modifier.size(14.dp))
                                         }
+                                    }
+                                }
+                            }
+                            IconButton(
+                                onClick = launchGoogleMic,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("search_mic_button")
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = accent.tint,
+                                    modifier = Modifier.size(30.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Mic,
+                                            contentDescription = "Voice search",
+                                            tint = accent.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                             }
@@ -397,63 +474,89 @@ fun SearchScreen(
                     "ERROR" -> ErrorStateView((storesState as UiState.Error).message, onRetry)
                     else -> {
                         val q = query.trim().lowercase()
-                        val filteredStores = remember(allStoresList, q, verticalFilter, vegOnly, highRated, under300, fastDelivery, sortBy) {
-                            val raw = allStoresList.filter { s ->
+                        val scoredStores = remember(allStoresList, q, verticalFilter, vegOnly, highRated, under300, fastDelivery, sortBy) {
+                            val raw = allStoresList.mapNotNull { s ->
                                 val matchesVertical = verticalFilter == "ALL" || s.vertical.equals(verticalFilter, ignoreCase = true)
-                                val matchesQ = q.isEmpty() ||
-                                    s.name.lowercase().contains(q) ||
-                                    s.cuisineOrCategory.lowercase().contains(q) ||
-                                    s.tagline.orEmpty().lowercase().contains(q) ||
-                                    s.vertical.lowercase().contains(q)
                                 val matchesVeg = !vegOnly || s.vegOnly
                                 val matchesRating = !highRated || s.rating >= 4.0
                                 val matchesPrice = !under300 || s.costForTwo <= 300L
                                 val matchesTime = !fastDelivery || s.etaMinutes <= 25L
-                                matchesVertical && matchesQ && matchesVeg && matchesRating && matchesPrice && matchesTime
+                                if (!matchesVertical || !matchesVeg || !matchesRating || !matchesPrice || !matchesTime) return@mapNotNull null
+                                val rel = if (q.isEmpty()) 1.0 else FuzzySearchMatcher.score(
+                                    q,
+                                    s.name,
+                                    "${s.cuisineOrCategory} ${s.tagline.orEmpty()} ${s.vertical}"
+                                )
+                                if (rel <= 0.0) null else s to rel
                             }
                             when (sortBy) {
-                                SearchSort.RATING -> raw.sortedByDescending { it.rating }
-                                SearchSort.ETA -> raw.sortedBy { it.etaMinutes }
-                                SearchSort.PRICE -> raw.sortedBy { it.costForTwo }
-                                SearchSort.RELEVANCE -> raw
-                            }
+                                SearchSort.RATING -> raw.sortedByDescending { it.first.rating }
+                                SearchSort.ETA -> raw.sortedBy { it.first.etaMinutes }
+                                SearchSort.PRICE -> raw.sortedBy { it.first.costForTwo }
+                                SearchSort.RELEVANCE -> raw.sortedByDescending { it.second }
+                            }.map { it.first }
                         }
+                        val filteredStores = scoredStores
 
                         val matchedItems = remember(allItemsList, storeMap, q, verticalFilter, vegOnly, highRated, under300, fastDelivery, sortBy) {
-                            val raw = allItemsList.filter { item ->
+                            val raw = allItemsList.mapNotNull { item ->
                                 val store = storeMap[item.storeId]
                                 val matchesVertical = verticalFilter == "ALL" || item.vertical.equals(verticalFilter, ignoreCase = true)
-                                val matchesQ = if (q.isEmpty()) item.recommended else (
-                                    item.name.lowercase().contains(q) ||
-                                        item.category.lowercase().contains(q) ||
-                                        item.description.orEmpty().lowercase().contains(q) ||
-                                        store?.name?.lowercase()?.contains(q) == true
-                                    )
                                 val matchesVeg = !vegOnly || item.veg
                                 val matchesRating = !highRated || item.rating >= 4.0
                                 val matchesPrice = !under300 || item.price <= 300L
                                 val matchesTime = !fastDelivery || (store?.etaMinutes ?: 30L) <= 25L
-                                matchesVertical && matchesQ && matchesVeg && matchesRating && matchesPrice && matchesTime
+                                if (!matchesVertical || !matchesVeg || !matchesRating || !matchesPrice || !matchesTime) return@mapNotNull null
+                                val rel = if (q.isEmpty()) {
+                                    if (item.recommended) 1.0 else 0.0
+                                } else {
+                                    FuzzySearchMatcher.score(
+                                        q,
+                                        item.name,
+                                        "${item.category} ${item.description.orEmpty()} ${store?.name.orEmpty()}"
+                                    )
+                                }
+                                if (rel <= 0.0) null else item to rel
                             }
                             when (sortBy) {
-                                SearchSort.RATING -> raw.sortedByDescending { it.rating }
-                                SearchSort.PRICE -> raw.sortedBy { it.price }
-                                SearchSort.ETA -> raw.sortedBy { storeMap[it.storeId]?.etaMinutes ?: 99L }
-                                SearchSort.RELEVANCE -> raw
-                            }.take(16)
+                                SearchSort.RATING -> raw.sortedByDescending { it.first.rating }
+                                SearchSort.PRICE -> raw.sortedBy { it.first.price }
+                                SearchSort.ETA -> raw.sortedBy { storeMap[it.first.storeId]?.etaMinutes ?: 99L }
+                                SearchSort.RELEVANCE -> raw.sortedByDescending { it.second }
+                            }.map { it.first }.take(20)
                         }
 
                         val matchedProviders = remember(allProvidersList, q, verticalFilter, vegOnly, highRated, under300, fastDelivery) {
                             if (vegOnly || (verticalFilter != "ALL" && verticalFilter != "SERVICES")) emptyList()
-                            else allProvidersList.filter { p ->
-                                val matchesQ = q.isEmpty() ||
-                                    p.name.lowercase().contains(q) ||
-                                    p.serviceTypeLabel.lowercase().contains(q) ||
-                                    p.skills.any { it.lowercase().contains(q) }
+                            else allProvidersList.mapNotNull { p ->
                                 val matchesRating = !highRated || p.rating >= 4.0
                                 val matchesPrice = !under300 || p.priceStart <= 300L
                                 val matchesTime = !fastDelivery || p.etaMinutes <= 40L
-                                matchesQ && matchesRating && matchesPrice && matchesTime
+                                if (!matchesRating || !matchesPrice || !matchesTime) return@mapNotNull null
+                                val rel = if (q.isEmpty()) 1.0 else FuzzySearchMatcher.score(
+                                    q,
+                                    p.name,
+                                    "${p.serviceTypeLabel} ${p.skills.joinToString(" ")}"
+                                )
+                                if (rel <= 0.0) null else p to rel
+                            }.sortedByDescending { it.second }.map { it.first }
+                        }
+
+                        val didYouMeanTerm = remember(q, allItemsList, allStoresList, allProvidersList) {
+                            if (q.length < 3) null
+                            else {
+                                val exactAny = allItemsList.any { it.name.contains(q, ignoreCase = true) } ||
+                                    allStoresList.any { it.name.contains(q, ignoreCase = true) }
+                                if (exactAny) null
+                                else {
+                                    val vocab = (
+                                        allItemsList.map { it.name } +
+                                            allItemsList.map { it.category } +
+                                            allStoresList.map { it.name } +
+                                            allProvidersList.map { it.serviceTypeLabel }
+                                        ).filter { it.isNotBlank() }.distinct()
+                                    FuzzySearchMatcher.didYouMean(q, vocab)
+                                }
                             }
                         }
 
@@ -487,12 +590,6 @@ fun SearchScreen(
                             contentPadding = PaddingValues(top = 10.dp, bottom = 108.dp)
                         ) {
                             if (phase == "DISCOVER") {
-                                item(key = "search_discovery_hero", contentType = "search_hero") {
-                                    SearchDiscoveryHero(
-                                        onFocusSearch = { focusRequester.requestFocus() },
-                                        modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 6.dp)
-                                    )
-                                }
                                 if (recentSearches.isNotEmpty()) {
                                     item(key = "recent_searches", contentType = "recent") {
                                         Row(
@@ -536,6 +633,44 @@ fun SearchScreen(
                                             }
                                         }
                                         Spacer(Modifier.height(18.dp))
+                                    }
+                                }
+
+                                val serverPopular = searchSuggestions?.popularSearches.orEmpty()
+                                if (serverPopular.isNotEmpty()) {
+                                    item(key = "server_popular_searches", contentType = "popular_chips") {
+                                        Column(modifier = Modifier.padding(bottom = 14.dp)) {
+                                            val title = searchSuggestions?.mealPeriodLabel?.takeIf { it.isNotBlank() } ?: "Trending Near You"
+                                            Text(
+                                                text = title,
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = accent.textPrimary,
+                                                modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 6.dp)
+                                            )
+                                            LazyRow(
+                                                contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                items(serverPopular, key = { "pop_kw_$it" }) { term ->
+                                                    Surface(
+                                                        onClick = {
+                                                            query = term
+                                                            onSaveRecent(term)
+                                                        },
+                                                        shape = RoundedCornerShape(QuickiRadius.pill),
+                                                        color = accent.tint,
+                                                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.22f))
+                                                    ) {
+                                                        Text(
+                                                            text = term,
+                                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                            color = accent.dark,
+                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -609,6 +744,72 @@ fun SearchScreen(
                                 }
                             }
 
+                            if (phase == "RESULTS" && (voiceAlternatives.isNotEmpty() || didYouMeanTerm != null)) {
+                                item(key = "smart_search_hints", contentType = "hints") {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        didYouMeanTerm?.let { suggestion ->
+                                            Surface(
+                                                onClick = {
+                                                    query = suggestion
+                                                    voiceAlternatives = emptyList()
+                                                    onSaveRecent(suggestion)
+                                                },
+                                                shape = RoundedCornerShape(QuickiRadius.pill),
+                                                color = accent.tint,
+                                                border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.25f)),
+                                                modifier = Modifier.testTag("search_did_you_mean")
+                                            ) {
+                                                Text(
+                                                    text = "Did you mean: $suggestion?",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                    color = accent.primary,
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                        if (voiceAlternatives.isNotEmpty()) {
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                items(voiceAlternatives, key = { "voice_alt_$it" }) { alt ->
+                                                    Surface(
+                                                        onClick = {
+                                                            query = alt
+                                                            voiceAlternatives = emptyList()
+                                                            onSaveRecent(alt)
+                                                        },
+                                                        shape = RoundedCornerShape(QuickiRadius.pill),
+                                                        color = Color.White,
+                                                        border = BorderStroke(1.dp, accent.divider)
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.Mic,
+                                                                contentDescription = null,
+                                                                tint = accent.primary,
+                                                                modifier = Modifier.size(13.dp)
+                                                            )
+                                                            Text(
+                                                                text = alt,
+                                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                                                                color = accent.textPrimary
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             if (filteredStores.isEmpty() && matchedItems.isEmpty() && matchedProviders.isEmpty()) {
                                 item(key = "search_empty", contentType = "empty") {
                                     EmptyStateView(
@@ -651,7 +852,7 @@ fun SearchScreen(
                                             inStock = item.stock > 0L,
                                             onAdd = {
                                                 if (store != null) {
-                                                    if (item.addOns.isNotEmpty()) detailPair = store to item
+                                                    if (item.variants.size > 1 || item.addOns.isNotEmpty()) detailPair = store to item
                                                     else onAddItem(store, item, emptyList(), 1)
                                                 }
                                             },
@@ -837,6 +1038,12 @@ fun SearchScreen(
             onAddToCart = { addOns, qty ->
                 onAddItem(store, item, addOns, qty)
                 detailPair = null
+            },
+            onAddVariantToCart = onAddItemWithVariant?.let { cb ->
+                { variant, addOns, qty ->
+                    cb(store, item, addOns, qty, variant)
+                    detailPair = null
+                }
             },
             storeOpen = store.open
         )

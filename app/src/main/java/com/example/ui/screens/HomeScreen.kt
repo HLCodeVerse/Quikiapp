@@ -105,6 +105,7 @@ import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
 import com.example.data.model.ServicePackage
+import com.example.data.remote.HomeHeaderDto
 import com.example.ui.components.LocationPickerSheet
 import com.example.ui.components.OfferPill
 import com.example.ui.components.PrimaryButton
@@ -168,7 +169,8 @@ fun HomeScreen(
     onOpenBanner: ((Banner) -> Unit)? = null,
     onAddItemWithVariant: ((Store, StoreItem, List<ItemAddOn>, Int, ItemVariant?) -> Unit)? = null,
     serviceabilityWarning: String? = null,
-    pausedVerticals: List<String> = emptyList()
+    pausedVerticals: List<String> = emptyList(),
+    homeHeader: HomeHeaderDto? = null
 ) {
     val accent = LocalQuickiAccent.current
     val favStores = userProfile?.favoriteStoreIds.orEmpty()
@@ -249,7 +251,8 @@ fun HomeScreen(
             pureVegOnly = pureVegOnly,
             fastestGroceryEta = fastestGroceryEta,
             bannersState = bannersState,
-            collapseOffsetPx = collapseOffsetPx,
+            homeHeader = homeHeader,
+            collapseOffsetPx = { collapseOffsetPx },
             topCollapsibleHeightPx = topCollapsibleHeightPx,
             bannerCollapsibleHeightPx = bannerCollapsibleHeightPx,
             onTopCollapsibleMeasured = { topCollapsibleHeightPx = it },

@@ -129,8 +129,10 @@ import com.example.ui.screens.CatalogModeScreen
 import com.example.ui.screens.CheckoutScreen
 import com.example.ui.screens.DealsAndOffersScreen
 import com.example.ui.screens.FavouritesScreen
+import com.example.ui.screens.ItemDetailAndAddOnSheet
 import com.example.ui.screens.GroceryStoreScreen
 import com.example.ui.screens.HelpAndSupportScreen
+import com.example.ui.screens.LiveSupportChatScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.InfoPageScreen
 import com.example.ui.screens.MobileOtpSignInScreen
@@ -190,7 +192,8 @@ private object Routes {
     const val NOTIFICATIONS = "notifications"
     const val REWARDS = "rewards"
     const val WALLET = "wallet"
-    const val HELP = "help"
+    const val HELP = "help?liveChat={liveChat}"
+    const val LIVE_CHAT = "support_chat/{ticketId}"
     const val PRIVACY = "privacy"
 }
 
@@ -408,7 +411,12 @@ private fun AuthenticatedQuickiApp(
     val referralsSummaryState by vm.referralsSummaryState.collectAsStateWithLifecycle()
     val activeQuoteState by vm.activeQuoteState.collectAsStateWithLifecycle()
     val quoteLoading by vm.quoteLoading.collectAsStateWithLifecycle()
+    val quoteError by vm.quoteError.collectAsStateWithLifecycle()
+    val homeHeadersState by vm.homeHeadersState.collectAsStateWithLifecycle()
     val selectedOrderInvoice by vm.selectedOrderInvoice.collectAsStateWithLifecycle()
+    val selectedBookingInvoice by vm.selectedBookingInvoice.collectAsStateWithLifecycle()
+    val storeSuggestions by vm.storeSuggestions.collectAsStateWithLifecycle()
+    val searchSuggestions by vm.searchSuggestions.collectAsStateWithLifecycle()
     val selectedOrderContacts by vm.selectedOrderContacts.collectAsStateWithLifecycle()
     val bookingWarrantyClaims by vm.bookingWarrantyClaims.collectAsStateWithLifecycle()
     val ticketsState by vm.ticketsState.collectAsStateWithLifecycle()
@@ -631,43 +639,56 @@ private fun AuthenticatedQuickiApp(
     }
     LaunchedEffect(vm) {
         RazorpayCoordinator.results.collect { res ->
-            val pending = pendingRazorpay ?: return@collect
+            val pending = pendingRazorpay
             pendingRazorpay = null
             if (res.success && !res.paymentId.isNullOrBlank()) {
-                vm.verifyRazorpayPayment(
-                    pending = pending.pendingPayment,
-                    razorpayPaymentId = res.paymentId,
-                    razorpayOrderId = res.orderId,
-                    razorpaySignature = res.signature,
-                    onVerified = {
-                        when (pending) {
-                            is PendingRazorpayAction.OrderAction -> {
-                                vm.clearCart()
-                                navController.navigate("order_success/${pending.pendingPayment.referenceId}") {
-                                    popUpTo(Routes.HOME) { inclusive = false }
+                if (pending != null) {
+                    vm.verifyRazorpayPayment(
+                        pending = pending.pendingPayment,
+                        razorpayPaymentId = res.paymentId,
+                        razorpayOrderId = res.orderId,
+                        razorpaySignature = res.signature,
+                        onVerified = {
+                            when (pending) {
+                                is PendingRazorpayAction.OrderAction -> {
+                                    vm.clearCart()
+                                    navController.navigate("order_success/${pending.pendingPayment.referenceId}") {
+                                        popUpTo(Routes.HOME) { inclusive = false }
+                                    }
+                                }
+                                is PendingRazorpayAction.BookingAction -> {
+                                    navController.navigate("booking_success/${pending.pendingPayment.referenceId}") {
+                                        popUpTo(Routes.HOME) { inclusive = false }
+                                    }
+                                }
+                                is PendingRazorpayAction.WalletTopUpAction -> {
+                                    vm.refreshWalletAndAccount()
+                                    vm.emitMessage("₹${pending.amountRupees} added to Quiki Wallet!")
                                 }
                             }
-                            is PendingRazorpayAction.BookingAction -> {
-                                navController.navigate("booking_success/${pending.pendingPayment.referenceId}") {
-                                    popUpTo(Routes.HOME) { inclusive = false }
-                                }
-                            }
-                            is PendingRazorpayAction.WalletTopUpAction -> {
-                                vm.emitMessage("₹${pending.amountRupees} added to Quiki Wallet!")
-                            }
+                        },
+                        onFailed = { /* Error toast already emitted; pending recovery state stays intact for auto-sync. */ }
+                    )
+                } else {
+                    vm.verifyOrRecoverSavedPendingPayment(
+                        razorpayPaymentId = res.paymentId,
+                        razorpayOrderId = res.orderId,
+                        razorpaySignature = res.signature,
+                        onRecovered = {
+                            vm.refreshWalletAndAccount()
                         }
-                    },
-                    onFailed = { /* Error toast already emitted; cart and pending recovery state stay intact. */ }
-                )
+                    )
+                }
             } else {
-                vm.clearPendingOnlinePayment()
-                vm.emitMessage(res.errorMessage ?: "Payment cancelled.")
+                vm.emitMessage(res.errorMessage ?: "Checking payment status...")
+                vm.reconcilePendingPayment()
             }
         }
     }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val storesList = (storesState as? UiState.Success)?.data.orEmpty()
+    var suggestionDetailPair by remember { mutableStateOf<Pair<com.example.data.model.Store, com.example.data.model.StoreItem>?>(null) }
 
     LaunchedEffect(addressesState, locationConfirmed, currentRoute) {
         val settled = addressesState is UiState.Success || addressesState is UiState.Error
@@ -841,6 +862,7 @@ private fun AuthenticatedQuickiApp(
                                 userProfile = profile,
                                 unreadNotifications = unreadNotifs,
                                 bannersState = bannersState,
+                                homeHeader = homeHeadersState[activeVertical],
                                 couponsState = couponsState,
                                 storesState = storesState,
                                 allItemsState = allItemsState,
@@ -967,7 +989,9 @@ private fun AuthenticatedQuickiApp(
 
                     composable(Routes.SEARCH) {
                         Box(modifier = Modifier.fillMaxSize()) {
+                            LaunchedEffect(Unit) { vm.loadSearchSuggestions() }
                             SearchScreen(
+                                searchSuggestions = searchSuggestions,
                                 storesState = storesState,
                                 allItemsState = allItemsState,
                                 providersState = providersState,
@@ -985,6 +1009,7 @@ private fun AuthenticatedQuickiApp(
                                     navController.navigate("provider/${provider.id}")
                                 },
                                 onAddItem = { store, item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
+                                onAddItemWithVariant = { store, item, addOns, qty, variant -> vm.addToCart(store, item, addOns, qty, variant) },
                                 onDecrementItem = { vm.decrementItemById(it) },
                                 onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                                 onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
@@ -1067,7 +1092,8 @@ private fun AuthenticatedQuickiApp(
                             onOpenRewards = { navController.navigate(Routes.REWARDS) { launchSingleTop = true } },
                             onOpenDeals = { navController.navigate(Routes.DEALS) { launchSingleTop = true } },
                             onOpenNotifications = { navController.navigate(Routes.NOTIFICATIONS) { launchSingleTop = true } },
-                            onOpenHelp = { navController.navigate(Routes.HELP) { launchSingleTop = true } },
+                            onOpenHelp = { navController.navigate("help?liveChat=false") { launchSingleTop = true } },
+                            onOpenLiveChat = { navController.navigate("help?liveChat=true") { launchSingleTop = true } },
                             onOpenPrivacy = { navController.navigate(Routes.PRIVACY) { launchSingleTop = true } },
                             onOpenUpdate = {
                                 if (hasUpdate) {
@@ -1132,6 +1158,7 @@ private fun AuthenticatedQuickiApp(
                             },
                             onOpenCart = { navController.navigate(Routes.CART) },
                             onAddItem = { store, item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
+                            onAddItemWithVariant = { store, item, addOns, qty, variant -> vm.addToCart(store, item, addOns, qty, variant) },
                             onDecrementItem = { vm.decrementItemById(it) },
                             onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                             onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
@@ -1164,6 +1191,7 @@ private fun AuthenticatedQuickiApp(
                             },
                             onOpenCart = { navController.navigate(Routes.CART) },
                             onAddItem = { store, item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
+                            onAddItemWithVariant = { store, item, addOns, qty, variant -> vm.addToCart(store, item, addOns, qty, variant) },
                             onDecrementItem = { vm.decrementItemById(it) },
                             onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
                             onRetry = { vm.refreshCatalog(force = true) }
@@ -1194,6 +1222,7 @@ private fun AuthenticatedQuickiApp(
                             },
                             onOpenCart = { navController.navigate(Routes.CART) },
                             onAddItem = { store, item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
+                            onAddItemWithVariant = { store, item, addOns, qty, variant -> vm.addToCart(store, item, addOns, qty, variant) },
                             onDecrementItem = { vm.decrementItemById(it) },
                             onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                             onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
@@ -1248,6 +1277,7 @@ private fun AuthenticatedQuickiApp(
                                     onBack = { navController.popBackStack() },
                                     onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
                                     onAddItem = { item, qty -> vm.addToCart(store, item, emptyList(), qty) },
+                                    onAddItemWithVariant = { item, addOns, qty, variant -> vm.addToCart(store, item, addOns, qty, variant) },
                                     onDecrementItem = { vm.decrementItemById(it) },
                                     onOpenCart = { navController.navigate(Routes.CART) },
                                     onRetry = { vm.loadStoreItems(storeId) }
@@ -1263,6 +1293,7 @@ private fun AuthenticatedQuickiApp(
                                     onToggleFavoriteStore = { vm.toggleFavoriteStore(store.id) },
                                     onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
                                     onAddItem = { item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
+                                    onAddItemWithVariant = { item, addOns, qty, variant -> vm.addToCart(store, item, addOns, qty, variant) },
                                     onDecrementItem = { vm.decrementItemById(it) },
                                     onOpenCart = { navController.navigate(Routes.CART) },
                                     onRetry = {
@@ -1303,7 +1334,20 @@ private fun AuthenticatedQuickiApp(
                     }
 
                     composable(Routes.CART) {
+                        val cartStoreId = cart.storeId
+                        val cartExcludeIds = remember(cart.items) { cart.items.map { it.itemId } }
+                        val cartStore = (storesState as? UiState.Success)?.data?.firstOrNull { it.id == cartStoreId }
+                        LaunchedEffect(cartStoreId, cartExcludeIds) {
+                            vm.loadStoreSuggestions(cartStoreId, cartExcludeIds)
+                        }
                         CartScreen(
+                            suggestions = storeSuggestions,
+                            onAddSuggestion = if (cartStore != null) {
+                                { sug ->
+                                    if (sug.variants.size > 1 || sug.addOns.isNotEmpty()) suggestionDetailPair = cartStore to sug
+                                    else vm.addToCart(cartStore, sug, emptyList(), 1)
+                                }
+                            } else null,
                             cart = cart,
                             config = config,
                             couponsState = couponsState,
@@ -1340,6 +1384,16 @@ private fun AuthenticatedQuickiApp(
                     }
 
                     composable(Routes.CHECKOUT) {
+                        val chkStoreId = cart.storeId
+                        val chkExcludeIds = cart.items.map { it.itemId }.distinct()
+                        val chkStore = storesList.firstOrNull { it.id == chkStoreId }
+                        LaunchedEffect(Unit) {
+                            vm.refreshWalletAndAccount()
+                            vm.reconcilePendingPayment()
+                        }
+                        LaunchedEffect(chkStoreId, chkExcludeIds) {
+                            vm.loadStoreSuggestions(chkStoreId, chkExcludeIds)
+                        }
                         val openCheckoutLocationSheet: (Address?) -> Unit = { target ->
                             locationSheetError = null
                             locationSheetConfig = ActiveLocationSheetConfig(
@@ -1401,12 +1455,20 @@ private fun AuthenticatedQuickiApp(
                             onPlaceOrder = { addr, payment -> handlePlaceOrderWithCategory(addr, payment, 0, null) },
                             serverQuote = activeQuoteState,
                             quoteLoading = quoteLoading,
+                            quoteError = quoteError,
                             onRefreshQuote = { addr, tip -> vm.fetchOrderQuote(addr, tip) },
                             onPlaceOrderWithTip = { addr, payment, tip -> handlePlaceOrderWithCategory(addr, payment, tip, null) },
                             onEditAddressWithMap = openCheckoutLocationSheet,
                             onIncrementItem = { vm.incrementCartItem(it) },
                             onDecrementItem = { vm.decrementCartItem(it) },
-                            onPlaceOrderWithOnlineCategory = handlePlaceOrderWithCategory
+                            onPlaceOrderWithOnlineCategory = handlePlaceOrderWithCategory,
+                            suggestions = storeSuggestions,
+                            onAddSuggestion = if (chkStore != null) {
+                                { sug ->
+                                    if (sug.variants.size > 1 || sug.addOns.isNotEmpty()) suggestionDetailPair = chkStore to sug
+                                    else vm.addToCart(chkStore, sug, emptyList(), 1)
+                                }
+                            } else null
                         )
                     }
 
@@ -1515,9 +1577,24 @@ private fun AuthenticatedQuickiApp(
                             demoMode = config.demoMode,
                             nowMs = nowMs,
                             onBack = { navController.popBackStack() },
-                            onCancelOrder = { vm.cancelOrder(it) },
+                            onShareOrder = { ord ->
+                                vm.createOrderShareLink(ord.id) { link ->
+                                    val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(android.content.Intent.EXTRA_SUBJECT, "Track my Quiki order")
+                                        putExtra(android.content.Intent.EXTRA_TEXT, "Track my Quiki order live: ${link.shareUrl}")
+                                    }
+                                    runCatching {
+                                        context.startActivity(android.content.Intent.createChooser(shareIntent, "Share live tracking"))
+                                    }
+                                }
+                            },
+                            onOpenSupport = { navController.navigate(Routes.HELP) { launchSingleTop = true } },
                             onRateOrder = {
                                 navController.navigate("review/ORDER/${it.id}/${it.storeId}/${Uri.encode(it.storeName)}")
+                            },
+                            onRateProduct = { ord, line ->
+                                navController.navigate("review/ITEM/${ord.id}/${line.itemId}/${Uri.encode(line.name)}")
                             },
                             onReorder = {
                                 vm.reorderFromOrder(it) { navController.navigate(Routes.CART) }
@@ -1558,6 +1635,11 @@ private fun AuthenticatedQuickiApp(
                                 navController.navigate("review/BOOKING/${it.id}/${it.providerId}/${Uri.encode(it.providerName)}")
                             },
                             warrantyClaims = bookingWarrantyClaims[bookingId].orEmpty(),
+                            liveSlots = if (vm.isApiMode) vm.liveSlotLabels.collectAsStateWithLifecycle().value else null,
+                            loadingSlots = loadingSlots,
+                            onRescheduleDateChanged = if (vm.isApiMode && booking != null) {
+                                { date -> vm.loadLiveSlots(booking.providerId, booking.packageId, date) }
+                            } else null,
                             onReschedule = { bid, dateKey, slotLabel, onSuccess ->
                                 vm.rescheduleBooking(bid, dateKey, slotLabel, onSuccess)
                             },
@@ -1567,7 +1649,10 @@ private fun AuthenticatedQuickiApp(
                             onLoadWarrantyClaims = { bid -> vm.loadWarrantyClaims(bid) },
                             onSubmitWarrantyClaim = { bid, reason, desc, onSuccess ->
                                 vm.submitWarrantyClaim(bid, reason, desc, onSuccess)
-                            }
+                            },
+                            invoice = selectedBookingInvoice,
+                            onLoadInvoice = { bid -> vm.loadBookingInvoice(bid) },
+                            onClearInvoice = { vm.clearBookingInvoice() }
                         )
                     }
 
@@ -1586,7 +1671,11 @@ private fun AuthenticatedQuickiApp(
                         val targetName = Uri.decode(backStack.arguments?.getString("targetName").orEmpty())
                         ReviewScreen(
                             targetName = targetName,
-                            targetTypeLabel = if (targetType == "BOOKING") "Service Review" else "Order Review",
+                            targetTypeLabel = when (targetType.uppercase()) {
+                                "BOOKING" -> "Service Review"
+                                "ITEM", "PRODUCT" -> "Product Review"
+                                else -> "Order Review"
+                            },
                             onBack = { navController.popBackStack() },
                             onSubmit = { rating, comment ->
                                 vm.submitReview(targetId, targetName, targetType, sourceId, rating, comment) {
@@ -1640,7 +1729,7 @@ private fun AuthenticatedQuickiApp(
                         val pkgId = backStack.arguments?.getString("pkgId")
                         val provider = (providersState as? UiState.Success)?.data?.find { it.id == providerId }
                         LaunchedEffect(providerId) {
-                            if (providerId.isNotBlank()) vm.loadReviewsForTarget(providerId)
+                            if (providerId.isNotBlank()) vm.loadReviewsForTarget(providerId, "provider")
                         }
                         if (provider != null) {
                             ProviderDetailAndBookingScreen(
@@ -1649,13 +1738,17 @@ private fun AuthenticatedQuickiApp(
                                 addressText = profile?.defaultAddressText.orEmpty(),
                                 lockedSlots = lockedSlots,
                                 loadingSlots = loadingSlots,
+                                liveSlots = if (vm.isApiMode) vm.liveSlotLabels.collectAsStateWithLifecycle().value else null,
                                 reviewsState = targetReviews,
                                 isCreatingBooking = isCreatingBooking,
                                 initialPackageId = pkgId,
                                 servicePackages = servicePackages,
                                 onBack = { navController.popBackStack() },
                                 onAddAddress = { navController.navigate(Routes.ADDRESSES) },
-                                onDateChanged = { dateKey -> vm.loadLockedSlots(provider.id, dateKey, pkgId) },
+                                onDateChanged = { dateKey, packageId ->
+                                    if (vm.isApiMode) vm.loadLiveSlots(provider.id, packageId, dateKey)
+                                    else vm.loadLockedSlots(provider.id, dateKey, packageId)
+                                },
                                 onBookSlot = { dateKey, dateLabel, slot, notes, payment, overridePrice, packageId ->
                                     val serviceAddr = profile?.defaultAddressText.orEmpty()
                                     if (payment == PaymentMethod.RAZORPAY) {
@@ -1731,6 +1824,7 @@ private fun AuthenticatedQuickiApp(
                             },
                             onOpenCart = { navController.navigate(Routes.CART) },
                             onAddItem = { store, item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
+                            onAddItemWithVariant = { store, item, addOns, qty, variant -> vm.addToCart(store, item, addOns, qty, variant) },
                             onDecrementItem = { vm.decrementItemById(it) },
                             onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                             onToggleFavoriteItem = { vm.toggleFavoriteItem(it) }
@@ -1772,11 +1866,15 @@ private fun AuthenticatedQuickiApp(
                             onBack = { navController.popBackStack() },
                             onMarkRead = { vm.markNotificationRead(it) },
                             onRetry = { vm.refreshCatalog(force = true) },
-                            onMarkAllRead = { vm.markAllNotificationsRead() }
+                            onMarkAllRead = { vm.markAllNotificationsRead() },
+                            onDeleteNotification = { vm.deleteNotification(it) }
                         )
                     }
 
                     composable(Routes.REWARDS) {
+                        LaunchedEffect(Unit) {
+                            vm.refreshWalletAndAccount()
+                        }
                         RewardsAndReferralScreen(
                             profile = profile,
                             transactionsState = coinTransactionsState,
@@ -1791,6 +1889,10 @@ private fun AuthenticatedQuickiApp(
                     }
 
                     composable(Routes.WALLET) {
+                        LaunchedEffect(Unit) {
+                            vm.refreshWalletAndAccount()
+                            vm.reconcilePendingPayment()
+                        }
                         WalletScreen(
                             profile = profile,
                             transactionsState = walletTransactionsState,
@@ -1805,6 +1907,7 @@ private fun AuthenticatedQuickiApp(
                                         vm.prepareWalletTopupRazorpay(amount) { pending ->
                                             pendingRazorpay = PendingRazorpayAction.WalletTopUpAction(pending, amount)
                                             val amountRupees = (pending.paymentCreate.amountPaise / 100L).toInt().coerceAtLeast(1)
+                                            onDone()
                                             RazorpayCoordinator.startCheckout(
                                                 activity = activity,
                                                 amountRupees = amountRupees,
@@ -1816,7 +1919,6 @@ private fun AuthenticatedQuickiApp(
                                                 razorpayOrderId = pending.paymentCreate.razorpayOrderId,
                                                 amountPaiseOverride = pending.paymentCreate.amountPaise
                                             )
-                                            onDone()
                                         }
                                     }
                                 } else {
@@ -1830,7 +1932,11 @@ private fun AuthenticatedQuickiApp(
                         )
                     }
 
-                    composable(Routes.HELP) {
+                    composable(
+                        route = Routes.HELP,
+                        arguments = listOf(navArgument("liveChat") { type = NavType.BoolType; defaultValue = false })
+                    ) { backStack ->
+                        val autoLiveChat = backStack.arguments?.getBoolean("liveChat") == true
                         HelpAndSupportScreen(
                             config = config,
                             tickets = ticketsState,
@@ -1844,11 +1950,37 @@ private fun AuthenticatedQuickiApp(
                             onCreateTicket = { cat, subject, desc, oid, bid, onCreated ->
                                 vm.createSupportTicket(cat, subject, desc, oid, bid) { onCreated() }
                             },
-                            onOpenTicket = { vm.loadTicketDetail(it) },
+                            onOpenTicket = { tid ->
+                                vm.loadTicketDetail(tid)
+                                navController.navigate("support_chat/$tid") { launchSingleTop = true }
+                            },
                             onCloseTicketSheet = { vm.clearSelectedTicket() },
                             onSendTicketMessage = { tid, msg, onSent -> vm.sendTicketMessage(tid, msg, onSent) },
                             onUpdateTicketStatus = { tid, st -> vm.updateTicketStatus(tid, st) },
-                            onRefreshRefund = { refundId -> vm.refreshRefundDetail(refundId) }
+                            onRefreshRefund = { refundId -> vm.refreshRefundDetail(refundId) },
+                            orders = (ordersState as? UiState.Success)?.data.orEmpty(),
+                            bookings = (bookingsState as? UiState.Success)?.data.orEmpty(),
+                            autoOpenLiveChat = autoLiveChat
+                        )
+                    }
+
+                    composable(
+                        route = Routes.LIVE_CHAT,
+                        arguments = listOf(navArgument("ticketId") { type = NavType.StringType })
+                    ) { backStack ->
+                        val tid = backStack.arguments?.getString("ticketId").orEmpty()
+                        LaunchedEffect(tid) {
+                            if (tid.isNotBlank()) vm.loadTicketDetail(tid)
+                        }
+                        LiveSupportChatScreen(
+                            ticket = selectedTicketDetail,
+                            onBack = {
+                                vm.clearSelectedTicket()
+                                navController.popBackStack()
+                            },
+                            onRefreshTicket = { vm.loadTicketDetail(it) },
+                            onSendMessage = { id, msg, onSent -> vm.sendTicketMessage(id, msg, onSent) },
+                            onToggleStatus = { id, st -> vm.updateTicketStatus(id, st) }
                         )
                     }
 
@@ -1983,6 +2115,24 @@ private fun AuthenticatedQuickiApp(
                 }
             )
         }
+        suggestionDetailPair?.let { (store, item) ->
+            ItemDetailAndAddOnSheet(
+                item = item,
+                isFav = item.favoriteKey in (profile?.favoriteItemKeys.orEmpty()),
+                onToggleFav = { vm.toggleFavoriteItem(item.favoriteKey) },
+                onDismiss = { suggestionDetailPair = null },
+                onAddToCart = { addOns, qty ->
+                    vm.addToCart(store, item, addOns, qty)
+                    suggestionDetailPair = null
+                },
+                onAddVariantToCart = { variant, addOns, qty ->
+                    vm.addToCart(store, item, addOns, qty, variant)
+                    suggestionDetailPair = null
+                },
+                storeOpen = store.open
+            )
+        }
+
         locationSheetConfig?.let { cfg ->
             val target = cfg.targetAddress
             LocationPickerSheet(

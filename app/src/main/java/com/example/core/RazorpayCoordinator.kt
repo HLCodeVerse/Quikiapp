@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 data class RazorpayPaymentResult(
     val success: Boolean,
@@ -19,6 +21,15 @@ data class RazorpayPaymentResult(
 object RazorpayCoordinator {
     private val _results = MutableSharedFlow<RazorpayPaymentResult>(extraBufferCapacity = 4)
     val results: SharedFlow<RazorpayPaymentResult> = _results.asSharedFlow()
+    private val checkoutActive = AtomicBoolean(false)
+    private val lastOpenAtMs = AtomicLong(0L)
+
+    fun markCheckoutReturnedIfStale() {
+        val elapsed = System.currentTimeMillis() - lastOpenAtMs.get()
+        if (checkoutActive.get() && elapsed > 3_500L) {
+            checkoutActive.set(false)
+        }
+    }
 
     fun isConfigured(): Boolean {
         val key = BuildConfig.RAZORPAY_KEY_ID.trim()
@@ -46,6 +57,8 @@ object RazorpayCoordinator {
                 put("order_id", razorpayOrderId)
             }
             put("theme", JSONObject().put("color", "#FF7A0F"))
+            put("send_sms_hash", true)
+            put("modal", JSONObject().put("confirm_close", false).put("animation", true))
             val prefill = JSONObject()
             if (customerName.isNotBlank()) prefill.put("name", customerName)
             if (customerEmail.isNotBlank()) prefill.put("email", customerEmail)
@@ -95,8 +108,15 @@ object RazorpayCoordinator {
             )
             return
         }
+        if (!checkoutActive.compareAndSet(false, true)) {
+            val elapsed = System.currentTimeMillis() - lastOpenAtMs.get()
+            if (elapsed < 4_000L) {
+                return
+            }
+            checkoutActive.set(true)
+        }
+        lastOpenAtMs.set(System.currentTimeMillis())
         try {
-            Checkout.preload(activity.applicationContext)
             val checkout = Checkout().apply {
                 setKeyID(keyId)
             }
@@ -112,6 +132,7 @@ object RazorpayCoordinator {
             )
             checkout.open(activity, options)
         } catch (t: Throwable) {
+            checkoutActive.set(false)
             _results.tryEmit(
                 RazorpayPaymentResult(
                     success = false,
@@ -126,10 +147,21 @@ object RazorpayCoordinator {
         orderId: String? = null,
         signature: String? = null
     ) {
+        checkoutActive.set(false)
+        val cleanId = paymentId?.takeIf { it.isNotBlank() }
+        if (cleanId == null) {
+            _results.tryEmit(
+                RazorpayPaymentResult(
+                    success = false,
+                    errorMessage = "Payment callback was incomplete. Checking status with server..."
+                )
+            )
+            return
+        }
         _results.tryEmit(
             RazorpayPaymentResult(
                 success = true,
-                paymentId = paymentId?.takeIf { it.isNotBlank() } ?: "pay_rzp_${System.currentTimeMillis()}",
+                paymentId = cleanId,
                 orderId = orderId?.takeIf { it.isNotBlank() },
                 signature = signature?.takeIf { it.isNotBlank() }
             )
@@ -137,6 +169,7 @@ object RazorpayCoordinator {
     }
 
     fun emitError(code: Int, description: String?) {
+        checkoutActive.set(false)
         val cleanMsg = when {
             description.isNullOrBlank() -> "Payment cancelled or failed (code $code)."
             description.trim().startsWith("{") -> {

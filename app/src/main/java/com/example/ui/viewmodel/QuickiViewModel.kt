@@ -24,7 +24,11 @@ import com.example.data.model.ItemVariant
 import com.example.data.model.NotificationPrefs
 import com.example.data.model.Order
 import com.example.data.model.OrderContactsDto
+import com.example.data.model.BookingInvoiceDto
 import com.example.data.model.OrderInvoiceDto
+import com.example.data.remote.HomeHeaderDto
+import com.example.data.remote.OrderShareLinkDto
+import com.example.data.remote.SearchSuggestionsDto
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PrivacyRequestDto
@@ -246,8 +250,25 @@ class QuickiViewModel(
     private val _quoteLoading = MutableStateFlow(false)
     val quoteLoading: StateFlow<Boolean> = _quoteLoading.asStateFlow()
 
+    private val _quoteError = MutableStateFlow<String?>(null)
+    val quoteError: StateFlow<String?> = _quoteError.asStateFlow()
+
+    val homeHeadersState: StateFlow<Map<Vertical, HomeHeaderDto>> =
+        repository.observeHomeHeaders()
+            .catch { emit(emptyMap()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyMap())
+
     private val _selectedOrderInvoice = MutableStateFlow<OrderInvoiceDto?>(null)
     val selectedOrderInvoice: StateFlow<OrderInvoiceDto?> = _selectedOrderInvoice.asStateFlow()
+
+    private val _selectedBookingInvoice = MutableStateFlow<BookingInvoiceDto?>(null)
+    val selectedBookingInvoice: StateFlow<BookingInvoiceDto?> = _selectedBookingInvoice.asStateFlow()
+
+    private val _storeSuggestions = MutableStateFlow<List<StoreItem>>(emptyList())
+    val storeSuggestions: StateFlow<List<StoreItem>> = _storeSuggestions.asStateFlow()
+
+    private val _searchSuggestions = MutableStateFlow<SearchSuggestionsDto?>(null)
+    val searchSuggestions: StateFlow<SearchSuggestionsDto?> = _searchSuggestions.asStateFlow()
 
     private val _selectedOrderContacts = MutableStateFlow<OrderContactsDto?>(null)
     val selectedOrderContacts: StateFlow<OrderContactsDto?> = _selectedOrderContacts.asStateFlow()
@@ -329,6 +350,9 @@ class QuickiViewModel(
     val lockedSlots: StateFlow<Set<String>> = _lockedSlots.asStateFlow()
     private val _loadingSlots = MutableStateFlow(false)
     val loadingSlots: StateFlow<Boolean> = _loadingSlots.asStateFlow()
+    private val _liveSlotLabels = MutableStateFlow<List<String>>(emptyList())
+    val liveSlotLabels: StateFlow<List<String>> = _liveSlotLabels.asStateFlow()
+    private var liveSlotsJob: kotlinx.coroutines.Job? = null
 
     // Cached items from all stores for Favorites & Search
     private val _storeItemsCache = MutableStateFlow<Map<String, List<StoreItem>>>(emptyMap())
@@ -491,7 +515,26 @@ class QuickiViewModel(
         }
     }
 
-    fun loadLockedSlots(providerId: String, dateKey: String, packageId: String? = null) {
+    fun loadLiveSlots(providerId: String, packageId: String?, dateKey: String) {
+        liveSlotsJob?.cancel()
+        _liveSlotLabels.value = emptyList()
+        if (packageId.isNullOrBlank()) {
+            _loadingSlots.value = false
+            return
+        }
+        liveSlotsJob = viewModelScope.launch {
+            _loadingSlots.value = true
+            try {
+                repository.fetchLiveSlots(providerId, packageId, dateKey)
+                    .onSuccess { slots -> _liveSlotLabels.value = slots.filter { it.available }.map { it.label }.distinct() }
+                    .onFailure { emitError(friendlyError(it, "Could not load available slots.")) }
+            } finally {
+                _loadingSlots.value = false
+            }
+        }
+    }
+
+        fun loadLockedSlots(providerId: String, dateKey: String, packageId: String? = null) {
         viewModelScope.launch {
             _loadingSlots.value = true
             repository.fetchLockedSlots(providerId, dateKey, packageId)
@@ -519,7 +562,32 @@ class QuickiViewModel(
     }
 
     fun clearRecentSearches() {
-        viewModelScope.launch { prefs.clearRecentSearches() }
+        viewModelScope.launch {
+            prefs.clearRecentSearches()
+            if (repository.isApiMode) {
+                repository.clearSearchHistory()
+            }
+            _searchSuggestions.value = _searchSuggestions.value?.copy(recentSearches = emptyList())
+        }
+    }
+
+    fun loadSearchSuggestions() {
+        if (!repository.isApiMode) return
+        viewModelScope.launch {
+            repository.getSearchSuggestions()
+                .onSuccess { _searchSuggestions.value = it }
+        }
+    }
+
+    fun loadStoreSuggestions(storeId: String?, excludeItemIds: List<String>) {
+        if (!repository.isApiMode || storeId.isNullOrBlank()) {
+            _storeSuggestions.value = emptyList()
+            return
+        }
+        viewModelScope.launch {
+            repository.getStoreSuggestions(storeId, excludeItemIds)
+                .onSuccess { _storeSuggestions.value = it }
+        }
     }
 
     // --- Cart (Single-store enforced) ---
@@ -541,11 +609,11 @@ class QuickiViewModel(
             return
         }
         val current = _cart.value
-        if (current.storeId != null && current.storeId != store.id && current.items.isNotEmpty()) {
-            _pendingCartAdd.value = PendingCartAdd(store, item, selectedAddOns, quantity, selectedVariant)
-            return
+        val replacingStore = current.storeId != null && current.storeId != store.id && current.items.isNotEmpty()
+        applyAddToCart(store, item, selectedAddOns, quantity, selectedVariant, clearFirst = replacingStore)
+        if (replacingStore) {
+            emitMessage("Cart replaced with items from ${store.name}.")
         }
-        applyAddToCart(store, item, selectedAddOns, quantity, selectedVariant, clearFirst = false)
     }
 
     fun confirmReplaceCartStore() {
@@ -777,16 +845,23 @@ class QuickiViewModel(
         val currentCart = _cart.value
         if (!repository.isApiMode || currentCart.empty || currentCart.storeId.isNullOrBlank()) {
             _activeQuoteState.value = null
+            _quoteError.value = null
             _quoteLoading.value = false
             return
         }
         viewModelScope.launch {
             _quoteLoading.value = true
+            _quoteError.value = null
             repository.createOrderQuote(currentCart, addressText, tipRupees)
-                .onSuccess { _activeQuoteState.value = it }
+                .onSuccess {
+                    _activeQuoteState.value = it
+                    _quoteError.value = null
+                }
                 .onFailure { err ->
                     _activeQuoteState.value = null
-                    emitError(friendlyError(err, "Could not fetch live bill quote."))
+                    val msg = friendlyError(err, "Could not fetch live bill quote.")
+                    _quoteError.value = msg
+                    emitError(msg)
                 }
             _quoteLoading.value = false
         }
@@ -863,19 +938,14 @@ class QuickiViewModel(
         }
     }
 
-    fun cancelOrder(order: Order) {
+    fun createOrderShareLink(orderId: String, onSuccess: (OrderShareLinkDto) -> Unit) {
         viewModelScope.launch {
-            repository.cancelOrderTransaction(order)
-                .onSuccess {
-                    emitMessage("Order cancelled & stock restored.")
-                    onSystemNotify?.invoke(
-                        "Order Cancelled • ${order.storeName}",
-                        "Your order was cancelled and item stock has been restored.",
-                        order.id.hashCode(),
-                        "order_track/${order.id}"
-                    )
+            repository.createOrderShareLink(orderId)
+                .onSuccess { link ->
+                    if (link.shareUrl.isNotBlank()) onSuccess(link)
+                    else emitError("Could not generate tracking link.")
                 }
-                .onFailure { err -> emitError(friendlyError(err, "Could not cancel order.")) }
+                .onFailure { err -> emitError(friendlyError(err, "Could not generate tracking link.")) }
         }
     }
 
@@ -1126,6 +1196,10 @@ class QuickiViewModel(
         viewModelScope.launch { repository.markNotificationRead(id) }
     }
 
+    fun deleteNotification(id: String) {
+        viewModelScope.launch { repository.deleteNotification(id) }
+    }
+
     fun markAllNotificationsRead() {
         viewModelScope.launch {
             repository.markAllNotificationsRead()
@@ -1144,6 +1218,18 @@ class QuickiViewModel(
 
     fun clearOrderInvoice() {
         _selectedOrderInvoice.value = null
+    }
+
+    fun loadBookingInvoice(bookingId: String) {
+        viewModelScope.launch {
+            repository.getBookingInvoice(bookingId)
+                .onSuccess { _selectedBookingInvoice.value = it }
+                .onFailure { emitError(friendlyError(it, "Receipt is not ready yet for this booking.")) }
+        }
+    }
+
+    fun clearBookingInvoice() {
+        _selectedBookingInvoice.value = null
     }
 
     fun loadOrderContacts(orderId: String) {
@@ -1350,14 +1436,25 @@ class QuickiViewModel(
 
     // --- Quicki Wallet Operations ---
 
+    private val _isStartingWalletTopup = MutableStateFlow(false)
+    val isStartingWalletTopup: StateFlow<Boolean> = _isStartingWalletTopup.asStateFlow()
+
     fun prepareWalletTopupRazorpay(
         amountRupees: Long,
         onReady: (PendingOnlinePayment) -> Unit
     ) {
+        if (_isStartingWalletTopup.value) return
+        _isStartingWalletTopup.value = true
         viewModelScope.launch {
             repository.prepareWalletTopupRazorpay(amountRupees)
-                .onSuccess { onReady(it) }
-                .onFailure { emitError(friendlyError(it, "Could not start wallet top-up.")) }
+                .onSuccess {
+                    _isStartingWalletTopup.value = false
+                    onReady(it)
+                }
+                .onFailure {
+                    _isStartingWalletTopup.value = false
+                    emitError(friendlyError(it, "Could not start wallet top-up."))
+                }
         }
     }
 
@@ -1377,6 +1474,44 @@ class QuickiViewModel(
                     emitError(msg)
                     onFailed?.invoke(msg)
                 }
+        }
+    }
+
+    fun verifyOrRecoverSavedPendingPayment(
+        razorpayPaymentId: String,
+        razorpayOrderId: String?,
+        razorpaySignature: String?,
+        onRecovered: ((String) -> Unit)? = null
+    ) {
+        viewModelScope.launch {
+            repository.verifyOrRecoverSavedPendingPayment(razorpayPaymentId, razorpayOrderId, razorpaySignature)
+                .onSuccess { msg ->
+                    if (!msg.isNullOrBlank()) {
+                        emitMessage(msg)
+                        onRecovered?.invoke(msg)
+                    }
+                }
+                .onFailure { err ->
+                    emitError(friendlyError(err, "Payment is still confirming. Pull to refresh your wallet shortly."))
+                }
+        }
+    }
+
+    fun reconcilePendingPayment(onRecovered: ((String) -> Unit)? = null) {
+        viewModelScope.launch {
+            repository.reconcilePendingPaymentAndReport()
+                .onSuccess { msg ->
+                    if (!msg.isNullOrBlank()) {
+                        emitMessage(msg)
+                        onRecovered?.invoke(msg)
+                    }
+                }
+        }
+    }
+
+    fun refreshWalletAndAccount() {
+        viewModelScope.launch {
+            repository.refreshWalletAndAccount()
         }
     }
 

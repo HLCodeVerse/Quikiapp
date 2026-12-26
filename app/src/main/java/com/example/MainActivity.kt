@@ -16,6 +16,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.QuickiNotificationHelper
 import com.example.core.RazorpayCoordinator
 import com.example.ui.navigation.QuickiAppRoot
+import com.razorpay.Checkout
 import com.razorpay.PaymentData
 import com.razorpay.PaymentResultWithDataListener
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +30,7 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
         window.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
         QuickiNotificationHelper.ensureChannels(applicationContext)
         QuickiNotificationHelper.subscribeToUpdatesTopic()
+        runCatching { Checkout.preload(applicationContext) }
         handleDeepLinkIntent(intent)
 
         enableEdgeToEdge(
@@ -101,9 +103,21 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
             orderId = paymentData?.orderId,
             signature = paymentData?.signature
         )
+        // Immediately pop any lingering com.razorpay.CheckoutActivity / WebView so user lands directly on Wallet / Order Success.
+        runCatching {
+            val bringFront = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            startActivity(bringFront)
+        }
     }
 
     override fun onPaymentError(code: Int, response: String?, paymentData: PaymentData?) {
         RazorpayCoordinator.emitError(code, response)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        RazorpayCoordinator.markCheckoutReturnedIfStale()
     }
 }

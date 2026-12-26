@@ -14,7 +14,11 @@ import com.example.data.model.Coupon
 import com.example.data.model.NotificationPrefs
 import com.example.data.model.Order
 import com.example.data.model.OrderContactsDto
+import com.example.data.model.BookingInvoiceDto
 import com.example.data.model.OrderInvoiceDto
+import com.example.data.remote.HomeHeaderDto
+import com.example.data.remote.OrderShareLinkDto
+import com.example.data.remote.SearchSuggestionsDto
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PrivacyRequestDto
 import com.example.data.model.ReferralsSummaryDto
@@ -58,6 +62,7 @@ class QuickiRepository(
     fun observePackages(): Flow<List<ServicePackage>> = apiStore.packages
     fun observeProviders(): Flow<List<ServiceProvider>> = apiStore.observeProviders()
     fun observeBanners(): Flow<List<Banner>> = apiStore.observeBanners()
+    fun observeHomeHeaders(): Flow<Map<Vertical, HomeHeaderDto>> = apiStore.observeHomeHeaders()
     fun observeCategories(): Flow<List<CategoryItem>> = apiStore.observeCategories()
     fun observeCoupons(): Flow<List<Coupon>> = apiStore.observeCoupons()
     fun observeReferralsSummary(): Flow<ReferralsSummaryDto?> = apiStore.observeReferralsSummary()
@@ -143,6 +148,16 @@ class QuickiRepository(
         razorpaySignature: String?
     ): Result<Unit> = apiStore.verifyRazorpayPayment(pending, razorpayPaymentId, razorpayOrderId, razorpaySignature)
 
+    suspend fun verifyOrRecoverSavedPendingPayment(
+        razorpayPaymentId: String,
+        razorpayOrderId: String?,
+        razorpaySignature: String?
+    ): Result<String?> = apiStore.verifyOrRecoverSavedPendingPayment(razorpayPaymentId, razorpayOrderId, razorpaySignature)
+
+    suspend fun reconcilePendingPaymentAndReport(): Result<String?> = apiStore.reconcilePendingPaymentAndReport()
+
+    suspend fun refreshWalletAndAccount(): Result<Unit> = apiStore.refreshWalletAndAccount()
+
     suspend fun clearPendingOnlinePayment() {
         apiStore.clearPendingOnlinePayment()
     }
@@ -220,6 +235,9 @@ class QuickiRepository(
     suspend fun markNotificationRead(notificationId: String): Result<Unit> =
         apiStore.markNotificationRead(notificationId)
 
+    suspend fun deleteNotification(notificationId: String): Result<Unit> =
+        apiStore.deleteNotification(notificationId)
+
     suspend fun markAllNotificationsRead(): Result<Unit> = apiStore.markAllNotificationsRead()
 
     // --- Orders & Bookings ---
@@ -234,7 +252,12 @@ class QuickiRepository(
         tipRupees: Int = 0
     ): Result<String> = apiStore.placeOrder(cart, addressText, paymentMethod, tipRupees)
 
-    suspend fun cancelOrderTransaction(order: Order): Result<Unit> = apiStore.cancelOrder(order)
+    suspend fun createOrderShareLink(orderId: String): Result<OrderShareLinkDto> = apiStore.createOrderShareLink(orderId)
+    suspend fun getStoreSuggestions(storeId: String, excludeItemIds: List<String>): Result<List<StoreItem>> =
+        apiStore.getStoreSuggestions(storeId, excludeItemIds)
+    suspend fun getSearchSuggestions(): Result<SearchSuggestionsDto> = apiStore.getSearchSuggestions()
+    suspend fun clearSearchHistory(): Result<Unit> = apiStore.clearSearchHistory()
+    suspend fun getBookingInvoice(bookingId: String): Result<BookingInvoiceDto> = apiStore.getBookingInvoice(bookingId)
     suspend fun getOrderInvoice(orderId: String): Result<OrderInvoiceDto> = apiStore.getOrderInvoice(orderId)
     suspend fun getOrderContacts(orderId: String): Result<OrderContactsDto> = apiStore.getOrderContacts(orderId)
     suspend fun refreshOrderDetail(orderId: String): Result<Order?> = apiStore.refreshOrderDetail(orderId)
@@ -242,6 +265,9 @@ class QuickiRepository(
 
     suspend fun respondOrderSubstitution(orderId: String, orderItemId: String, accept: Boolean): Result<Unit> =
         apiStore.respondOrderSubstitution(orderId, orderItemId, accept)
+
+    suspend fun fetchLiveSlots(providerId: String, packageId: String, dateKey: String) =
+        apiStore.fetchLiveSlots(providerId, packageId, dateKey)
 
     suspend fun fetchLockedSlots(
         providerId: String,

@@ -227,17 +227,19 @@ fun QtyStepper(
 ) {
     val accent = LocalQuickiAccent.current
     Surface(
-        modifier = modifier,
-        color = accent.surfaceSoft,
+        modifier = modifier.height(32.dp),
+        color = accent.tint,
+        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.28f)),
         shape = RoundedCornerShape(QuickiRadius.pill)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(2.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier.padding(horizontal = 2.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
+                    .size(28.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onDecrement)
                     .testTag("${testTagPrefix}_minus"),
@@ -246,26 +248,27 @@ fun QtyStepper(
                 Icon(
                     Icons.Filled.Remove,
                     contentDescription = "Decrease quantity",
-                    tint = accent.textPrimary,
+                    tint = accent.primary,
                     modifier = Modifier.size(16.dp)
                 )
             }
             AnimatedContent(
                 targetState = quantity,
-                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
+                transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(120)) },
                 label = "qty_number"
             ) { q ->
                 Text(
                     text = q.toString(),
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = accent.textPrimary,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                    color = accent.primary,
                     textAlign = TextAlign.Center,
+                    maxLines = 1,
                     modifier = Modifier.width(22.dp)
                 )
             }
             Box(
                 modifier = Modifier
-                    .minimumInteractiveComponentSize()
+                    .size(28.dp)
                     .clip(CircleShape)
                     .clickable(enabled = quantity < maxQuantity, onClick = onIncrement)
                     .testTag("${testTagPrefix}_plus"),
@@ -910,9 +913,6 @@ fun BillSummary(
             )
         }
         BillLine("Item Total", formatRupees(itemTotal))
-        if (packingFee > 0) {
-            BillLine("Packing Fee", formatRupees(packingFee))
-        }
         BillLine(
             "Delivery Fee",
             if (deliveryFee == 0) "FREE" else formatRupees(deliveryFee),

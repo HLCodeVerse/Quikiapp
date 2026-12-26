@@ -207,7 +207,11 @@ fun FoodAppHome(
 
     val activeFoodOrder = remember(ordersState) {
         (ordersState as? UiState.Success)?.data.orEmpty()
-            .firstOrNull { safeEnum(it.status, OrderStatus.PLACED).active }
+            .firstOrNull {
+                val st = it.status.trim().uppercase()
+                st != "DELIVERED" && st != "CANCELLED" && st != "REJECTED" &&
+                    safeEnum(it.status, OrderStatus.PLACED).active
+            }
     }
     val recentOrderedStores = remember(ordersState, storeMap) {
         (ordersState as? UiState.Success)?.data.orEmpty()
@@ -244,99 +248,25 @@ fun FoodAppHome(
             }
         }
 
-        // 1. Editorial Dark-to-Warm Promo Banner Carousel (hidden when shown inside animated hero header)
-        if (showBanners) {
-        item(key = "food_banners", contentType = "banners") {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color.White)
-                    .padding(top = 10.dp, bottom = 14.dp)
-            ) {
-                when (bannersState) {
-                    is UiState.Loading -> Box(Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)) {
-                        ShimmerBox(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(148.dp),
-                            cornerRadius = QuickiRadius.card
-                        )
-                    }
-                    else -> {
-                        val rawBanners = (bannersState as? UiState.Success)?.data.orEmpty()
-                        val orderedBanners = remember(rawBanners) {
-                            rawBanners
-                                .filter { it.title.isNotBlank() || !it.imageUrl.isNullOrBlank() }
-                                .sortedByDescending { it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) }
-                        }
-                        if (orderedBanners.isNotEmpty()) {
-                            val pagerState = rememberPagerState(pageCount = { orderedBanners.size })
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                HorizontalPager(
-                                    state = pagerState,
-                                    contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                                    pageSpacing = 12.dp
-                                ) { idx ->
-                                    val b = orderedBanners[idx]
-                                    val accentColor = when (b.vertical.uppercase()) {
-                                        "GROCERY" -> GroceryPrimary
-                                        "SERVICES" -> ServicesPrimary
-                                        else -> FoodPrimary
-                                    }
-                                    EditorialPromoBannerCard(
-                                        headline = b.title,
-                                        subtitle = listOfNotNull(
-                                            b.subtitle.takeIf { it.isNotBlank() },
-                                            b.couponCode?.takeIf { it.isNotBlank() }?.let { "Use code $it" }
-                                        ).joinToString(" · "),
-                                        ctaLabel = b.ctaLabel.ifBlank { "Order Now" },
-                                        imageUrl = b.imageUrl,
-                                        accentColor = accentColor,
-                                        onClick = {
-                                            if (onOpenBanner != null) {
-                                                onOpenBanner(b)
-                                            } else {
-                                                val target = safeEnum(b.vertical, Vertical.FOOD)
-                                                when (b.actionType?.uppercase()) {
-                                                    "COUPON", "DEALS" -> onOpenDeals()
-                                                    "CATEGORY" -> onOpenSubcategory(target, b.actionValue ?: "ALL")
-                                                    "VERTICAL" -> onSwitchVertical(safeEnum(b.actionValue ?: b.vertical, target))
-                                                    else -> if (target == Vertical.FOOD) onOpenDeals() else onSwitchVertical(target)
-                                                }
-                                            }
-                                        }
-                                    )
-                                }
-                                if (orderedBanners.size > 1) {
-                                    Spacer(Modifier.height(10.dp))
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        repeat(orderedBanners.size) { dotIdx ->
-                                            val selected = pagerState.currentPage == dotIdx
-                                            Box(
-                                                modifier = Modifier
-                                                    .height(5.dp)
-                                                    .width(if (selected) 20.dp else 6.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (selected) FoodPrimary else accent.divider)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        }
+
 
         // 2. Single-row Horizontal Photo Category Strip with active bottom indicator (reference layout)
         item(key = "food_cats_row", contentType = "cats_row") {
             val liveFoodCats = remember(categories, foodItems) {
-                val fromTable = categories.filter { it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) }
+                val availableCatKeys = foodItems
+                    .filter { it.category.isNotBlank() }
+                    .map { it.category.trim().lowercase() }
+                    .toSet()
+                val fromTable = categories
+                    .filter { it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) }
+                    .filter { cat ->
+                        if (foodItems.isEmpty()) true
+                        else {
+                            val nm = cat.name.trim().lowercase()
+                            val sl = cat.slug.trim().lowercase()
+                            availableCatKeys.any { it == nm || it == sl || it.contains(nm) || nm.contains(it) }
+                        }
+                    }
                 if (fromTable.isNotEmpty()) {
                     fromTable
                 } else {
@@ -585,132 +515,7 @@ fun FoodAppHome(
                                 onOpenDetail = { if (store != null) onOpenItemDetail(store, item) },
                                 onAdd = {
                                     if (store != null) {
-                                        if (item.addOns.isNotEmpty()) onOpenItemDetail(store, item)
-                                        else onAddItem(store, item, emptyList(), 1)
-                                    }
-                                },
-                                onDecrement = { onDecrementItem(item.id) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 5. "Your Favourites" on warm rose blush tint
-        if (favoriteFoodStores.isNotEmpty()) {
-            item(key = "section_saved_kitchens", contentType = "saved_kitchens") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFFFFF3F1))
-                        .padding(vertical = 16.dp)
-                ) {
-                    SectionHeaderRow(
-                        title = "Your Favourites",
-                        icon = Icons.Filled.Favorite,
-                        iconTint = accent.danger,
-                        actionLabel = "See All",
-                        onAction = onOpenFavorites
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(favoriteFoodStores, key = { "fav_${it.id}" }, contentType = { "fast_card" }) { store ->
-                            FastDeliveryStoreCard(
-                                store = store,
-                                onClick = { onOpenStore(store) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 6. "Order Again" on subtle lavender mist
-        if (recentOrderedStores.isNotEmpty()) {
-            item(key = "section_order_again", contentType = "order_again") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFFF6F4FE))
-                        .padding(vertical = 16.dp)
-                ) {
-                    SectionHeaderRow(title = "Order Again", icon = Icons.Filled.History)
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(recentOrderedStores, key = { "reorder_${it.second.id}" }, contentType = { "reorder_card" }) { (order, store) ->
-                            OrderAgainCard(
-                                store = store,
-                                lastOrderItemsCount = order.items.sumOf { it.quantity }.toInt(),
-                                onClick = { onOpenStore(store) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 7. "Fast Delivery" on warm golden-cream tint
-        if (fastestStores.isNotEmpty()) {
-            item(key = "section_fast_delivery", contentType = "fast_delivery") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFFFFF9EC))
-                        .padding(vertical = 16.dp)
-                ) {
-                    SectionHeaderRow(
-                        title = "Fast Delivery",
-                        icon = Icons.Filled.Bolt
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(fastestStores, key = { "fast_${it.id}" }, contentType = { "fast_card" }) { store ->
-                            FastDeliveryStoreCard(
-                                store = store,
-                                onClick = { onOpenStore(store) }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // 8. "Vegetarian" dishes on fresh mint tint
-        if (vegFavorites.isNotEmpty()) {
-            item(key = "section_veg_favorites", contentType = "dish_carousel") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFFF1FBF5))
-                        .padding(vertical = 16.dp)
-                ) {
-                    SectionHeaderRow(
-                        title = "Vegetarian",
-                        icon = Icons.Filled.Eco,
-                        iconTint = accent.success
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(vegFavorites, key = { "veg_${it.storeId}_${it.id}" }, contentType = { "dish_card" }) { item ->
-                            val store = storeMap[item.storeId]
-                            val qty = cartQtyByItemId[item.id] ?: 0
-                            PopularDishPhotoCard(
-                                item = item,
-                                storeName = store?.name.orEmpty(),
-                                qtyInCart = qty,
-                                onOpenDetail = { if (store != null) onOpenItemDetail(store, item) },
-                                onAdd = {
-                                    if (store != null) {
-                                        if (item.addOns.isNotEmpty()) onOpenItemDetail(store, item)
+                                        if (item.variants.size > 1 || item.addOns.isNotEmpty()) onOpenItemDetail(store, item)
                                         else onAddItem(store, item, emptyList(), 1)
                                     }
                                 },
@@ -836,111 +641,137 @@ fun FoodAppHome(
                 }
             }
         }
-    }
-}
 
-@Composable
-private fun EditorialPromoBannerCard(
-    headline: String,
-    subtitle: String,
-    ctaLabel: String,
-    imageUrl: String?,
-    accentColor: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val hasImage = !imageUrl.isNullOrBlank()
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(148.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(Color(0xFF1D130D), Color(0xFF3A1E0C))
-                )
-            )
-            .clickable(onClick = onClick)
-            .testTag("food_showcase_card")
-    ) {
-        if (hasImage) {
-            QuickiShowcaseImage(
-                drawableRes = 0,
-                imageUrl = imageUrl,
-                contentDescription = headline,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth(0.56f)
-                    .fillMaxHeight()
-                    .align(Alignment.CenterEnd)
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            0.0f to Color(0xFF1D130D),
-                            0.44f to Color(0xFF1D130D).copy(alpha = 0.94f),
-                            0.72f to Color(0xFF1D130D).copy(alpha = 0.36f),
-                            1.0f to Color.Transparent
-                        )
-                    )
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(listOf(FoodGradientStart, FoodGradientEnd))
-                    )
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(if (hasImage) 0.66f else 1f)
-                .fillMaxHeight()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = headline,
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 20.sp,
-                        lineHeight = 24.sp
-                    ),
-                    color = Color.White,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (subtitle.isNotBlank()) {
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.85f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            if (ctaLabel.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(QuickiRadius.pill),
-                    color = if (hasImage) accentColor else Color.White
+        // 7. "Fast Delivery" on warm golden-cream tint
+        if (fastestStores.isNotEmpty()) {
+            item(key = "section_fast_delivery", contentType = "fast_delivery") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFFFFF9EC))
+                        .padding(vertical = 16.dp)
                 ) {
-                    Text(
-                        text = ctaLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = if (hasImage) Color.White else FoodPrimary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    SectionHeaderRow(
+                        title = "Fast Delivery",
+                        icon = Icons.Filled.Bolt
                     )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(fastestStores, key = { "fast_${it.id}" }, contentType = { "fast_card" }) { store ->
+                            FastDeliveryStoreCard(
+                                store = store,
+                                onClick = { onOpenStore(store) }
+                            )
+                        }
+                    }
                 }
             }
         }
+
+        // 5. "Your Favourites" on warm rose blush tint
+        if (favoriteFoodStores.isNotEmpty()) {
+            item(key = "section_saved_kitchens", contentType = "saved_kitchens") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFFFFF3F1))
+                        .padding(vertical = 16.dp)
+                ) {
+                    SectionHeaderRow(
+                        title = "Your Favourites",
+                        icon = Icons.Filled.Favorite,
+                        iconTint = accent.danger,
+                        actionLabel = "See All",
+                        onAction = onOpenFavorites
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(favoriteFoodStores, key = { "fav_${it.id}" }, contentType = { "fast_card" }) { store ->
+                            FastDeliveryStoreCard(
+                                store = store,
+                                onClick = { onOpenStore(store) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. "Order Again" on subtle lavender mist
+        if (recentOrderedStores.isNotEmpty()) {
+            item(key = "section_order_again", contentType = "order_again") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFFF6F4FE))
+                        .padding(vertical = 16.dp)
+                ) {
+                    SectionHeaderRow(title = "Order Again", icon = Icons.Filled.History)
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(recentOrderedStores, key = { "reorder_${it.second.id}" }, contentType = { "reorder_card" }) { (order, store) ->
+                            OrderAgainCard(
+                                store = store,
+                                lastOrderItemsCount = order.items.sumOf { it.quantity }.toInt(),
+                                onClick = { onOpenStore(store) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 8. "Vegetarian" dishes on fresh mint tint
+        if (vegFavorites.isNotEmpty()) {
+            item(key = "section_veg_favorites", contentType = "dish_carousel") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFFF1FBF5))
+                        .padding(vertical = 16.dp)
+                ) {
+                    SectionHeaderRow(
+                        title = "Vegetarian",
+                        icon = Icons.Filled.Eco,
+                        iconTint = accent.success
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(vegFavorites, key = { "veg_${it.storeId}_${it.id}" }, contentType = { "dish_card" }) { item ->
+                            val store = storeMap[item.storeId]
+                            val qty = cartQtyByItemId[item.id] ?: 0
+                            PopularDishPhotoCard(
+                                item = item,
+                                storeName = store?.name.orEmpty(),
+                                qtyInCart = qty,
+                                onOpenDetail = { if (store != null) onOpenItemDetail(store, item) },
+                                onAdd = {
+                                    if (store != null) {
+                                        if (item.variants.size > 1 || item.addOns.isNotEmpty()) onOpenItemDetail(store, item)
+                                        else onAddItem(store, item, emptyList(), 1)
+                                    }
+                                },
+                                onDecrement = { onDecrementItem(item.id) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+
     }
 }
+
+
 
 @Composable
 private fun ScreenshotCategoryStripTile(

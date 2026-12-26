@@ -413,6 +413,7 @@ data class Booking(
     val slotKey: String = "",
     val slotLockId: String = "",
     val scheduledStart: String? = null,
+    val packageId: String = "",
     val addressText: String = "",
     val notes: String? = null,
     val visitingFee: Long = 0L,
@@ -601,6 +602,36 @@ data class OrderInvoiceDto(
     val coinDiscount: Long = 0L,
     val total: Long = 0L,
     val lineItems: List<OrderLineItem> = emptyList()
+)
+
+data class BookingInvoiceExtraDto(
+    val id: String = "",
+    val description: String = "",
+    val qty: Long = 1L,
+    val unitCost: Long = 0L,
+    val amount: Long = 0L,
+    val status: String = "REQUESTED"
+)
+
+data class BookingInvoiceDto(
+    val bookingId: String = "",
+    val bookingNo: String = "",
+    val status: String = "",
+    val issuedAt: String? = null,
+    val providerName: String = "",
+    val packageName: String = "",
+    val serviceType: String = "",
+    val addressText: String = "",
+    val paymentMethod: String = "",
+    val paymentStatus: String = "",
+    val packagePrice: Long = 0L,
+    val visitingFee: Long = 0L,
+    val taxAmount: Long = 0L,
+    val platformFee: Long = 0L,
+    val extrasTotal: Long = 0L,
+    val discount: Long = 0L,
+    val total: Long = 0L,
+    val extras: List<BookingInvoiceExtraDto> = emptyList()
 )
 
 data class OrderContactsDto(

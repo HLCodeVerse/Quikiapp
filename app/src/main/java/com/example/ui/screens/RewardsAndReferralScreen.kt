@@ -161,7 +161,7 @@ fun RewardsAndReferralScreen(
                                         )
                                     }
                                     Text(
-                                        text = "1 Coin = ₹1 instant discount at cart & checkout",
+                                        text = String.format(java.util.Locale.US, "1 Coin = ₹0.50 (Worth ₹%.2f) • Instant discount at checkout", coins * 0.5),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White.copy(alpha = 0.88f)
                                     )
@@ -250,7 +250,7 @@ fun RewardsAndReferralScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Refer Friends & Earn", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold))
                                 Text(
-                                    text = "Friends get +100 Coins, you earn +50 Coins per invite!",
+                                    text = "Earn +20 Quiki Coins (₹10 value) per completed referral. Code resets after each single redeem.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = accent.textMuted
                                 )
@@ -293,7 +293,7 @@ fun RewardsAndReferralScreen(
                                     }
                                     Button(
                                         onClick = {
-                                            val shareText = "Use my Quiki invite code $myCode to get +100 Quiki Coins on food, groceries & home services!"
+                                            val shareText = "Use my one-time Quiki invite code $myCode on food, groceries & home services!"
                                             val intent = Intent(Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
                                                 putExtra(Intent.EXTRA_TEXT, shareText)
@@ -313,7 +313,7 @@ fun RewardsAndReferralScreen(
                         }
 
                         val refCount = referralsSummary?.referralCount ?: profile?.referralCount ?: 0L
-                        val refEarned = referralsSummary?.bonusEarnedCoins ?: (refCount * 50L)
+                        val refEarned = referralsSummary?.bonusEarnedCoins ?: (refCount * 20L)
                         Text(
                             text = "Invited friends: $refCount • Bonus earned: $refEarned Coins",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -380,7 +380,7 @@ fun RewardsAndReferralScreen(
                                 ) {
                                     Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(18.dp))
                                     Text(
-                                        text = "Redeemed invite code ${profile?.referredBy} (+100 Coins)",
+                                        text = "Applied invite code ${profile?.referredBy} (20 Coins bonus on first delivered order)",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                         color = GroceryPrimary
                                     )
@@ -430,9 +430,9 @@ fun RewardsAndReferralScreen(
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("How Quiki Coins Work", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = FoodPrimary)
-                        Text("• Earn ${config.coinEarnPct}% Coins cashback (min 10 Coins) on every Food & Grocery order.", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
-                        Text("• Earn +25 Coins flat on every Home Service booking.", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
-                        Text("• Redeem up to ${config.maxCoinRedeemPct}% of cart value (max ₹${config.maxCoinRedeemPerOrder} per order) right in Cart or Checkout.", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
+                        Text("• Earn 1–2 Quiki Coins on every delivered order (each coin = ₹0.50).", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
+                        Text("• Refer a friend for +20 Quiki Coins (single-redeem code resets automatically after completion).", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
+                        Text("• Redeem coins right in Cart or Checkout for instant savings.", style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
                     }
                 }
             }

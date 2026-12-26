@@ -148,6 +148,7 @@ fun RestaurantMenuScreen(
     onToggleFavoriteStore: () -> Unit,
     onToggleFavoriteItem: (String) -> Unit,
     onAddItem: (StoreItem, List<ItemAddOn>, Int) -> Unit,
+    onAddItemWithVariant: ((StoreItem, List<ItemAddOn>, Int, ItemVariant?) -> Unit)? = null,
     onDecrementItem: (String) -> Unit,
     onOpenCart: () -> Unit,
     onRetry: () -> Unit,
@@ -608,7 +609,7 @@ fun RestaurantMenuScreen(
                                             description = dish.description,
                                             inStock = store.open && dish.stock > 0L,
                                             onAdd = {
-                                                if (dish.addOns.isNotEmpty()) selectedItemForSheet = dish
+                                                if (dish.variants.size > 1 || dish.addOns.isNotEmpty()) selectedItemForSheet = dish
                                                 else onAddItem(dish, emptyList(), 1)
                                             },
                                             onDecrement = { onDecrementItem(dish.id) },
@@ -951,6 +952,12 @@ fun RestaurantMenuScreen(
                 onAddItem(dish, addOns, qty)
                 selectedItemForSheet = null
             },
+            onAddVariantToCart = onAddItemWithVariant?.let { cb ->
+                { variant, addOns, qty ->
+                    cb(dish, addOns, qty, variant)
+                    selectedItemForSheet = null
+                }
+            },
             storeOpen = store.open
         )
     }
@@ -1016,6 +1023,7 @@ fun GroceryStoreScreen(
     onBack: () -> Unit,
     onToggleFavoriteItem: (String) -> Unit,
     onAddItem: (StoreItem, Int) -> Unit,
+    onAddItemWithVariant: ((StoreItem, List<ItemAddOn>, Int, ItemVariant?) -> Unit)? = null,
     onDecrementItem: (String) -> Unit,
     onOpenCart: () -> Unit,
     onRetry: () -> Unit
@@ -1274,7 +1282,12 @@ fun GroceryStoreScreen(
                                             QuantityStepper(
                                                 quantity = qty,
                                                 maxStock = if (store.open) prod.stock.toInt() else 0,
-                                                onAdd = { if (store.open) onAddItem(prod, 1) },
+                                                onAdd = {
+                                                    if (store.open) {
+                                                        if (prod.variants.size > 1 || prod.addOns.isNotEmpty()) detailItem = prod
+                                                        else onAddItem(prod, 1)
+                                                    }
+                                                },
                                                 onRemove = { onDecrementItem(prod.id) },
                                                 modifier = Modifier.fillMaxWidth(),
                                                 testTagPrefix = "groc_${prod.id}"
@@ -1307,6 +1320,12 @@ fun GroceryStoreScreen(
                 onAddItem(item, qty)
                 detailItem = null
             },
+            onAddVariantToCart = onAddItemWithVariant?.let { cb ->
+                { variant, addOns, qty ->
+                    cb(item, addOns, qty, variant)
+                    detailItem = null
+                }
+            },
             storeOpen = store.open
         )
     }
@@ -1325,13 +1344,13 @@ fun ItemDetailAndAddOnSheet(
 ) {
     val accent = LocalQuickiAccent.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val selectedAddOns = remember { mutableStateListOf<ItemAddOn>() }
+    val selectedAddOns = remember(item.id) { mutableStateListOf<ItemAddOn>() }
     var selectedVariant by remember(item.id) {
         mutableStateOf(
             item.variants.firstOrNull { it.id == item.defaultVariantId } ?: item.variants.firstOrNull()
         )
     }
-    var quantity by remember { mutableIntStateOf(1) }
+    var quantity by remember(item.id) { mutableIntStateOf(1) }
     val heroPhoto = photoDrawableForKey(item.imageKey)
 
     val effectivePrice = selectedVariant?.price ?: item.price
@@ -1815,6 +1834,7 @@ fun FavouritesScreen(
     onOpenStore: (Store) -> Unit,
     onOpenCart: () -> Unit,
     onAddItem: (Store, StoreItem, List<ItemAddOn>, Int) -> Unit,
+    onAddItemWithVariant: ((Store, StoreItem, List<ItemAddOn>, Int, ItemVariant?) -> Unit)? = null,
     onDecrementItem: (String) -> Unit,
     onToggleFavoriteStore: (String) -> Unit,
     onToggleFavoriteItem: (String) -> Unit
@@ -1868,7 +1888,7 @@ fun FavouritesScreen(
                                 onOpenStore = { if (store != null) onOpenStore(store) },
                                 onAdd = {
                                     if (store != null) {
-                                        if (item.addOns.isNotEmpty()) detailPair = store to item
+                                        if (item.variants.size > 1 || item.addOns.isNotEmpty()) detailPair = store to item
                                         else onAddItem(store, item, emptyList(), 1)
                                     }
                                 },
@@ -1915,6 +1935,12 @@ fun FavouritesScreen(
             onAddToCart = { addOns, qty ->
                 onAddItem(store, item, addOns, qty)
                 detailPair = null
+            },
+            onAddVariantToCart = onAddItemWithVariant?.let { cb ->
+                { variant, addOns, qty ->
+                    cb(store, item, addOns, qty, variant)
+                    detailPair = null
+                }
             },
             storeOpen = store.open
         )

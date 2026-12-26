@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Storefront
@@ -103,6 +104,7 @@ import com.example.data.model.BookingStatus
 import com.example.data.model.DEFAULT_SERVICE_SLOTS
 import com.example.data.model.Order
 import com.example.data.model.OrderContactsDto
+import com.example.data.model.BookingInvoiceDto
 import com.example.data.model.OrderInvoiceDto
 import com.example.data.model.OrderStatus
 import com.example.data.model.PaymentMethod
@@ -810,8 +812,10 @@ fun OrderTrackingScreen(
     demoMode: Boolean,
     nowMs: Long,
     onBack: () -> Unit,
-    onCancelOrder: (Order) -> Unit,
     onRateOrder: (Order) -> Unit,
+    onRateProduct: ((Order, com.example.data.model.OrderLineItem) -> Unit)? = null,
+    onShareOrder: ((Order) -> Unit)? = null,
+    onOpenSupport: (() -> Unit)? = null,
     onReorder: (Order) -> Unit,
     invoice: OrderInvoiceDto? = null,
     contacts: OrderContactsDto? = null,
@@ -837,7 +841,21 @@ fun OrderTrackingScreen(
         TopBar(
             title = headerTitle,
             onBack = onBack,
-            showBottomDivider = true
+            showBottomDivider = true,
+            trailing = if (order != null && onShareOrder != null) {
+                {
+                    IconButton(
+                        onClick = { onShareOrder(order) },
+                        modifier = Modifier.testTag("share_order_track_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = "Share live tracking link",
+                            tint = accent.textPrimary
+                        )
+                    }
+                }
+            } else null
         )
         if (order == null) {
             ListLoadingSkeleton(3)
@@ -1486,14 +1504,33 @@ fun OrderTrackingScreen(
                         .padding(horizontal = QuickiSpacing.screenHorizontal),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    if (status == OrderStatus.PLACED) {
-                        SecondaryButton(
-                            text = "Cancel Order",
-                            strokeColor = accent.danger,
-                            textColor = accent.danger,
-                            onClick = { onCancelOrder(order) },
-                            testTag = "cancel_order_button"
-                        )
+                    if (status == OrderStatus.PLACED || status == OrderStatus.ACCEPTED || status == OrderStatus.PREPARING || status == OrderStatus.PICKED_UP) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.White,
+                            border = BorderStroke(1.dp, accent.divider),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Orders cannot be cancelled once placed.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accent.textMuted,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (onOpenSupport != null) {
+                                    TextButton(onClick = onOpenSupport) {
+                                        Text("Get Help", color = accent.primary, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
                     } else if (status == OrderStatus.DELIVERED) {
                         PrimaryButton(
                             text = "Reorder",
@@ -1502,10 +1539,33 @@ fun OrderTrackingScreen(
                         )
                         if (!order.reviewed) {
                             SecondaryButton(
-                                text = "Rate Order",
+                                text = "Rate Store",
                                 onClick = { onRateOrder(order) },
                                 testTag = "track_rate_button"
                             )
+                        }
+                        if (onRateProduct != null && order.items.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Rate Products",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.textMuted
+                                )
+                                order.items.distinctBy { it.itemId }.forEach { line ->
+                                    OutlinedButton(
+                                        onClick = { onRateProduct(order, line) },
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "★ Rate ${line.name}",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
                         }
                         if (onRequestRefund != null) {
                             OutlinedButton(
@@ -1551,7 +1611,6 @@ fun OrderTrackingScreen(
                 }
                 HorizontalDivider(color = accent.divider)
                 BillRow("Subtotal", formatRupees(invoice.subtotal))
-                if (invoice.packingFee > 0L) BillRow("Packing Fee", formatRupees(invoice.packingFee))
                 BillRow("Delivery Fee", formatRupees(invoice.deliveryFee))
                 BillRow("Platform Fee", formatRupees(invoice.platformFee))
                 if (invoice.taxAmount > 0L) BillRow("Taxes & GST", formatRupees(invoice.taxAmount))
@@ -1644,14 +1703,21 @@ fun BookingTrackingScreen(
     onCancelBooking: (Booking) -> Unit,
     onRateBooking: (Booking) -> Unit,
     warrantyClaims: List<WarrantyClaimDto> = emptyList(),
+    liveSlots: List<String>? = null,
+    loadingSlots: Boolean = false,
+    onRescheduleDateChanged: ((String) -> Unit)? = null,
     onReschedule: ((bookingId: String, dateKey: String, slotLabel: String, onSuccess: () -> Unit) -> Unit)? = null,
     onRespondExtra: ((bookingId: String, extraId: String, approve: Boolean) -> Unit)? = null,
     onLoadWarrantyClaims: ((bookingId: String) -> Unit)? = null,
-    onSubmitWarrantyClaim: ((bookingId: String, reason: String, description: String?, onSuccess: () -> Unit) -> Unit)? = null
+    onSubmitWarrantyClaim: ((bookingId: String, reason: String, description: String?, onSuccess: () -> Unit) -> Unit)? = null,
+    invoice: BookingInvoiceDto? = null,
+    onLoadInvoice: ((bookingId: String) -> Unit)? = null,
+    onClearInvoice: (() -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     var showRescheduleDialog by remember { mutableStateOf(false) }
     var showWarrantyDialog by remember { mutableStateOf(false) }
+    var showReceiptSheet by remember { mutableStateOf(false) }
     LaunchedEffect(booking?.id) {
         val bid = booking?.id
         if (!bid.isNullOrBlank()) {
@@ -1792,6 +1858,22 @@ fun BookingTrackingScreen(
                         BillRow("Platform Fee", formatRupees(booking.platformFee))
                         HorizontalDivider(color = accent.border)
                         BillRow("Total Payable", formatRupees(booking.total), bold = true)
+                        if (onLoadInvoice != null) {
+                            Spacer(Modifier.height(4.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    showReceiptSheet = true
+                                    onLoadInvoice(booking.id)
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, accent.border),
+                                modifier = Modifier.fillMaxWidth().height(42.dp).testTag("booking_view_receipt_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ReceiptLong, contentDescription = null, tint = GroceryPrimary, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("View Itemized Receipt", color = accent.textPrimary, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
                     }
                 }
             }
@@ -1939,6 +2021,12 @@ fun BookingTrackingScreen(
         }
         var pickedDateKey by remember { mutableStateOf(dateOptions.first().first) }
         var pickedSlot by remember { mutableStateOf(booking.slot.ifBlank { DEFAULT_SERVICE_SLOTS.first() }) }
+        LaunchedEffect(pickedDateKey) {
+            if (onRescheduleDateChanged != null) {
+                pickedSlot = ""
+                onRescheduleDateChanged(pickedDateKey)
+            }
+        }
         AlertDialog(
             onDismissRequest = { showRescheduleDialog = false },
             title = { Text("Reschedule Booking") },
@@ -1956,7 +2044,7 @@ fun BookingTrackingScreen(
                     }
                     Text("Select Time Slot", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(DEFAULT_SERVICE_SLOTS) { slot ->
+                        items(liveSlots ?: DEFAULT_SERVICE_SLOTS) { slot ->
                             FilterChip(
                                 selected = pickedSlot == slot,
                                 onClick = { pickedSlot = slot },
@@ -1973,6 +2061,7 @@ fun BookingTrackingScreen(
                             showRescheduleDialog = false
                         }
                     },
+                    enabled = !loadingSlots && pickedSlot.isNotBlank() && (liveSlots == null || pickedSlot in liveSlots),
                     modifier = Modifier.testTag("confirm_reschedule_btn")
                 ) { Text("Confirm") }
             },
@@ -2021,6 +2110,68 @@ fun BookingTrackingScreen(
                 TextButton(onClick = { showWarrantyDialog = false }) { Text("Cancel") }
             }
         )
+    }
+
+    if (showReceiptSheet && booking != null) {
+        ModalBottomSheet(
+            onDismissRequest = {
+                showReceiptSheet = false
+                onClearInvoice?.invoke()
+            },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = Color.White,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Booking Receipt", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold))
+                val activeInv = invoice?.takeIf { it.bookingId == booking.id }
+                if (activeInv == null) {
+                    Text("Loading itemized receipt...", style = MaterialTheme.typography.bodyMedium, color = accent.textMuted)
+                    Spacer(Modifier.height(6.dp))
+                    BillRow("Base Service", formatRupees(booking.estimatedPrice))
+                    BillRow("Visiting Fee", formatRupees(booking.visitingFee))
+                    BillRow("Platform Fee", formatRupees(booking.platformFee))
+                    HorizontalDivider(color = accent.border)
+                    BillRow("Total Payable", formatRupees(booking.total), bold = true)
+                } else {
+                    Text(
+                        "${activeInv.bookingNo} • ${activeInv.providerName}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = accent.textMuted
+                    )
+                    if (activeInv.addressText.isNotBlank()) {
+                        Text(activeInv.addressText, style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                    }
+                    HorizontalDivider(color = accent.border)
+                    BillRow(activeInv.packageName, formatRupees(activeInv.packagePrice))
+                    if (activeInv.visitingFee > 0L) BillRow("Visiting Fee", formatRupees(activeInv.visitingFee))
+                    if (activeInv.platformFee > 0L) BillRow("Platform Fee", formatRupees(activeInv.platformFee))
+                    if (activeInv.taxAmount > 0L) BillRow("Taxes", formatRupees(activeInv.taxAmount))
+                    if (activeInv.extras.isNotEmpty()) {
+                        activeInv.extras.forEach { ex ->
+                            BillRow("${ex.description} (${ex.qty}×) [${ex.status}]", formatRupees(ex.amount))
+                        }
+                    } else if (activeInv.extrasTotal > 0L) {
+                        BillRow("Approved Extras", formatRupees(activeInv.extrasTotal))
+                    }
+                    if (activeInv.discount > 0L) BillRow("Discount", "- ${formatRupees(activeInv.discount)}")
+                    HorizontalDivider(color = accent.border)
+                    BillRow("Total Payable", formatRupees(activeInv.total), bold = true)
+                    Text(
+                        "Payment: ${activeInv.paymentMethod} (${activeInv.paymentStatus})",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent.textMuted
+                    )
+                }
+            }
+        }
     }
 }
 

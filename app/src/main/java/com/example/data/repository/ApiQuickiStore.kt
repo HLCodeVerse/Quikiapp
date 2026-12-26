@@ -21,7 +21,9 @@ import com.example.data.model.DEFAULT_SERVICE_SLOTS
 import com.example.data.model.NotificationPrefs
 import com.example.data.model.Order
 import com.example.data.model.OrderContactsDto
+import com.example.data.model.BookingInvoiceDto
 import com.example.data.model.OrderInvoiceDto
+import com.example.data.remote.HomeHeaderDto
 import com.example.data.model.PaymentMethod
 import com.example.data.model.PrivacyRequestDto
 import com.example.data.model.ReferralsSummaryDto
@@ -43,7 +45,9 @@ import com.example.data.remote.ApiJsonMapper.optStringOrNull
 import com.example.data.remote.ImageUploadResultDto
 import com.example.data.remote.PaymentCreateResult
 import com.example.data.remote.PaymentStatusDto
+import com.example.data.remote.OrderShareLinkDto
 import com.example.data.remote.QuickiApiClient
+import com.example.data.remote.SearchSuggestionsDto
 import com.example.data.remote.QuickiApiException
 import com.example.data.remote.QuickiWebSocketClient
 import com.example.data.remote.QuoteResult
@@ -108,6 +112,7 @@ class ApiQuickiStore(
     private val _providers = MutableStateFlow<List<ServiceProvider>>(emptyList())
     private val _packages = MutableStateFlow<List<ServicePackage>>(emptyList())
     private val _banners = MutableStateFlow<List<Banner>>(emptyList())
+    private val _homeHeaders = MutableStateFlow<Map<Vertical, HomeHeaderDto>>(emptyMap())
     private val _categories = MutableStateFlow<List<CategoryItem>>(emptyList())
     private val _coupons = MutableStateFlow<List<Coupon>>(emptyList())
     private val _orders = MutableStateFlow<List<Order>>(emptyList())
@@ -188,6 +193,7 @@ class ApiQuickiStore(
         _storeItemsByStore.map { map -> map.values.flatten() }
     fun observeProviders(): Flow<List<ServiceProvider>> = _providers.asStateFlow()
     fun observeBanners(): Flow<List<Banner>> = _banners.asStateFlow()
+    fun observeHomeHeaders(): Flow<Map<Vertical, HomeHeaderDto>> = _homeHeaders.asStateFlow()
     fun observeCategories(): Flow<List<CategoryItem>> = _categories.asStateFlow()
     fun observeCoupons(): Flow<List<Coupon>> = _coupons.asStateFlow()
     fun observeOrders(): Flow<List<Order>> = _orders.asStateFlow()
@@ -291,7 +297,9 @@ class ApiQuickiStore(
         val failures = mutableListOf<Pair<String, Throwable>>()
 
         coroutineScope {
-            val homeJob = async { fetchOrCapture("Could not load home feed", failures) { api.getHome(lat, lng, addressId) } }
+            val homeJob = async { fetchOrCapture("Could not load home feed", failures) { api.getHome(lat, lng, addressId, Vertical.FOOD) } }
+            val groceryHdrJob = async { runCatching { api.getHome(lat, lng, addressId, Vertical.GROCERY).header }.getOrNull() }
+            val servicesHdrJob = async { runCatching { api.getHome(lat, lng, addressId, Vertical.SERVICES).header }.getOrNull() }
             val storesJob = async { fetchOrCapture("Could not load stores", failures) { api.getStores(lat, lng, addressId) } }
             val provJob = async { fetchOrCapture("Could not load service providers", failures) { api.getProviders(lat, lng, addressId) } }
             val pkgJob = async { fetchOrCapture("Could not load service packages", failures) { api.getPackages(lat, lng, addressId) } }
@@ -326,12 +334,6 @@ class ApiQuickiStore(
                 _storeItemsByStore.update { existing ->
                     existing.filterKeys { it in openStoreIds } + homeItemsByStore
                 }
-            } else if (home != null && home.items.isNotEmpty()) {
-                val openStoreIds = _stores.value.filter { it.open }.map { it.id }.toSet()
-                _storeItemsByStore.update { existing ->
-                    existing.filterKeys { it in openStoreIds } +
-                        home.items.filter { it.storeId in openStoreIds }.groupBy { it.storeId }
-                }
             }
             if (providers.isNotEmpty() || home != null) {
                 _providers.value = providers
@@ -341,6 +343,14 @@ class ApiQuickiStore(
             }
             if (banners.isNotEmpty() || home != null) {
                 _banners.value = banners
+            }
+            val resolvedHeaders = buildMap<Vertical, HomeHeaderDto> {
+                home?.header?.let { put(Vertical.FOOD, it) }
+                groceryHdrJob.await()?.let { put(Vertical.GROCERY, it) }
+                servicesHdrJob.await()?.let { put(Vertical.SERVICES, it) }
+            }
+            if (resolvedHeaders.isNotEmpty() || home != null) {
+                _homeHeaders.value = resolvedHeaders
             }
             if (categories.isNotEmpty() || home != null) {
                 _categories.value = categories
@@ -487,6 +497,9 @@ class ApiQuickiStore(
             _coupons.update { existing -> (existing + res.coupons).distinctBy { it.code.uppercase() } }
         }
     }
+
+    suspend fun fetchLiveSlots(providerId: String, packageId: String, dateKey: String): Result<List<ServiceSlotOption>> =
+        runApiCall { api.getProviderSlots(providerId, packageId, dateKey) }
 
     suspend fun fetchLockedSlots(
         providerId: String,
@@ -734,6 +747,11 @@ class ApiQuickiStore(
         }
     }
 
+    suspend fun deleteNotification(notificationId: String): Result<Unit> = runApiCall {
+        api.deleteNotification(notificationId)
+        _notifications.update { list -> list.filterNot { it.id == notificationId } }
+    }
+
     suspend fun markAllNotificationsRead(): Result<Unit> = runApiCall {
         api.markAllNotificationsRead()
         _notifications.update { list -> list.map { it.copy(read = true) } }
@@ -877,9 +895,30 @@ class ApiQuickiStore(
         PendingOnlinePayment("order", order.id, create)
     }
 
-    suspend fun cancelOrder(order: Order): Result<Unit> = runApiCall {
-        api.cancelOrder(order.id)
-        refreshAccountOrdersAndWallet()
+    suspend fun createOrderShareLink(orderId: String): Result<OrderShareLinkDto> = runApiCall {
+        api.createOrderShareLink(orderId)
+    }
+
+    suspend fun getStoreSuggestions(storeId: String, excludeItemIds: List<String>): Result<List<StoreItem>> = runApiCall {
+        api.getStoreSuggestions(storeId, excludeItemIds)
+    }
+
+    suspend fun getSearchSuggestions(): Result<SearchSuggestionsDto> = runApiCall {
+        val loc = prefs.getActiveLocationSnapshot()
+        val defAddr = _addresses.value.firstOrNull { it.defaultAddress } ?: _addresses.value.firstOrNull()
+        api.getSearchSuggestions(
+            lat = loc.lat ?: defAddr?.lat,
+            lng = loc.lng ?: defAddr?.lng,
+            addressId = loc.addressId ?: defAddr?.id
+        )
+    }
+
+    suspend fun clearSearchHistory(): Result<Unit> = runApiCall {
+        api.clearSearchHistory()
+    }
+
+    suspend fun getBookingInvoice(bookingId: String): Result<BookingInvoiceDto> = runApiCall {
+        api.getBookingInvoice(bookingId)
     }
 
     suspend fun getOrderInvoice(orderId: String): Result<OrderInvoiceDto> = runApiCall {
@@ -939,7 +978,7 @@ class ApiQuickiStore(
         packageId: String? = null
     ): Result<String> = runApiCall {
         val resolvedPkgId = resolvePackageId(provider, packageId)
-        val slotStart = resolveSlotStartIso(provider.id, dateKey, slot)
+        val slotStart = resolveSlotStartIso(provider.id, resolvedPkgId, dateKey, slot)
         val activeAddress = resolveActiveAddress(addressText)
         val loc = prefs.getActiveLocationSnapshot()
         val (booking, _) = api.createBooking(
@@ -969,7 +1008,7 @@ class ApiQuickiStore(
         packageId: String? = null
     ): Result<PendingOnlinePayment> = runApiCall {
         val resolvedPkgId = resolvePackageId(provider, packageId)
-        val slotStart = resolveSlotStartIso(provider.id, dateKey, slot)
+        val slotStart = resolveSlotStartIso(provider.id, resolvedPkgId, dateKey, slot)
         val activeAddress = resolveActiveAddress(addressText)
         val loc = prefs.getActiveLocationSnapshot()
         val (booking, totalPaise) = api.createBooking(
@@ -1010,7 +1049,11 @@ class ApiQuickiStore(
         slotLabel: String,
         slotStartIso: String? = null
     ): Result<Booking> = runApiCall {
-        val updated = api.rescheduleBooking(bookingId, dateKey, slotLabel, slotStartIso)
+        val booking = _bookings.value.firstOrNull { it.id == bookingId }
+            ?: api.getBookingDetail(bookingId)
+        require(booking.packageId.isNotBlank()) { "Service package information is unavailable. Refresh the booking." }
+        val start = slotStartIso ?: resolveSlotStartIso(booking.providerId, booking.packageId, dateKey, slotLabel)
+        val updated = api.rescheduleBooking(bookingId, dateKey, slotLabel, start)
         _bookings.update { list -> listOf(updated) + list.filterNot { it.id == bookingId } }
         updated
     }
@@ -1098,6 +1141,11 @@ class ApiQuickiStore(
         updated
     }
 
+    suspend fun requestAccountErasure(): Result<Unit> = runApiCall {
+        api.createPrivacyRequest("erasure", "Customer requested account deletion in the Android app.")
+        Unit
+    }
+
     suspend fun recordConsent(purpose: String, granted: Boolean): Result<ConsentRecord> = runApiCall {
         val saved = api.recordConsent(purpose, granted)
         _consents.update { list -> listOf(saved) + list.filterNot { it.purpose == saved.purpose } }
@@ -1134,26 +1182,92 @@ class ApiQuickiStore(
         razorpaySignature: String?
     ): Result<Unit> = runApiCall {
         val rzpOrder = razorpayOrderId?.takeIf { it.isNotBlank() } ?: pending.paymentCreate.razorpayOrderId
-        val result = if (!razorpaySignature.isNullOrBlank()) {
-            api.verifyPayment(
-                razorpayOrderId = rzpOrder,
-                razorpayPaymentId = razorpayPaymentId,
-                razorpaySignature = razorpaySignature,
-                paymentId = pending.paymentCreate.paymentId
-            )
-        } else if (pending.paymentCreate.paymentId.isNotBlank()) {
-            api.syncPayment(pending.paymentCreate.paymentId)
-        } else {
-            throw QuickiApiException(400, "INVALID_SIGNATURE", "Payment verification details were incomplete.")
+        val verifyRes = if (!razorpaySignature.isNullOrBlank()) {
+            runCatching {
+                api.verifyPayment(
+                    razorpayOrderId = rzpOrder,
+                    razorpayPaymentId = razorpayPaymentId,
+                    razorpaySignature = razorpaySignature,
+                    paymentId = pending.paymentCreate.paymentId
+                )
+            }.getOrNull()
+        } else null
+        val result = when {
+            verifyRes?.verified == true -> verifyRes
+            pending.paymentCreate.paymentId.isNotBlank() -> api.syncPayment(pending.paymentCreate.paymentId)
+            verifyRes != null -> verifyRes
+            else -> throw QuickiApiException(400, "INVALID_SIGNATURE", "Payment verification details were incomplete.")
         }
         if (!result.verified) {
             throw QuickiApiException(
                 402,
                 "PAYMENT_PENDING",
-                "Payment is still confirming (${result.status}). We will retry automatically."
+                "Payment is still confirming (${result.status}). If money was deducted, it will update shortly."
             )
         }
         prefs.clearPendingPayment()
+        refreshAccountOrdersAndWallet()
+    }
+
+    suspend fun verifyOrRecoverSavedPendingPayment(
+        razorpayPaymentId: String,
+        razorpayOrderId: String?,
+        razorpaySignature: String?
+    ): Result<String?> = runApiCall {
+        val saved = prefs.getPendingPaymentSnapshot() ?: return@runApiCall null
+        val rzpOrder = razorpayOrderId?.takeIf { it.isNotBlank() } ?: saved.razorpayOrderId
+        val verifyRes = if (!razorpaySignature.isNullOrBlank()) {
+            runCatching {
+                api.verifyPayment(
+                    razorpayOrderId = rzpOrder,
+                    razorpayPaymentId = razorpayPaymentId,
+                    razorpaySignature = razorpaySignature,
+                    paymentId = saved.paymentId
+                )
+            }.getOrNull()
+        } else null
+        val result = if (verifyRes?.verified == true) verifyRes else api.syncPayment(saved.paymentId)
+        if (!result.verified) {
+            throw QuickiApiException(
+                402,
+                "PAYMENT_PENDING",
+                "Payment is still confirming (${result.status}). If money was deducted, it will appear in your wallet shortly."
+            )
+        }
+        prefs.clearPendingPayment()
+        refreshAccountOrdersAndWallet()
+        when (saved.purpose) {
+            "wallet_topup" -> "₹${ApiJsonMapper.paiseToRupees(saved.amountPaise)} added to your Quiki Wallet!"
+            "booking" -> "Booking payment verified!"
+            else -> "Order payment verified!"
+        }
+    }
+
+    suspend fun reconcilePendingPaymentAndReport(): Result<String?> = runApiCall {
+        val pending = prefs.getPendingPaymentSnapshot() ?: return@runApiCall null
+        val ageMs = System.currentTimeMillis() - pending.createdAtMs
+        if (ageMs > 24L * 60L * 60L * 1000L) {
+            prefs.clearPendingPayment()
+            return@runApiCall null
+        }
+        val res = api.syncPayment(pending.paymentId)
+        if (res.verified) {
+            prefs.clearPendingPayment()
+            refreshAccountOrdersAndWallet()
+            when (pending.purpose) {
+                "wallet_topup" -> "Payment confirmed! ₹${ApiJsonMapper.paiseToRupees(pending.amountPaise)} added to Quiki Wallet."
+                "booking" -> "Booking payment confirmed!"
+                else -> "Order payment confirmed!"
+            }
+        } else if (res.status.equals("failed", ignoreCase = true) || res.status.equals("cancelled", ignoreCase = true) || res.status.equals("expired", ignoreCase = true)) {
+            prefs.clearPendingPayment()
+            null
+        } else {
+            null
+        }
+    }
+
+    suspend fun refreshWalletAndAccount(): Result<Unit> = runApiCall {
         refreshAccountOrdersAndWallet()
     }
 
@@ -1172,7 +1286,7 @@ class ApiQuickiStore(
     }
 
     suspend fun uploadProfileAvatar(base64DataUri: String, fileName: String): Result<String> = runApiCall {
-        val uploaded = api.uploadImageKitMedia(base64DataUri, fileName, folder = "/avatars")
+        val uploaded = api.uploadImageKitMedia(base64DataUri, fileName, folder = "avatars")
         require(uploaded.url.isNotBlank()) { "Avatar upload returned an empty URL." }
         val updated = api.updateMe(avatarUrl = uploaded.url)
         _profile.update { curr -> (curr ?: updated).copy(photoUrl = updated.photoUrl ?: uploaded.url) }
@@ -1229,12 +1343,18 @@ class ApiQuickiStore(
         rating: Int,
         comment: String
     ): Result<Unit> = runApiCall {
-        val normalizedType = if (targetType.equals("BOOKING", ignoreCase = true)) "provider" else "store"
+        val normalizedType = when (targetType.trim().uppercase()) {
+            "BOOKING", "PROVIDER" -> "provider"
+            "ITEM", "PRODUCT" -> "item"
+            "RIDER" -> "rider"
+            else -> "store"
+        }
+        val isBooking = normalizedType == "provider"
         api.postReview(
             targetType = normalizedType,
             targetId = targetId,
-            orderId = if (targetType.equals("ORDER", ignoreCase = true)) sourceId else null,
-            bookingId = if (targetType.equals("BOOKING", ignoreCase = true)) sourceId else null,
+            orderId = if (!isBooking && sourceId.isNotBlank()) sourceId else null,
+            bookingId = if (isBooking && sourceId.isNotBlank()) sourceId else null,
             rating = rating,
             comment = comment
         )
@@ -1496,9 +1616,10 @@ class ApiQuickiStore(
 
     private fun resolvePackageId(provider: ServiceProvider, explicitPackageId: String?): String {
         if (!explicitPackageId.isNullOrBlank()) return explicitPackageId
-        val matching = _packages.value.firstOrNull {
-            it.serviceType.name.equals(provider.serviceType, ignoreCase = true)
-        } ?: _packages.value.firstOrNull()
+        val matching = _packages.value.firstOrNull { it.id in provider.packageIds }
+            ?: _packages.value.firstOrNull {
+                provider.packageIds.isEmpty() && it.serviceType.name.equals(provider.serviceType, ignoreCase = true)
+            }
         return matching?.id ?: throw QuickiApiException(
             422,
             "VALIDATION_ERROR",
@@ -1506,9 +1627,10 @@ class ApiQuickiStore(
         )
     }
 
-    private fun resolveSlotStartIso(providerId: String, dateKey: String, slotLabel: String): String? {
-        val options = _slotOptionsByKey.value["${providerId}_$dateKey"].orEmpty()
-        return options.firstOrNull { it.label.equals(slotLabel, ignoreCase = true) }?.startIso
+    private suspend fun resolveSlotStartIso(providerId: String, packageId: String, dateKey: String, slotLabel: String): String {
+        val options = api.getProviderSlots(providerId, packageId, dateKey)
+        return options.firstOrNull { it.available && it.label.equals(slotLabel, ignoreCase = true) }?.startIso
+            ?: throw QuickiApiException(409, "SLOT_TAKEN", "This time slot is no longer available. Please select another.")
     }
 
     private suspend fun <T> runApiCall(block: suspend () -> T): Result<T> = try {

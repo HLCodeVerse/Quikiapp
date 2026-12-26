@@ -271,22 +271,24 @@ fun ProviderDetailAndBookingScreen(
     addressText: String,
     lockedSlots: Set<String>,
     loadingSlots: Boolean,
+    liveSlots: List<String>? = null,
     reviewsState: UiState<List<Review>>,
     isCreatingBooking: Boolean,
     initialPackageId: String? = null,
     servicePackages: List<ServicePackage> = emptyList(),
     onBack: () -> Unit,
     onAddAddress: () -> Unit = {},
-    onDateChanged: (String) -> Unit,
+    onDateChanged: (String, String?) -> Unit,
     onBookSlot: (dateKey: String, dateLabel: String, slot: String, notes: String, paymentMethod: PaymentMethod, overrideServicePrice: Long?, packageId: String?) -> Unit
 ) {
     val accent = LocalQuickiAccent.current
     val serviceEnum = remember(provider.serviceType) { safeEnum(provider.serviceType, ServiceType.ELECTRICIAN) }
-    val packages = remember(serviceEnum, servicePackages) {
-        servicePackages.filter { it.serviceType == serviceEnum }
+    val packages = remember(serviceEnum, servicePackages, provider.packageIds) {
+        if (provider.packageIds.isNotEmpty()) servicePackages.filter { it.id in provider.packageIds }
+        else servicePackages.filter { it.serviceType == serviceEnum }
     }
     var selectedPackage by remember(initialPackageId, packages) {
-        mutableStateOf(packages.find { it.id == initialPackageId })
+        mutableStateOf(packages.find { it.id == initialPackageId } ?: packages.firstOrNull())
     }
     val dateOptions = remember { nextBookingDates(7) }
     var selectedDate by remember { mutableStateOf(dateOptions.first()) }
@@ -296,9 +298,9 @@ fun ProviderDetailAndBookingScreen(
     }
     var paymentMethod by remember { mutableStateOf(PaymentMethod.CASH_ON_DELIVERY) }
 
-    LaunchedEffect(selectedDate.dateKey, provider.id) {
+    LaunchedEffect(selectedDate.dateKey, provider.id, selectedPackage?.id) {
         selectedSlot = null
-        onDateChanged(selectedDate.dateKey)
+        onDateChanged(selectedDate.dateKey, selectedPackage?.id)
     }
 
     val serviceCharge = (selectedPackage?.price?.toLong() ?: provider.priceStart)
@@ -490,8 +492,8 @@ fun ProviderDetailAndBookingScreen(
                             }
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            DEFAULT_SERVICE_SLOTS.forEach { slot ->
-                                val isLocked = slot in lockedSlots
+                            (liveSlots ?: DEFAULT_SERVICE_SLOTS).forEach { slot ->
+                                val isLocked = loadingSlots || (liveSlots == null && slot in lockedSlots)
                                 val isSel = selectedSlot == slot && !isLocked
                                 Surface(
                                     shape = RoundedCornerShape(QuickiRadius.pill),
@@ -660,7 +662,7 @@ fun ProviderDetailAndBookingScreen(
             ) {
                 PrimaryButton(
                     text = if (selectedSlot == null) "Select a time slot" else "Confirm Booking · ${formatRupees(estimatedTotal)}",
-                    enabled = !isCreatingBooking && selectedSlot != null && addressText.isNotBlank(),
+                    enabled = !isCreatingBooking && !loadingSlots && selectedSlot != null && (liveSlots == null || selectedSlot in liveSlots) && addressText.isNotBlank(),
                     loading = isCreatingBooking,
                     onClick = {
                         val slot = selectedSlot ?: return@PrimaryButton

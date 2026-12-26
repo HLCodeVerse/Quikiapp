@@ -113,84 +113,24 @@ fun ServicesAppHome(
         if (showBanners && serviceBanners.isNotEmpty()) {
             item(key = "services_hero", contentType = "banner") {
                 val b = serviceBanners.first()
-                Box(
+                Surface(
+                    onClick = { onOpenBanner?.invoke(b) ?: onOpenAllServices() },
+                    shape = RoundedCornerShape(QuickiRadius.card),
+                    color = Color(0xFFF3F4F6),
+                    shadowElevation = 2.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = QuickiSpacing.screenHorizontal)
-                        .height(148.dp)
-                        .clip(RoundedCornerShape(QuickiRadius.card))
-                        .background(heroBrush)
-                        .clickable { onOpenBanner?.invoke(b) ?: onOpenAllServices() }
+                        .height(152.dp)
                         .testTag("services_workbench_showcase")
                 ) {
-                    if (!b.imageUrl.isNullOrBlank()) {
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White,
-                            shadowElevation = 6.dp,
-                            modifier = Modifier
-                                .size(160.dp)
-                                .align(Alignment.CenterEnd)
-                                .offset(x = 34.dp, y = 4.dp)
-                        ) {
-                            QuickiShowcaseImage(
-                                drawableRes = 0,
-                                imageUrl = b.imageUrl,
-                                contentDescription = b.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth(if (!b.imageUrl.isNullOrBlank()) 0.64f else 1f)
-                            .fillMaxSize()
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column {
-                            Text(
-                                text = b.title,
-                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = Color.White,
-                                maxLines = 2
-                            )
-                            if (b.subtitle.isNotBlank()) {
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = b.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color.White.copy(alpha = 0.90f),
-                                    maxLines = 2
-                                )
-                            }
-                        }
-                        if (b.ctaLabel.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(QuickiRadius.pill),
-                                color = Color.White
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = b.ctaLabel,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = ServicesPrimary
-                                    )
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                        contentDescription = null,
-                                        tint = ServicesPrimary,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    QuickiShowcaseImage(
+                        drawableRes = 0,
+                        imageUrl = b.imageUrl,
+                        contentDescription = b.title.ifBlank { "Promotional banner" },
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
         }

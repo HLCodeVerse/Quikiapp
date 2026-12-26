@@ -86,6 +86,7 @@ import com.example.data.model.CategoryBrowseResult
 import com.example.data.model.CategoryItem
 import com.example.data.model.Coupon
 import com.example.data.model.ItemAddOn
+import com.example.data.model.ItemVariant
 import com.example.data.model.ServicePackage
 import com.example.data.model.ServiceProvider
 import com.example.data.model.ServiceType
@@ -278,6 +279,7 @@ fun SubcategoryExplorerScreen(
     onOpenStore: (Store) -> Unit,
     onOpenCart: () -> Unit,
     onAddItem: (Store, StoreItem, List<ItemAddOn>, Int) -> Unit,
+    onAddItemWithVariant: ((Store, StoreItem, List<ItemAddOn>, Int, ItemVariant?) -> Unit)? = null,
     onDecrementItem: (String) -> Unit,
     onToggleFavoriteStore: (String) -> Unit,
     onToggleFavoriteItem: (String) -> Unit,
@@ -690,7 +692,7 @@ fun SubcategoryExplorerScreen(
                                             onOpenStore = { if (store != null) onOpenStore(store) },
                                             onAdd = {
                                                 if (store != null) {
-                                                    if (item.addOns.isNotEmpty()) detailPair = store to item
+                                                    if (item.variants.size > 1 || item.addOns.isNotEmpty()) detailPair = store to item
                                                     else onAddItem(store, item, emptyList(), 1)
                                                 }
                                             },
@@ -743,7 +745,14 @@ fun SubcategoryExplorerScreen(
             onAddToCart = { addOns, qty ->
                 onAddItem(store, item, addOns, qty)
                 detailPair = null
-            }
+            },
+            onAddVariantToCart = onAddItemWithVariant?.let { cb ->
+                { variant, addOns, qty ->
+                    cb(store, item, addOns, qty, variant)
+                    detailPair = null
+                }
+            },
+            storeOpen = store.open
         )
     }
 }
@@ -800,6 +809,7 @@ fun DealsAndOffersScreen(
     onOpenStore: (Store) -> Unit,
     onOpenCart: () -> Unit,
     onAddItem: (Store, StoreItem, List<ItemAddOn>, Int) -> Unit,
+    onAddItemWithVariant: ((Store, StoreItem, List<ItemAddOn>, Int, ItemVariant?) -> Unit)? = null,
     onDecrementItem: (String) -> Unit,
     onToggleFavoriteItem: (String) -> Unit,
     onRetry: () -> Unit
@@ -987,7 +997,7 @@ fun DealsAndOffersScreen(
                                 onOpenStore = { if (store != null) onOpenStore(store) },
                                 onAdd = {
                                     if (store != null) {
-                                        if (item.addOns.isNotEmpty()) detailPair = store to item
+                                        if (item.variants.size > 1 || item.addOns.isNotEmpty()) detailPair = store to item
                                         else onAddItem(store, item, emptyList(), 1)
                                     }
                                 },
@@ -1016,7 +1026,14 @@ fun DealsAndOffersScreen(
             onAddToCart = { addOns, qty ->
                 onAddItem(store, item, addOns, qty)
                 detailPair = null
-            }
+            },
+            onAddVariantToCart = onAddItemWithVariant?.let { cb ->
+                { variant, addOns, qty ->
+                    cb(store, item, addOns, qty, variant)
+                    detailPair = null
+                }
+            },
+            storeOpen = store.open
         )
     }
 }
@@ -1117,6 +1134,7 @@ fun CatalogModeScreen(
     onOpenStore: (Store) -> Unit,
     onOpenCart: () -> Unit,
     onAddItem: (Store, StoreItem, List<ItemAddOn>, Int) -> Unit,
+    onAddItemWithVariant: ((Store, StoreItem, List<ItemAddOn>, Int, ItemVariant?) -> Unit)? = null,
     onDecrementItem: (String) -> Unit,
     onToggleFavoriteStore: (String) -> Unit,
     onToggleFavoriteItem: (String) -> Unit,
@@ -1202,7 +1220,7 @@ fun CatalogModeScreen(
                                     onOpenStore = { if (store != null) onOpenStore(store) },
                                     onAdd = {
                                         if (store != null) {
-                                            if (item.addOns.isNotEmpty()) detailPair = store to item
+                                            if (item.variants.size > 1 || item.addOns.isNotEmpty()) detailPair = store to item
                                             else onAddItem(store, item, emptyList(), 1)
                                         }
                                     },
@@ -1232,7 +1250,14 @@ fun CatalogModeScreen(
             onAddToCart = { addOns, qty ->
                 onAddItem(store, item, addOns, qty)
                 detailPair = null
-            }
+            },
+            onAddVariantToCart = onAddItemWithVariant?.let { cb ->
+                { variant, addOns, qty ->
+                    cb(store, item, addOns, qty, variant)
+                    detailPair = null
+                }
+            },
+            storeOpen = store.open
         )
     }
 }

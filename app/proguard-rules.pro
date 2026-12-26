@@ -26,3 +26,11 @@
 -dontwarn com.razorpay.**
 -keep class com.example.core.QuickiMessagingService { *; }
 
+# Security hardening: keep release stack frames minimal and strip verbose/debug logs when R8 is enabled
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+}

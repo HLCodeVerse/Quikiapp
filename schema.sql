@@ -51,7 +51,7 @@ CREATE TYPE public.incident_severity AS ENUM ('low', 'medium', 'high', 'critical
 CREATE TYPE public.ledger_type AS ENUM ('credit', 'debit', 'refund', 'cashback', 'referral', 'check_in', 'redeem', 'topup', 'adjustment');
 CREATE TYPE public.order_status AS ENUM ('pending_payment', 'placed', 'accepted', 'preparing', 'ready_for_pickup', 'picked_up', 'delivered', 'cancelled', 'rejected');
 CREATE TYPE public.outbox_status AS ENUM ('pending', 'processing', 'processed', 'dead_letter');
-CREATE TYPE public.payee_type AS ENUM ('store', 'rider', 'provider');
+CREATE TYPE public.payee_type AS ENUM ('store', 'rider', 'provider', 'item');
 CREATE TYPE public.payment_method AS ENUM ('razorpay', 'wallet', 'cod', 'upi_on_delivery');
 CREATE TYPE public.payment_purpose AS ENUM ('order', 'booking', 'wallet_topup');
 CREATE TYPE public.payment_status AS ENUM ('pending', 'authorized', 'paid', 'failed', 'refund_pending', 'partially_refunded', 'refunded');
@@ -144,6 +144,12 @@ CREATE TABLE public.app_config (
   update_message text,
   support_phone text,
   support_email text,
+  delivery_fee_slabs jsonb NOT NULL DEFAULT '[
+    {"min_subtotal_paise": 0, "fee_paise": 2000},
+    {"min_subtotal_paise": 50000, "fee_paise": 1500},
+    {"min_subtotal_paise": 80000, "fee_paise": 1000},
+    {"min_subtotal_paise": 2000000, "fee_paise": 0}
+  ]'::jsonb,
   updated_at timestamp with time zone NOT NULL DEFAULT now(),
   CONSTRAINT app_config_id_check CHECK ((id = 1)),
   CONSTRAINT app_config_pkey PRIMARY KEY (id)
@@ -601,6 +607,8 @@ CREATE TABLE public.items (
   track_stock boolean NOT NULL DEFAULT false,
   stock integer NOT NULL DEFAULT 0,
   low_stock_at integer NOT NULL DEFAULT 5,
+  rating numeric(3,2) NOT NULL DEFAULT 0,
+  rating_count integer NOT NULL DEFAULT 0,
   sort_order integer NOT NULL DEFAULT 0,
   deleted_at timestamp with time zone,
   created_at timestamp with time zone NOT NULL DEFAULT now(),
@@ -1491,6 +1499,7 @@ CREATE TABLE public.ticket_messages (
   sender_id uuid NOT NULL,
   body text NOT NULL,
   attachment_path text,
+  client_id uuid UNIQUE, -- migration 20261226124109_customer_state_details.sql (applied to live Supabase)
   created_at timestamp with time zone NOT NULL DEFAULT now(),
   CONSTRAINT ticket_messages_body_check CHECK ((length(body) <= 4000)),
   CONSTRAINT ticket_messages_pkey PRIMARY KEY (id)
@@ -1504,6 +1513,26 @@ CREATE TABLE public.user_roles (
   CONSTRAINT user_roles_pkey PRIMARY KEY (user_id, role)
 );
 
+-- Table: public.app_refresh_tokens
+CREATE TABLE IF NOT EXISTS public.app_refresh_tokens (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL,
+  token_hash text NOT NULL UNIQUE,
+  expires_at timestamptz NOT NULL,
+  revoked_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_refresh_tokens_user_id
+  ON public.app_refresh_tokens (user_id);
+
+CREATE INDEX IF NOT EXISTS idx_app_refresh_tokens_active
+  ON public.app_refresh_tokens (token_hash)
+  WHERE revoked_at IS NULL;
+
+ALTER TABLE public.app_refresh_tokens ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.app_refresh_tokens FROM anon, authenticated;
+
 -- Table: public.wallet_ledger
 CREATE TABLE public.wallet_ledger (
   id bigint NOT NULL,
@@ -1513,6 +1542,7 @@ CREATE TABLE public.wallet_ledger (
   amount bigint NOT NULL,
   balance_after bigint NOT NULL,
   reference_id uuid,
+  client_id uuid UNIQUE, -- migration 20261226124109_customer_state_details.sql (applied to live Supabase)
   idempotency_key text NOT NULL,
   created_at timestamp with time zone NOT NULL DEFAULT now(),
   CONSTRAINT wallet_ledger_amount_check CHECK ((amount <> 0)),
@@ -1569,6 +1599,70 @@ CREATE TABLE public.webhook_events (
   received_at timestamp with time zone NOT NULL DEFAULT now(),
   CONSTRAINT webhook_events_pkey PRIMARY KEY (event_id)
 );
+
+-- Table: public.home_headers
+-- Server-driven home screen header / theme configuration.
+-- Backend resolves per vertical + zone + schedule. No client RLS policies.
+CREATE TABLE public.home_headers (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  vertical public.vertical NOT NULL,
+  zone_id uuid REFERENCES public.service_zones(id),
+  name text NOT NULL,
+  config jsonb NOT NULL,
+  schema_version integer NOT NULL DEFAULT 1,
+  priority integer NOT NULL DEFAULT 0,
+  starts_at timestamp with time zone,
+  ends_at timestamp with time zone,
+  active boolean NOT NULL DEFAULT false,
+  updated_at timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT home_headers_schedule_check CHECK ((ends_at IS NULL OR starts_at IS NULL OR ends_at > starts_at)),
+  CONSTRAINT home_headers_pkey PRIMARY KEY (id)
+);
+
+ALTER TABLE public.home_headers ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.home_headers FROM anon, authenticated;
+
+-- Table: public.partner_applications
+-- Live Supabase migration: 20261226120208_create_partner_applications
+CREATE TABLE IF NOT EXISTS public.partner_applications (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  role text NOT NULL,
+  contact_name text NOT NULL,
+  phone text NOT NULL,
+  business_name text,
+  area text NOT NULL,
+  detail text,
+  licence_no text,
+  consent boolean NOT NULL,
+  status text NOT NULL DEFAULT 'pending'::text,
+  created_at timestamp with time zone NOT NULL DEFAULT now(),
+  CONSTRAINT partner_applications_area_check CHECK (((char_length(area) >= 2) AND (char_length(area) <= 200))),
+  CONSTRAINT partner_applications_business_name_check CHECK ((char_length(business_name) <= 120)),
+  CONSTRAINT partner_applications_consent_check CHECK (consent),
+  CONSTRAINT partner_applications_contact_name_check CHECK (((char_length(contact_name) >= 2) AND (char_length(contact_name) <= 80))),
+  CONSTRAINT partner_applications_detail_check CHECK ((char_length(detail) <= 120)),
+  CONSTRAINT partner_applications_licence_no_check CHECK ((char_length(licence_no) <= 40)),
+  CONSTRAINT partner_applications_phone_check CHECK ((phone ~ '^[6-9][0-9]{9}$'::text)),
+  CONSTRAINT partner_applications_phone_role_key UNIQUE (phone, role),
+  CONSTRAINT partner_applications_pkey PRIMARY KEY (id),
+  CONSTRAINT partner_applications_role_check CHECK ((role = ANY (ARRAY['restaurant'::text, 'seller'::text, 'rider'::text]))),
+  CONSTRAINT partner_applications_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text])))
+);
+
+ALTER TABLE public.partner_applications ENABLE ROW LEVEL SECURITY;
+
+-- Table: public.customer_state_details
+-- Private application fields with no column in marketplace tables (backend DB connection only).
+-- Added by migration 20261226124109_customer_state_details.sql (applied to live Supabase).
+CREATE TABLE IF NOT EXISTS public.customer_state_details (
+  collection text NOT NULL,
+  record_key text NOT NULL,
+  payload jsonb NOT NULL,
+  CONSTRAINT customer_state_details_pkey PRIMARY KEY (collection, record_key)
+);
+
+ALTER TABLE public.customer_state_details ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE public.customer_state_details FROM public, anon, authenticated;
 
 -- ============================================================================
 -- 3. FOREIGN KEY CONSTRAINTS
@@ -1719,6 +1813,7 @@ ALTER TABLE public.wallet_ledger ADD CONSTRAINT wallet_ledger_user_id_fkey FOREI
 ALTER TABLE public.wallet_topup_intents ADD CONSTRAINT wallet_topup_intents_user_id_fkey FOREIGN KEY (user_id) REFERENCES profiles(id);
 ALTER TABLE public.wallets ADD CONSTRAINT wallets_user_id_fkey FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE RESTRICT;
 ALTER TABLE public.warranty_claims ADD CONSTRAINT warranty_claims_booking_id_fkey FOREIGN KEY (booking_id) REFERENCES bookings(id);
+ALTER TABLE public.home_headers ADD CONSTRAINT home_headers_zone_id_fkey FOREIGN KEY (zone_id) REFERENCES service_zones(id);
 
 -- ============================================================================
 -- 4. INDEXES
@@ -2140,7 +2235,8 @@ begin
    where target_type=r.target_type and target_id=r.target_id and published;
   if r.target_type='store' then update stores set rating=a, rating_count=n where id=r.target_id;
   elsif r.target_type='rider' then update riders set rating=a, rating_count=n where id=r.target_id;
-  else update providers set rating=a, rating_count=n where id=r.target_id; end if;
+  elsif r.target_type='provider' then update providers set rating=a, rating_count=n where id=r.target_id;
+  elsif r.target_type='item' then update items set rating=a, rating_count=n where id=r.target_id; end if;
   return null;
 end $function$;
 
@@ -2150,11 +2246,28 @@ CREATE OR REPLACE FUNCTION private.secure_otp()
  LANGUAGE plpgsql
  SET search_path TO 'public', 'extensions'
 AS $function$
-declare code text := lpad((('x'||encode(extensions.gen_random_bytes(4),'hex'))::bit(32)::bigint % 10000)::text,4,'0');
-begin
-  if tg_table_name='order_otps' then new.delivery_otp := code; else new.start_otp := code; end if;
-  return new;
-end $function$;
+DECLARE
+  existing_code text;
+  generated_code text := lpad((('x' || encode(extensions.gen_random_bytes(4), 'hex'))::bit(32)::bigint % 1000000)::text, 6, '0');
+BEGIN
+  IF tg_table_name = 'order_otps' THEN
+    existing_code := btrim(coalesce(new.delivery_otp, ''));
+    IF existing_code = '' OR existing_code !~ '^[0-9]{4,8}$' THEN
+      new.delivery_otp := generated_code;
+    ELSE
+      new.delivery_otp := existing_code;
+    END IF;
+  ELSE
+    existing_code := btrim(coalesce(new.start_otp, ''));
+    IF existing_code = '' OR existing_code !~ '^[0-9]{4,8}$' THEN
+      new.start_otp := generated_code;
+    ELSE
+      new.start_otp := existing_code;
+    END IF;
+  END IF;
+  RETURN new;
+END
+$function$;
 
 -- private.store_access
 CREATE OR REPLACE FUNCTION private.store_access(s uuid, perm text DEFAULT NULL::text)
@@ -2165,6 +2278,14 @@ CREATE OR REPLACE FUNCTION private.store_access(s uuid, perm text DEFAULT NULL::
 AS $function$ select exists(select 1 from stores where id = s and owner_id = auth.uid())
    or (perm is distinct from 'owner' and exists(select 1 from store_staff
         where store_id = s and user_id = auth.uid() and active and (perm is null or perm = any(permissions)))) $function$;
+
+-- private.set_updated_at
+CREATE OR REPLACE FUNCTION private.set_updated_at()
+ RETURNS trigger
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'pg_catalog', 'public'
+AS $function$ begin new.updated_at = now(); return new; end $function$;
 
 -- private.touch
 CREATE OR REPLACE FUNCTION private.touch()
@@ -3090,6 +3211,7 @@ CREATE POLICY claim ON public.warranty_claims AS PERMISSIVE FOR INSERT TO public
   WHERE ((b.id = warranty_claims.booking_id) AND (b.user_id = auth.uid()) AND (b.status = 'completed'::booking_status) AND ((b.completed_at + make_interval(days => p.warranty_days)) > now()))))));
 CREATE POLICY read ON public.warranty_claims AS PERMISSIVE FOR SELECT TO public USING (private.can_see_booking(booking_id));
 CREATE POLICY work ON public.warranty_claims AS PERMISSIVE FOR UPDATE TO public USING (private.has_role(VARIADIC ARRAY['ops'::app_role, 'support'::app_role]));
+CREATE POLICY partner_applications_insert ON public.partner_applications AS PERMISSIVE FOR INSERT TO anon, authenticated WITH CHECK ((status = 'pending'::text));
 CREATE POLICY read ON public.webhook_events AS PERMISSIVE FOR SELECT TO public USING (private.has_role(VARIADIC ARRAY['finance'::app_role]));
 CREATE POLICY kyc_owner_upload ON storage.objects AS PERMISSIVE FOR INSERT TO authenticated WITH CHECK (((bucket_id = 'kyc'::text) AND ((storage.foldername(name))[1] = (auth.uid())::text)));
 CREATE POLICY kyc_scoped_read ON storage.objects AS PERMISSIVE FOR SELECT TO authenticated USING (((bucket_id = 'kyc'::text) AND (((storage.foldername(name))[1] = (auth.uid())::text) OR private.can_manage_operations())));
@@ -3107,5 +3229,163 @@ CREATE POLICY support_scoped_read ON storage.objects AS PERMISSIVE FOR SELECT TO
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types) VALUES ('kyc', 'kyc', false, 10485760, ARRAY['image/jpeg', 'image/png', 'image/webp', 'application/pdf']) ON CONFLICT (id) DO NOTHING;
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types) VALUES ('media', 'media', true, 5242880, ARRAY['image/jpeg', 'image/png', 'image/webp']) ON CONFLICT (id) DO NOTHING;
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types) VALUES ('support', 'support', false, 10485760, ARRAY['image/jpeg', 'image/png', 'image/webp', 'application/pdf']) ON CONFLICT (id) DO NOTHING;
+
+-- ============================================================================
+-- 9. TRIGGERS (42 live public triggers synced from Supabase)
+-- ============================================================================
+CREATE TRIGGER touch BEFORE UPDATE ON public.addresses FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.app_config FOR EACH ROW EXECUTE FUNCTION private.audit();
+CREATE TRIGGER touch BEFORE UPDATE ON public.app_config FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER secure_otp BEFORE INSERT ON public.booking_otps FOR EACH ROW EXECUTE FUNCTION private.secure_otp();
+CREATE TRIGGER booking_created AFTER INSERT ON public.bookings FOR EACH ROW EXECUTE FUNCTION private.on_booking_status();
+CREATE TRIGGER booking_status_changed AFTER UPDATE OF status ON public.bookings FOR EACH ROW WHEN ((old.status IS DISTINCT FROM new.status)) EXECUTE FUNCTION private.on_booking_status();
+CREATE TRIGGER touch BEFORE UPDATE ON public.bookings FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER touch BEFORE UPDATE ON public.carts FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER touch BEFORE UPDATE ON public.categories FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.coupons FOR EACH ROW EXECUTE FUNCTION private.audit();
+CREATE TRIGGER touch BEFORE UPDATE ON public.device_tokens FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER guard BEFORE UPDATE ON public.items FOR EACH ROW EXECUTE FUNCTION private.guard('id', 'store_id');
+CREATE TRIGGER touch BEFORE UPDATE ON public.items FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER check_item BEFORE INSERT ON public.order_items FOR EACH ROW EXECUTE FUNCTION private.check_order_item();
+CREATE TRIGGER secure_otp BEFORE INSERT ON public.order_otps FOR EACH ROW EXECUTE FUNCTION private.secure_otp();
+CREATE TRIGGER check_hours BEFORE INSERT ON public.orders FOR EACH ROW EXECUTE FUNCTION private.check_order_hours();
+CREATE TRIGGER order_created AFTER INSERT ON public.orders FOR EACH ROW EXECUTE FUNCTION private.on_order_status();
+CREATE TRIGGER order_status_changed AFTER UPDATE OF status ON public.orders FOR EACH ROW WHEN ((old.status IS DISTINCT FROM new.status)) EXECUTE FUNCTION private.on_order_status();
+CREATE TRIGGER touch BEFORE UPDATE ON public.orders FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER touch BEFORE UPDATE ON public.payments FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.payouts FOR EACH ROW EXECUTE FUNCTION private.audit();
+CREATE TRIGGER guard BEFORE UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION private.guard('id', 'status', 'phone', 'referral_code', 'referred_by', 'last_check_in');
+CREATE TRIGGER touch BEFORE UPDATE ON public.profiles FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER audit_provider AFTER UPDATE OF status, commission_pct ON public.providers FOR EACH ROW EXECUTE FUNCTION private.audit();
+CREATE TRIGGER guard BEFORE UPDATE ON public.providers FOR EACH ROW EXECUTE FUNCTION private.guard('id', 'zone_id', 'status', 'commission_pct', 'cash_due_paise', 'rating', 'rating_count');
+CREATE TRIGGER touch BEFORE UPDATE ON public.providers FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.refunds FOR EACH ROW EXECUTE FUNCTION private.audit();
+CREATE TRIGGER guard BEFORE UPDATE ON public.reviews FOR EACH ROW EXECUTE FUNCTION private.guard('user_id', 'target_id', 'rating', 'comment', 'published');
+CREATE TRIGGER rating AFTER INSERT OR DELETE OR UPDATE ON public.reviews FOR EACH ROW EXECUTE FUNCTION private.refresh_rating();
+CREATE TRIGGER touch BEFORE UPDATE ON public.rider_locations FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER touch BEFORE UPDATE ON public.rider_private FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER audit_rider AFTER UPDATE OF status, cash_limit_paise ON public.riders FOR EACH ROW EXECUTE FUNCTION private.audit();
+CREATE TRIGGER touch BEFORE UPDATE ON public.riders FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.service_zones FOR EACH ROW EXECUTE FUNCTION private.audit();
+CREATE TRIGGER touch BEFORE UPDATE ON public.service_zones FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER touch BEFORE UPDATE ON public.store_private FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER audit_store AFTER UPDATE OF status, commission_pct, owner_id ON public.stores FOR EACH ROW EXECUTE FUNCTION private.audit();
+CREATE TRIGGER guard BEFORE UPDATE ON public.stores FOR EACH ROW EXECUTE FUNCTION private.guard('id', 'owner_id', 'zone_id', 'vertical', 'status', 'commission_pct', 'rating', 'rating_count');
+CREATE TRIGGER touch BEFORE UPDATE ON public.stores FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER touch BEFORE UPDATE ON public.support_tickets FOR EACH ROW EXECUTE FUNCTION private.touch();
+CREATE TRIGGER audit AFTER INSERT OR DELETE OR UPDATE ON public.user_roles FOR EACH ROW EXECUTE FUNCTION private.audit();
+CREATE TRIGGER touch BEFORE UPDATE ON public.wallets FOR EACH ROW EXECUTE FUNCTION private.touch();
+
+-- ============================================================================
+-- 10. REALTIME PUBLICATION (7 live tables synced from Supabase)
+-- ============================================================================
+-- bookings, delivery_assignments, notifications, order_events, orders, rider_locations, ticket_messages
+-- ALTER PUBLICATION supabase_realtime ADD TABLE public.bookings, public.delivery_assignments, public.notifications, public.order_events, public.orders, public.rider_locations, public.ticket_messages;
+
+-- Hardening (migration 20261226215000_fix_secure_otp_and_hardening.sql)
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE public.stores FROM anon;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE public.providers FROM anon;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE public.notifications FROM anon;
+REVOKE ALL ON TABLE public.app_refresh_tokens FROM public, anon, authenticated;
+
+-- Hardening (migration 20261226221000_revoke_anon_grants_hardening.sql)
+-- Defense-in-depth hardening: revoke direct write/truncate privileges from `anon`
+-- across all public tables (TRUNCATE bypasses RLS!), and revoke direct SELECT from
+-- `anon` on private/transactional/internal tables.
+-- The Fastify backend connects via privileged server role (DATABASE_URL), so API
+-- endpoints continue to operate normally while a leaked anon key cannot touch data.
+
+DO $$
+DECLARE
+  r RECORD;
+BEGIN
+  -- 1. Revoke INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER from `anon` on EVERY public table.
+  FOR r IN
+    SELECT tablename
+    FROM pg_tables
+    WHERE schemaname = 'public'
+      AND tablename NOT IN ('spatial_ref_sys')
+  LOOP
+    EXECUTE format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE public.%I FROM anon;', r.tablename);
+  END LOOP;
+
+  -- 2. Revoke SELECT from `anon` on all private / transactional / internal tables.
+  -- (Only intentionally public catalog tables like stores, items, categories, banners,
+  --  home_headers, service_zones, service_packages, providers, app_config remain RLS-guarded.)
+  FOR r IN
+    SELECT tablename
+    FROM pg_tables
+    WHERE schemaname = 'public'
+      AND tablename IN (
+        '_schema_migrations',
+        'addresses',
+        'app_refresh_tokens',
+        'audit_log',
+        'booking_events',
+        'booking_otps',
+        'bookings',
+        'cart_items',
+        'carts',
+        'cash_collections',
+        'consent_records',
+        'customer_state_details',
+        'delivery_assignments',
+        'device_tokens',
+        'earnings',
+        'favorites',
+        'fraud_signals',
+        'incident_records',
+        'inventory_movements',
+        'notifications',
+        'order_events',
+        'order_items',
+        'order_otps',
+        'orders',
+        'partner_applications',
+        'payee_bank_accounts',
+        'payments',
+        'payout_approvals',
+        'payouts',
+        'platform_ledger',
+        'privacy_requests',
+        'profiles',
+        'provider_private',
+        'quote_snapshots',
+        'refunds',
+        'rider_cash_deposits',
+        'rider_location_history',
+        'rider_locations',
+        'rider_private',
+        'rider_shifts',
+        'role_change_requests',
+        'store_private',
+        'store_staff',
+        'support_tickets',
+        'ticket_messages',
+        'user_roles',
+        'wallet_ledger',
+        'wallet_topup_intents',
+        'wallets',
+        'warranty_claims',
+        'webhook_events'
+      )
+  LOOP
+    EXECUTE format('REVOKE SELECT ON TABLE public.%I FROM anon;', r.tablename);
+  END LOOP;
+
+  -- 3. Also ensure `authenticated` cannot TRUNCATE any table in public.
+  FOR r IN
+    SELECT tablename
+    FROM pg_tables
+    WHERE schemaname = 'public'
+      AND tablename NOT IN ('spatial_ref_sys')
+  LOOP
+    EXECUTE format('REVOKE TRUNCATE ON TABLE public.%I FROM authenticated;', r.tablename);
+  END LOOP;
+END $$;
+
+-- 4. Prevent future tables created in public from granting writes to anon.
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLES FROM anon;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE TRUNCATE ON TABLES FROM authenticated;
 
 COMMIT;

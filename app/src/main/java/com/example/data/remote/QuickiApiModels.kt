@@ -6,6 +6,8 @@ import com.example.data.model.AppNotification
 import com.example.data.model.Banner
 import com.example.data.model.Booking
 import com.example.data.model.BookingExtraDto
+import com.example.data.model.BookingInvoiceDto
+import com.example.data.model.BookingInvoiceExtraDto
 import com.example.data.model.BookingStatus
 import com.example.data.model.CategoryItem
 import com.example.data.model.CategoryBrowseResult
@@ -102,6 +104,37 @@ data class ServiceSlotOption(
     val available: Boolean = true
 )
 
+data class HomeHeaderDto(
+    val id: String = "",
+    val vertical: String = "FOOD",
+    val title: String = "",
+    val subtitle: String? = null,
+    val textColor: String? = null,
+    val statusBarIcons: String = "light",
+    val bgType: String = "gradient",
+    val bgColors: List<String> = emptyList(),
+    val bgImageUrl: String? = null,
+    val ctaLabel: String? = null,
+    val ctaDeepLink: String? = null,
+    val searchHints: List<String> = emptyList()
+)
+
+data class OrderShareLinkDto(
+    val orderId: String,
+    val shareUrl: String,
+    val appDeepLink: String? = null,
+    val expiresAt: String? = null
+)
+
+data class SearchSuggestionsDto(
+    val mealPeriod: String = "",
+    val mealPeriodLabel: String = "",
+    val recentSearches: List<String> = emptyList(),
+    val popularSearches: List<String> = emptyList(),
+    val timeBasedSuggestions: List<StoreItem> = emptyList(),
+    val bestSellers: List<StoreItem> = emptyList()
+)
+
 data class HomeResponseDto(
     val banners: List<Banner>,
     val categories: List<CategoryItem> = emptyList(),
@@ -110,7 +143,8 @@ data class HomeResponseDto(
     val providers: List<ServiceProvider>,
     val packages: List<ServicePackage>,
     val serviceable: Boolean,
-    val serviceabilityReason: String?
+    val serviceabilityReason: String?,
+    val header: HomeHeaderDto? = null
 )
 
 data class CategoryItemsResponseDto(
@@ -194,6 +228,13 @@ data class StorageUploadIntentDto(
 )
 
 object ApiJsonMapper {
+    fun formatServiceSlot(iso: String): String =
+        parseTimestamp(iso)?.toDate()?.let { date ->
+            SimpleDateFormat("hh:mm a", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("Asia/Kolkata")
+            }.format(date)
+        } ?: "Scheduled"
+
     fun paiseToRupees(paise: Long): Long = (paise / 100L).coerceAtLeast(0L)
 
     fun rupeesToPaise(rupees: Long): Long = (rupees * 100L).coerceAtLeast(0L)
@@ -457,7 +498,7 @@ object ApiJsonMapper {
         val notifPrefs = if (prefsObj != null) {
             NotificationPrefs(
                 orderUpdates = prefsObj.optBooleanCompat("order_updates", "orderUpdates", default = true),
-                promotional = prefsObj.optBooleanCompat("promotional", default = true),
+                promotional = prefsObj.optBooleanCompat("marketing", "promotional", default = true),
                 sms = prefsObj.optBooleanCompat("sms", default = true),
                 push = prefsObj.optBooleanCompat("push", default = true)
             )
@@ -503,8 +544,8 @@ object ApiJsonMapper {
         return Address(
             id = obj.optStringOrNull("id", "address_id", "addressId").orEmpty(),
             label = obj.optStringOrNull("label") ?: "Home",
-            recipientName = obj.optStringOrNull("recipient_name", "recipientName", "receiver_name", "receiverName").orEmpty(),
-            recipientPhone = obj.optStringOrNull("recipient_phone", "recipientPhone", "receiver_phone", "receiverPhone").orEmpty(),
+            recipientName = obj.optStringOrNull("contact_name", "contactName", "recipient_name", "recipientName", "receiver_name", "receiverName").orEmpty(),
+            recipientPhone = obj.optStringOrNull("contact_phone", "contactPhone", "recipient_phone", "recipientPhone", "receiver_phone", "receiverPhone").orEmpty(),
             fullAddress = combinedLine,
             landmark = obj.optStringOrNull("landmark"),
             city = obj.optStringOrNull("city") ?: "",
@@ -795,7 +836,7 @@ object ApiJsonMapper {
             val matchedPkgs = packages.filter { pkg ->
                 pkg.id in p.packageIds ||
                     p.id in pkg.providerIds ||
-                    pkg.serviceType.name == p.serviceType
+                    (p.packageIds.isEmpty() && pkg.serviceType.name == p.serviceType)
             }
             if (matchedPkgs.isEmpty()) return@map p
             val minPkgPrice = matchedPkgs.minOf { it.price.toLong() }
@@ -901,12 +942,32 @@ object ApiJsonMapper {
                 val itObj = itemsArr.optJSONObject(i) ?: continue
                 val unitPaise = itObj.optLongCompat("unit_price_paise", "unitPricePaise", "price_paise", default = -1L)
                 val unitPrice = if (unitPaise >= 0L) paiseToRupees(unitPaise) else itObj.optLongCompat("unit_price", "price", default = 0L)
-                val addOnPaise = itObj.optLongCompat("addon_total_paise", "addons_paise", "addonTotalPaise", default = -1L)
+                val addOnPaise = itObj.optLongCompat("addon_total_paise", "addons_paise", "addonTotalPaise", "addonsTotalPaise", default = -1L)
                 val addOnTotal = if (addOnPaise >= 0L) paiseToRupees(addOnPaise) else itObj.optLongCompat("addon_total", default = 0L)
                 val addOnNamesArr = itObj.optJSONArray("addon_names") ?: itObj.optJSONArray("addonNames") ?: JSONArray()
-                val addOnNames = addOnNamesArr.toStringList()
+                val addOnNames = addOnNamesArr.toStringList().ifEmpty {
+                    val snapshot = itObj.optJSONArray("addonsSnapshot") ?: JSONArray()
+                    buildList {
+                        for (j in 0 until snapshot.length()) {
+                            snapshot.optJSONObject(j)?.optStringOrNull("name")?.let { add(it) }
+                        }
+                    }
+                }
                 val lineOrderItemId = itObj.optStringOrNull("order_item_id", "orderItemId", "id").orEmpty()
                 val subObj = itObj.optJSONObject("substitution") ?: itObj.optJSONObject("substitution_request")
+                    ?: itObj.optJSONObject("substitutionPayload")?.let { proposal ->
+                        JSONObject().apply {
+                            put("id", lineOrderItemId)
+                            put("order_item_id", lineOrderItemId)
+                            put("original_name", itObj.optStringOrNull("itemNameSnapshot", "item_name"))
+                            put("replacement_item_id", proposal.optStringOrNull("replacementItemId"))
+                            put("replacement_name", proposal.optStringOrNull("replacementName"))
+                            put("replacement_price_paise", proposal.optLongCompat("replacementPricePaise"))
+                            put("reason", proposal.optStringOrNull("reason"))
+                            put("status", if (itObj.optStringOrNull("substitutionStatus") == "proposed") "PENDING"
+                                else itObj.optStringOrNull("substitutionStatus") ?: "PENDING")
+                        }
+                    }
                 val lineSub = subObj?.let(::parseSubstitution)?.also { parsed ->
                     if (parsedSubstitutions.none { it.orderItemId == parsed.orderItemId && it.id == parsed.id }) {
                         parsedSubstitutions.add(parsed)
@@ -915,8 +976,8 @@ object ApiJsonMapper {
                 add(
                     OrderLineItem(
                         itemId = itObj.optStringOrNull("item_id", "itemId").orEmpty(),
-                        name = itObj.optStringOrNull("item_name", "itemName", "name") ?: "Item",
-                        quantity = itObj.optLongCompat("quantity", default = 1L),
+                        name = itObj.optStringOrNull("item_name", "itemName", "itemNameSnapshot", "name") ?: "Item",
+                        quantity = itObj.optLongCompat("quantity", "qty", default = 1L),
                         unitPrice = unitPrice,
                         addOnTotal = addOnTotal,
                         addOnNames = addOnNames,
@@ -1039,14 +1100,17 @@ object ApiJsonMapper {
     }
 
     fun parseBookingExtra(obj: JSONObject): BookingExtraDto {
-        val amtPaise = obj.optLongCompat("amount_paise", "amountPaise", "price_paise", default = -1L)
+        val amtPaise = obj.optLongCompat("amount_paise", "amountPaise", "price_paise", "totalCostPaise", "total_cost_paise", default = -1L)
         val amt = if (amtPaise >= 0L) paiseToRupees(amtPaise) else obj.optLongCompat("amount", "price", default = 0L)
         return BookingExtraDto(
             id = obj.optStringOrNull("id", "extra_id").orEmpty(),
             title = obj.optStringOrNull("title", "name", "reason") ?: "Extra Charge",
             description = obj.optStringOrNull("description", "notes"),
             amount = amt,
-            status = (obj.optStringOrNull("status") ?: "PENDING").uppercase()
+            status = when (val status = (obj.optStringOrNull("status") ?: "PENDING").uppercase()) {
+                "REQUESTED" -> "PENDING"
+                else -> status
+            }
         )
     }
 
@@ -1069,7 +1133,7 @@ object ApiJsonMapper {
         val providerObj = obj.optJSONObject("provider")
         val slotStart = obj.optStringOrNull("scheduled_start", "scheduledStart", "slot_start")
         val slotLabel = obj.optStringOrNull("slot_label", "slotLabel", "slot")
-            ?: slotStart?.substringAfter("T")?.take(5)
+            ?: slotStart?.let { formatServiceSlot(it) }
             ?: "Scheduled"
         val extrasArr = obj.optJSONArray("extras") ?: obj.optJSONArray("booking_extras") ?: obj.optJSONArray("extra_charges")
         val extras = buildList {
@@ -1094,10 +1158,12 @@ object ApiJsonMapper {
             slot = slotLabel,
             slotKey = "${obj.optStringOrNull("provider_id", "providerId").orEmpty()}_${slotStart ?: slotLabel}",
             scheduledStart = slotStart,
+            packageId = obj.optStringOrNull("package_id", "packageId").orEmpty(),
             addressText = addrText,
             notes = obj.optStringOrNull("notes"),
             visitingFee = money("visiting_fee_paise", "visitingFeePaise", "visiting_fee"),
-            estimatedPrice = money("price_paise", "pricePaise", "estimated_price"),
+            estimatedPrice = money("package_price_paise", "packagePricePaise", "estimated_price").takeIf { it > 0L }
+                ?: money("price_paise", "pricePaise", "price"),
             platformFee = money("platform_fee_paise", "platformFeePaise", "platform_fee"),
             total = money("total_paise", "totalPaise", "total"),
             paymentMethod = mapPaymentMethod(obj.optStringOrNull("payment_method", "paymentMethod")).name,
@@ -1107,7 +1173,7 @@ object ApiJsonMapper {
             paymentStatus = (obj.optStringOrNull("payment_status", "paymentStatus") ?: "pending").uppercase(),
             paymentId = obj.optStringOrNull("payment_id", "paymentId"),
             status = mapBookingStatus(obj.optStringOrNull("status")).name,
-            otp = obj.optStringOrNull("start_otp", "startOtp", "otp").orEmpty(),
+            otp = obj.optStringOrNull("start_otp", "startOtp", "start_otp_owner_only", "otp").orEmpty(),
             statusChangedAtMs = System.currentTimeMillis(),
             reviewed = obj.optBooleanCompat("reviewed", default = false),
             userRating = obj.optLongCompat("user_rating", "userRating", default = -1L).takeIf { it > 0L },
@@ -1121,6 +1187,55 @@ object ApiJsonMapper {
             extras = extras,
             createdAt = parseTimestamp(obj.optStringOrNull("created_at", "createdAt")),
             updatedAt = parseTimestamp(obj.optStringOrNull("updated_at", "updatedAt"))
+        )
+    }
+
+    fun parseBookingInvoice(obj: JSONObject, bookingIdFallback: String = ""): BookingInvoiceDto {
+        val inv = obj.optJSONObject("invoice") ?: obj
+        val breakdown = inv.optJSONObject("breakdown")
+        fun money(vararg keys: String): Long {
+            val top = inv.optLongCompat(*keys, default = -1L)
+            if (top >= 0L) return paiseToRupees(top)
+            val nested = breakdown?.optLongCompat(*keys, default = -1L) ?: -1L
+            return if (nested >= 0L) paiseToRupees(nested) else 0L
+        }
+        val extrasArr = inv.optJSONArray("extras") ?: JSONArray()
+        val extras = buildList {
+            for (i in 0 until extrasArr.length()) {
+                val e = extrasArr.optJSONObject(i) ?: continue
+                val unitPaise = e.optLongCompat("unit_cost_paise", "unitCostPaise", default = 0L)
+                val amtPaise = e.optLongCompat("amount_paise", "total_cost_paise", "totalCostPaise", default = unitPaise)
+                add(
+                    BookingInvoiceExtraDto(
+                        id = e.optStringOrNull("id").orEmpty(),
+                        description = e.optStringOrNull("description", "title") ?: "Extra work",
+                        qty = e.optLongCompat("qty", "quantity", default = 1L),
+                        unitCost = paiseToRupees(unitPaise),
+                        amount = paiseToRupees(amtPaise),
+                        status = (e.optStringOrNull("status") ?: "REQUESTED").uppercase()
+                    )
+                )
+            }
+        }
+        return BookingInvoiceDto(
+            bookingId = inv.optStringOrNull("booking_id", "bookingId") ?: bookingIdFallback,
+            bookingNo = inv.optStringOrNull("booking_no", "bookingNo") ?: "BKG-${bookingIdFallback.take(8).uppercase()}",
+            status = (inv.optStringOrNull("status") ?: "").uppercase(),
+            issuedAt = inv.optStringOrNull("issued_at", "issuedAt", "created_at", "createdAt"),
+            providerName = inv.optStringOrNull("provider_name", "providerName") ?: "Quiki Pro",
+            packageName = inv.optStringOrNull("package_name", "packageName") ?: "Home Service",
+            serviceType = inv.optStringOrNull("service_type", "serviceType") ?: "Home Service",
+            addressText = inv.optStringOrNull("address_text", "addressText").orEmpty(),
+            paymentMethod = mapPaymentMethod(inv.optStringOrNull("payment_method", "paymentMethod")).label,
+            paymentStatus = (inv.optStringOrNull("payment_status", "paymentStatus") ?: "PENDING").uppercase(),
+            packagePrice = money("price_paise", "package_price_paise", "packagePricePaise"),
+            visitingFee = money("visiting_fee_paise", "visitingFeePaise"),
+            taxAmount = money("tax_paise", "taxPaise"),
+            platformFee = money("platform_fee_paise", "platformFeePaise"),
+            extrasTotal = money("extras_total_paise", "extrasTotalPaise"),
+            discount = money("discount_paise", "coupon_discount_paise", "couponDiscountPaise"),
+            total = money("total_paise", "totalPaise"),
+            extras = extras
         )
     }
 
@@ -1220,7 +1335,7 @@ object ApiJsonMapper {
             entityId = obj.optStringOrNull("entity_id", "entityId", "order_id", "booking_id").orEmpty(),
             amount = amt,
             status = (obj.optStringOrNull("status") ?: "PENDING").uppercase(),
-            reason = obj.optStringOrNull("reason"),
+            reason = obj.optStringOrNull("reason", "note", "reasonCode"),
             method = obj.optStringOrNull("method", "refund_to"),
             createdAt = parseTimestamp(obj.optStringOrNull("created_at", "createdAt"))
         )
@@ -1266,7 +1381,7 @@ object ApiJsonMapper {
             id = obj.optStringOrNull("id").orEmpty(),
             purpose = obj.optStringOrNull("purpose", "consent_type") ?: "essential_processing",
             granted = obj.optBooleanCompat("granted", "is_granted", "accepted", default = false),
-            version = obj.optStringOrNull("version", "policy_version"),
+            version = obj.optStringOrNull("notice_version", "noticeVersion", "version", "policy_version"),
             updatedAt = parseTimestamp(obj.optStringOrNull("updated_at", "updatedAt", "created_at"))
         )
     }
@@ -1325,11 +1440,11 @@ object ApiJsonMapper {
 
     fun parseWalletTransaction(obj: JSONObject): WalletTransaction {
         val rawAmt = obj.optLongCompat("amount_paise", "amountPaise", "amount", default = 0L)
-        val typeRaw = (obj.optStringOrNull("type") ?: "credit").uppercase()
+        val typeRaw = (obj.optStringOrNull("type", "entry_type", "entryType") ?: "credit").uppercase()
         val rupees = paiseToRupees(kotlin.math.abs(rawAmt))
         val mappedType = when {
-            typeRaw in setOf("DEBIT", "REDEEM") || rawAmt < 0L -> "DEBIT"
-            typeRaw == "REFUND" -> "REFUND"
+            typeRaw in setOf("DEBIT", "REDEEM", "ORDER_DEBIT", "BOOKING_DEBIT", "ADJUSTMENT_DEBIT") || rawAmt < 0L -> "DEBIT"
+            typeRaw in setOf("REFUND", "REFUND_CREDIT") -> "REFUND"
             else -> "CREDIT"
         }
         val absRupees = rupees.coerceAtLeast(if (rawAmt != 0L) 1L else 0L)
@@ -1348,13 +1463,13 @@ object ApiJsonMapper {
 
     fun parseCoinTransaction(obj: JSONObject): CoinTransaction {
         val rawAmt = obj.optLongCompat("amount", default = 0L)
-        val typeRaw = (obj.optStringOrNull("type") ?: "EARN").uppercase()
+        val typeRaw = (obj.optStringOrNull("type", "entry_type", "entryType") ?: "EARN").uppercase()
         return CoinTransaction(
             id = obj.optStringOrNull("id").orEmpty(),
             userId = obj.optStringOrNull("user_id", "userId").orEmpty(),
             title = obj.optStringOrNull("title", "description") ?: typeRaw.replace('_', ' '),
             amount = kotlin.math.abs(rawAmt),
-            type = if (typeRaw == "REDEEM" || typeRaw == "DEBIT" || rawAmt < 0L) "SPEND" else "EARN",
+            type = if (typeRaw in setOf("REDEEM", "DEBIT", "COIN_REDEEM", "COIN_EXPIRE", "COIN_REVERSAL") || rawAmt < 0L) "SPEND" else "EARN",
             referenceId = obj.optStringOrNull("reference_id", "referenceId"),
             createdAt = parseTimestamp(obj.optStringOrNull("created_at", "createdAt"))
         )
@@ -1368,7 +1483,7 @@ object ApiJsonMapper {
             targetId = obj.optStringOrNull("target_id", "targetId").orEmpty(),
             targetName = obj.optStringOrNull("target_name", "targetName").orEmpty(),
             targetType = (obj.optStringOrNull("target_type", "targetType") ?: "ORDER").uppercase(),
-            sourceId = obj.optStringOrNull("order_id", "booking_id").orEmpty(),
+            sourceId = obj.optStringOrNull("order_id", "orderId", "booking_id", "bookingId").orEmpty(),
             rating = obj.optLongCompat("rating", default = 5L),
             comment = obj.optStringOrNull("comment"),
             published = obj.optBooleanCompat("published", "is_published", default = true),

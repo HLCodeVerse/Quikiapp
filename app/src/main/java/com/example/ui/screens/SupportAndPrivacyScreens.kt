@@ -19,12 +19,19 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.sp
+import com.example.ui.theme.QuickiRadius
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
@@ -69,6 +76,8 @@ import androidx.compose.ui.unit.dp
 import com.example.core.formatRupees
 import com.example.core.formatTimestampShort
 import com.example.data.model.AppConfig
+import com.example.data.model.Order
+import com.example.data.model.Booking
 import com.example.data.model.ConsentRecord
 import com.example.data.model.NotificationPrefs
 import com.example.data.model.PrivacyRequestDto
@@ -96,7 +105,10 @@ fun HelpAndSupportScreen(
     onCloseTicketSheet: () -> Unit,
     onSendTicketMessage: (ticketId: String, message: String, onSent: () -> Unit) -> Unit,
     onUpdateTicketStatus: (ticketId: String, status: String) -> Unit,
-    onRefreshRefund: ((String) -> Unit)? = null
+    onRefreshRefund: ((String) -> Unit)? = null,
+    orders: List<Order> = emptyList(),
+    bookings: List<Booking> = emptyList(),
+    autoOpenLiveChat: Boolean = false
 ) {
     val accent = LocalQuickiAccent.current
     val context = LocalContext.current
@@ -104,12 +116,19 @@ fun HelpAndSupportScreen(
     var replyText by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) { onRefresh() }
+    LaunchedEffect(autoOpenLiveChat, tickets.size) {
+        if (autoOpenLiveChat && selectedTicket == null) {
+            val active = tickets.firstOrNull { !it.status.equals("closed", ignoreCase = true) && !it.status.equals("resolved", ignoreCase = true) }
+            if (active != null) onOpenTicket(active.id)
+            else showCreateDialog = true
+        }
+    }
 
     val faqs = remember(config) {
         listOf(
-            "How do I cancel an order?" to "Food and grocery orders can be cancelled while status is Placed. Cancelling restores item stock immediately.",
+            "Can I cancel an order or booking?" to "Only home-service bookings can be cancelled directly from the app. Food and grocery orders cannot be cancelled once placed — raise a live support ticket for help.",
             "What is the delivery OTP?" to "Every order and service booking generates a unique OTP. Share it with your rider or service pro at arrival.",
-            "How do Quiki Coins & Referrals work?" to "Earn ${config.coinEarnPct}% Coins on orders, +25 Coins on bookings, +20 daily check-in, and +50 per referral. Redeem up to ₹${config.maxCoinRedeemPerOrder} per order.",
+            "How do Quiki Coins & Referrals work?" to "Earn 1–2 Quiki Coins per delivered order (each coin is worth ₹0.50). Referral bonus is +20 Coins (coins only) using a single-redeem code that resets automatically after completion.",
             "Payment methods & refunds" to "Quiki supports Wallet, COD, UPI on Delivery, and Pay Online (UPI, Cards & Netbanking). Refund requests appear below with live status."
         )
     }
@@ -206,11 +225,27 @@ fun HelpAndSupportScreen(
                                 }
                             }
                         }
+                        val activeChat = remember(tickets) {
+                            tickets.firstOrNull {
+                                !it.status.equals("closed", ignoreCase = true) &&
+                                    !it.status.equals("resolved", ignoreCase = true)
+                            }
+                        }
                         PrimaryButton(
-                            text = "Raise a Support Ticket",
-                            onClick = { showCreateDialog = true },
-                            testTag = "support_raise_ticket_btn"
+                            text = if (activeChat != null) "Resume Live Chat with Executive" else "Chat Live with Executive",
+                            onClick = {
+                                if (activeChat != null) onOpenTicket(activeChat.id)
+                                else showCreateDialog = true
+                            },
+                            testTag = "support_live_chat_btn"
                         )
+                        androidx.compose.material3.OutlinedButton(
+                            onClick = { showCreateDialog = true },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("support_raise_ticket_btn")
+                        ) {
+                            Text("Raise a New Ticket", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -388,11 +423,19 @@ fun HelpAndSupportScreen(
     }
 
     if (showCreateDialog) {
-        var category by remember { mutableStateOf("order_issue") }
+        var category by remember { mutableStateOf("order") }
         var subject by remember { mutableStateOf("") }
         var description by remember { mutableStateOf("") }
         var refId by remember { mutableStateOf("") }
-        val categories = listOf("order_issue" to "Order", "booking_issue" to "Booking", "payment" to "Payment", "general" to "General")
+        val categories = listOf(
+            "order" to "Order",
+            "booking" to "Booking",
+            "payment" to "Payment",
+            "refund" to "Refund",
+            "delivery" to "Delivery",
+            "food_safety" to "Safety",
+            "other" to "Other"
+        )
         AlertDialog(
             onDismissRequest = { showCreateDialog = false },
             title = { Text("New Support Ticket") },
@@ -421,6 +464,33 @@ fun HelpAndSupportScreen(
                         minLines = 3,
                         modifier = Modifier.fillMaxWidth().testTag("ticket_desc_input")
                     )
+                    val isBookingCat = category == "booking"
+                    val isOrderCat = category in setOf("order", "delivery", "food_safety", "payment", "refund")
+                    if (isOrderCat && orders.isNotEmpty()) {
+                        Text("Select order to chat about", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = accent.textMuted)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(orders.take(8), key = { "sup_ord_${it.id}" }) { ord ->
+                                val label = ord.orderNo?.takeIf { it.isNotBlank() } ?: ord.storeName.ifBlank { ord.id.take(8) }
+                                FilterChip(
+                                    selected = refId == ord.id,
+                                    onClick = { refId = if (refId == ord.id) "" else ord.id },
+                                    label = { Text(label, maxLines = 1) }
+                                )
+                            }
+                        }
+                    } else if (isBookingCat && bookings.isNotEmpty()) {
+                        Text("Select booking to chat about", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = accent.textMuted)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(bookings.take(8), key = { "sup_bk_${it.id}" }) { bk ->
+                                val label = bk.serviceTypeLabel.ifBlank { bk.providerName.ifBlank { bk.id.take(8) } }
+                                FilterChip(
+                                    selected = refId == bk.id,
+                                    onClick = { refId = if (refId == bk.id) "" else bk.id },
+                                    label = { Text(label, maxLines = 1) }
+                                )
+                            }
+                        }
+                    }
                     OutlinedTextField(
                         value = refId,
                         onValueChange = { refId = it.trim() },
@@ -433,8 +503,8 @@ fun HelpAndSupportScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val orderId = if (category == "order_issue" && refId.isNotBlank()) refId else null
-                        val bookingId = if (category == "booking_issue" && refId.isNotBlank()) refId else null
+                        val orderId = if (category in setOf("order", "delivery", "food_safety") && refId.isNotBlank()) refId else null
+                        val bookingId = if (category == "booking" && refId.isNotBlank()) refId else null
                         onCreateTicket(category, subject.trim(), description.trim(), orderId, bookingId) {
                             showCreateDialog = false
                         }
@@ -453,6 +523,21 @@ fun HelpAndSupportScreen(
 
     if (selectedTicket != null) {
         val isClosed = selectedTicket.status.equals("CLOSED", true) || selectedTicket.status.equals("RESOLVED", true)
+        val chatListState = rememberLazyListState()
+        // Live support executive chat polling while ticket sheet is open
+        LaunchedEffect(selectedTicket.id, isClosed) {
+            if (!isClosed) {
+                while (true) {
+                    delay(4_000L)
+                    onOpenTicket(selectedTicket.id)
+                }
+            }
+        }
+        LaunchedEffect(selectedTicket.messages.size) {
+            if (selectedTicket.messages.isNotEmpty()) {
+                chatListState.animateScrollToItem(selectedTicket.messages.lastIndex)
+            }
+        }
         ModalBottomSheet(
             onDismissRequest = onCloseTicketSheet,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -474,7 +559,7 @@ fun HelpAndSupportScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(selectedTicket.subject, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
                         Text(
-                            text = "${selectedTicket.ticketNo ?: selectedTicket.id.take(8)} • ${selectedTicket.status.uppercase()}",
+                            text = "${selectedTicket.ticketNo ?: selectedTicket.id.take(8)} • ${selectedTicket.status.uppercase()}" + (if (!isClosed) " • Live Chat" else ""),
                             style = MaterialTheme.typography.labelSmall,
                             color = accent.textMuted
                         )
@@ -493,24 +578,26 @@ fun HelpAndSupportScreen(
                     Text(selectedTicket.description, style = MaterialTheme.typography.bodyMedium, color = accent.textPrimary)
                 } else {
                     LazyColumn(
-                        modifier = Modifier.fillMaxWidth().height(220.dp),
+                        state = chatListState,
+                        modifier = Modifier.fillMaxWidth().height(260.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(selectedTicket.messages, key = { it.id }) { msg ->
+                        items(selectedTicket.messages, key = { it.id }, contentType = { "ticket_msg" }) { msg ->
                             val isMine = msg.senderRole.equals("customer", true) || msg.senderRole.equals("user", true)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
                             ) {
                                 Surface(
-                                    color = if (isMine) accent.tint else Color(0xFFF3F4F6),
+                                    color = if (isMine) accent.tint else Color(0xFFEFF6FF),
+                                    border = if (isMine) null else BorderStroke(1.dp, Color(0xFFBFDBFE)),
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
                                     Column(modifier = Modifier.padding(10.dp)) {
                                         Text(
-                                            text = if (isMine) "You" else (msg.senderName ?: "Support"),
+                                            text = if (isMine) "You" else (msg.senderName ?: "Support Executive"),
                                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = accent.textMuted
+                                            color = if (isMine) accent.textMuted else Color(0xFF1D4ED8)
                                         )
                                         Text(msg.message, style = MaterialTheme.typography.bodySmall, color = accent.textPrimary)
                                     }
@@ -778,5 +865,248 @@ private fun PreferenceSwitchRow(
                 checkedTrackColor = accent.primary
             )
         )
+    }
+}
+
+
+/**
+ * Dedicated full-screen Live Chat with Support Executive window.
+ * Connects directly to GET /v1/tickets/:id and POST /v1/tickets/:id/messages with live 3s polling.
+ */
+@Composable
+fun LiveSupportChatScreen(
+    ticket: SupportTicket?,
+    onBack: () -> Unit,
+    onRefreshTicket: (String) -> Unit,
+    onSendMessage: (ticketId: String, message: String, onSent: () -> Unit) -> Unit,
+    onToggleStatus: (ticketId: String, nextStatus: String) -> Unit
+) {
+    val accent = LocalQuickiAccent.current
+    var draft by remember { mutableStateOf("") }
+    val chatListState = rememberLazyListState()
+    val isClosed = ticket?.status?.equals("CLOSED", true) == true || ticket?.status?.equals("RESOLVED", true) == true
+
+    LaunchedEffect(ticket?.id, isClosed) {
+        val tid = ticket?.id ?: return@LaunchedEffect
+        if (!isClosed) {
+            while (true) {
+                delay(3_000L)
+                onRefreshTicket(tid)
+            }
+        }
+    }
+    LaunchedEffect(ticket?.messages?.size) {
+        val count = ticket?.messages?.size ?: 0
+        if (count > 0) {
+            chatListState.animateScrollToItem(count - 1)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF6F7FB))
+            .navigationBarsPadding()
+            .imePadding()
+    ) {
+        // Live Executive Chat Header
+        Surface(
+            color = Color.White,
+            shadowElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = accent.textPrimary)
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF10B981).copy(alpha = 0.14f),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.SupportAgent, contentDescription = null, tint = Color(0xFF059669), modifier = Modifier.size(22.dp))
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Support Executive",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = accent.textPrimary
+                        )
+                        if (!isClosed) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF10B981))
+                            )
+                        }
+                    }
+                    Text(
+                        text = ticket?.subject?.ifBlank { "Live Support Chat" } ?: "Connecting to executive...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (ticket != null) {
+                    TextButton(onClick = { onToggleStatus(ticket.id, if (isClosed) "OPEN" else "CLOSED") }) {
+                        Text(
+                            text = if (isClosed) "Reopen" else "End Chat",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (isClosed) accent.primary else accent.danger
+                        )
+                    }
+                }
+            }
+        }
+
+        if (ticket == null) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("Loading live chat...", style = MaterialTheme.typography.bodyMedium, color = accent.textMuted)
+            }
+        } else {
+            LazyColumn(
+                state = chatListState,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item(key = "chat_intro") {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFE0F2FE),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Ticket #${ticket.ticketNo ?: ticket.id.take(8)} • ${ticket.category.uppercase()} • Live Support",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFF0369A1),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+                items(ticket.messages, key = { it.id }) { msg ->
+                    val isMine = msg.senderRole.equals("customer", true) || msg.senderRole.equals("user", true)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
+                    ) {
+                        Surface(
+                            color = if (isMine) accent.primary else Color.White,
+                            border = if (isMine) null else BorderStroke(1.dp, accent.border),
+                            shape = RoundedCornerShape(
+                                topStart = 16.dp,
+                                topEnd = 16.dp,
+                                bottomStart = if (isMine) 16.dp else 4.dp,
+                                bottomEnd = if (isMine) 4.dp else 16.dp
+                            ),
+                            modifier = Modifier.widthIn(max = 285.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                                if (!isMine) {
+                                    Text(
+                                        text = "Support Executive",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color(0xFF059669)
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                }
+                                Text(
+                                    text = msg.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (isMine) Color.White else accent.textPrimary
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = formatTimestampShort(msg.createdAt),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = if (isMine) Color.White.copy(alpha = 0.78f) else accent.textMuted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!isClosed) {
+                val quickReplies = listOf("Where is my order?", "Refund status?", "Item issue")
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(quickReplies) { qr ->
+                        Surface(
+                            onClick = { onSendMessage(ticket.id, qr) {} },
+                            shape = RoundedCornerShape(QuickiRadius.pill),
+                            color = Color.White,
+                            border = BorderStroke(1.dp, accent.border)
+                        ) {
+                            Text(
+                                text = qr,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = accent.textPrimary,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    color = Color.White,
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            placeholder = { Text("Type a message to executive...") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            onClick = {
+                                val text = draft.trim()
+                                if (text.isNotEmpty()) {
+                                    onSendMessage(ticket.id, text) { draft = "" }
+                                }
+                            },
+                            enabled = draft.isNotBlank(),
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
+                        }
+                    }
+                }
+            } else {
+                Surface(color = Color(0xFFFFF4E5), modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = "This chat is closed. Tap Reopen above to continue.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF92400E),
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        }
     }
 }

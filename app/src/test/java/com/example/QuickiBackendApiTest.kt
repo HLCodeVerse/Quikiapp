@@ -30,6 +30,38 @@ import org.robolectric.annotation.Config
 class QuickiBackendApiTest {
 
     @Test
+    fun `maps backend contact details and service booking times in India`() {
+        val address = ApiJsonMapper.parseAddress(JSONObject(
+            """{"id":"addr","contactName":"Asha","contactPhone":"9876543210","location":{"lat":12.97,"lng":77.59}}"""
+        ))
+        assertEquals("Asha", address.recipientName)
+        assertEquals("9876543210", address.recipientPhone)
+        assertEquals(12.97, address.lat!!, 0.0001)
+        assertEquals("10:00 AM", ApiJsonMapper.formatServiceSlot("2026-12-27T04:30:00.000Z"))
+        val booking = ApiJsonMapper.parseBooking(JSONObject(
+            """{"id":"booking","packageId":"pkg","scheduledStart":"2026-12-27T04:30:00.000Z","packagePricePaise":25000}"""
+        ))
+        assertEquals("pkg", booking.packageId)
+        assertEquals("10:00 AM", booking.slot)
+        assertEquals(250L, booking.estimatedPrice)
+    }
+
+    @Test
+    fun `maps backend order lines and proposed substitutions`() {
+        val order = ApiJsonMapper.parseOrder(JSONObject(
+            """{"id":"order","items":[{"id":"line","itemId":"item","itemNameSnapshot":"Milk","qty":3,
+            "unitPricePaise":5000,"addonsTotalPaise":2000,"substitutionStatus":"proposed",
+            "substitutionPayload":{"replacementItemId":"replacement","replacementName":"Oat milk",
+            "replacementPricePaise":6000,"reason":"Out of stock"}}]}"""
+        ))
+        assertEquals("Milk", order.items.first().name)
+        assertEquals(3L, order.items.first().quantity)
+        assertEquals(20L, order.items.first().addOnTotal)
+        assertEquals("line", order.substitutions.first().orderItemId)
+        assertEquals("Oat milk", order.substitutions.first().suggestedName)
+    }
+
+    @Test
     fun `parseAppConfig converts paise fees, version metadata, pauses, and maintenance`() {
         val json = JSONObject(
             """

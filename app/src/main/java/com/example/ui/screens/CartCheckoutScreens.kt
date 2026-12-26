@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -97,6 +99,7 @@ import com.example.core.formatRupees
 import com.example.core.safeEnum
 import com.example.data.model.Address
 import com.example.data.model.AppConfig
+import com.example.data.model.StoreItem
 import com.example.data.model.CartItem
 import com.example.data.model.CartState
 import com.example.data.model.Coupon
@@ -146,7 +149,9 @@ fun CartScreen(
     onToggleRedeemCoins: () -> Unit = {},
     onClearCart: () -> Unit,
     onProceedCheckout: () -> Unit,
-    onBrowseHome: () -> Unit
+    onBrowseHome: () -> Unit,
+    suggestions: List<com.example.data.model.StoreItem> = emptyList(),
+    onAddSuggestion: ((com.example.data.model.StoreItem) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     var showClearConfirm by remember { mutableStateOf(false) }
@@ -332,6 +337,74 @@ fun CartScreen(
                             color = accent.divider,
                             modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal)
                         )
+                    }
+                }
+
+                // Same-store cross-sell upsell strip from /v1/stores/:storeId/suggestions
+                if (suggestions.isNotEmpty() && onAddSuggestion != null) {
+                    item(key = "cart_suggestions_strip") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp, bottom = 6.dp)
+                        ) {
+                            Text(
+                                text = "Complete your order",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textPrimary,
+                                modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 6.dp)
+                            )
+                            androidx.compose.foundation.lazy.LazyRow(
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                items(suggestions, key = { "sug_${it.id}" }) { sug ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color.White,
+                                        border = BorderStroke(1.dp, accent.divider),
+                                        modifier = Modifier.width(156.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = sug.name,
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = accent.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = formatRupees(sug.price),
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                    color = accent.textPrimary
+                                                )
+                                                Surface(
+                                                    onClick = { onAddSuggestion(sug) },
+                                                    shape = RoundedCornerShape(QuickiRadius.pill),
+                                                    color = accent.tint,
+                                                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f))
+                                                ) {
+                                                    Text(
+                                                        text = "+ Add",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = accent.primary,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -714,12 +787,15 @@ fun CheckoutScreen(
     onPlaceOrder: (addressText: String, paymentMethod: PaymentMethod) -> Unit,
     serverQuote: QuoteResult? = null,
     quoteLoading: Boolean = false,
+    quoteError: String? = null,
     onRefreshQuote: ((addressText: String, tipRupees: Int) -> Unit)? = null,
     onPlaceOrderWithTip: ((addressText: String, paymentMethod: PaymentMethod, tipRupees: Int) -> Unit)? = null,
     onEditAddressWithMap: ((Address?) -> Unit)? = null,
     onIncrementItem: ((String) -> Unit)? = null,
     onDecrementItem: ((String) -> Unit)? = null,
-    onPlaceOrderWithOnlineCategory: ((addressText: String, paymentMethod: PaymentMethod, tipRupees: Int, onlineCategory: OnlinePaymentCategory?) -> Unit)? = null
+    onPlaceOrderWithOnlineCategory: ((addressText: String, paymentMethod: PaymentMethod, tipRupees: Int, onlineCategory: OnlinePaymentCategory?) -> Unit)? = null,
+    suggestions: List<StoreItem> = emptyList(),
+    onAddSuggestion: ((StoreItem) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     val addresses = (addressesState as? UiState.Success)?.data.orEmpty()
@@ -774,7 +850,7 @@ fun CheckoutScreen(
 
     val validQuote = serverQuote?.takeIf { it.totalRupees > 0L || it.subtotalRupees > 0L }
     val itemTotal = validQuote?.subtotalRupees?.toInt() ?: localSubtotal
-    val packingFee = validQuote?.packingFeeRupees?.toInt() ?: 0
+    val packingFee = 0
     val taxAmount = validQuote?.taxRupees?.toInt() ?: 0
     val deliveryFee = validQuote?.deliveryFeeRupees?.toInt() ?: localDeliveryFee
     val platformFee = validQuote?.platformFeeRupees?.toInt() ?: localPlatformFee
@@ -1070,6 +1146,54 @@ fun CheckoutScreen(
                                 }
                             }
 
+                            if (!quoteError.isNullOrBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFFFEF2F2),
+                                    border = BorderStroke(1.dp, Color(0xFFFCA5A5)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+                                        .testTag("checkout_unserviceable_banner")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.WarningAmber,
+                                            contentDescription = null,
+                                            tint = Color(0xFFDC2626),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Not deliverable to this address",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = Color(0xFF991B1B)
+                                            )
+                                            Text(
+                                                text = quoteError,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFFB91C1C)
+                                            )
+                                        }
+                                        TextButton(
+                                            onClick = { showAddressSheet = true },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        ) {
+                                            Text(
+                                                text = "Switch",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                                color = Color(0xFFDC2626)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             if (!isDeliveryComplete) {
                                 Surface(
                                     shape = RoundedCornerShape(10.dp),
@@ -1604,6 +1728,71 @@ fun CheckoutScreen(
                     }
                 }
 
+                // 4b. Co-Purchase Recommendations ("Frequently Bought Together")
+                if (suggestions.isNotEmpty() && onAddSuggestion != null) {
+                    item(key = "checkout_suggestions_strip") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp, bottom = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Frequently bought together",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = accent.textPrimary
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(suggestions, key = { "chk_sug_${it.id}" }) { sug ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = Color.White,
+                                        border = BorderStroke(1.dp, cardBorder),
+                                        modifier = Modifier.width(156.dp)
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = sug.name,
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                color = accent.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = formatRupees(sug.price),
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                    color = accent.textPrimary
+                                                )
+                                                Surface(
+                                                    onClick = { onAddSuggestion(sug) },
+                                                    shape = RoundedCornerShape(QuickiRadius.pill),
+                                                    color = accent.tint,
+                                                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f))
+                                                ) {
+                                                    Text(
+                                                        text = "+ Add",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = accent.primary,
+                                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 5. Simple Bill Summary Card
                 item(key = "checkout_bill_card") {
                     Surface(
@@ -1643,9 +1832,6 @@ fun CheckoutScreen(
                                 }
                             }
                             CheckoutBillRow("Item total", formatRupees(itemTotal), accent.textPrimary)
-                            if (packingFee > 0) {
-                                CheckoutBillRow("Packing fee", formatRupees(packingFee), accent.textPrimary)
-                            }
                             CheckoutBillRow(
                                 label = "Delivery fee",
                                 value = if (deliveryFee == 0) "FREE" else formatRupees(deliveryFee),
@@ -1748,10 +1934,12 @@ fun CheckoutScreen(
                     }
                     val chosenMethod = paymentMethod
                     val walletBlocked = chosenMethod == PaymentMethod.WALLET && !walletEnough
+                    val deliveryBlocked = !quoteError.isNullOrBlank()
                     Box(modifier = Modifier.weight(1.35f)) {
                         PrimaryButton(
                             text = when {
                                 !isDeliveryComplete -> "Complete Address"
+                                deliveryBlocked -> "Not Deliverable"
                                 chosenMethod == null -> "Choose Payment"
                                 walletBlocked -> "Low Wallet Balance"
                                 chosenMethod == PaymentMethod.RAZORPAY -> when (onlineCategory) {
@@ -1762,7 +1950,7 @@ fun CheckoutScreen(
                                 chosenMethod == PaymentMethod.WALLET -> "Pay ${formatRupees(grandTotal)}"
                                 else -> "Confirm Order"
                             },
-                            enabled = !cart.empty && !walletBlocked && checkoutEntryReady,
+                            enabled = !cart.empty && !walletBlocked && !deliveryBlocked && checkoutEntryReady && !quoteLoading,
                             loading = isPlacingOrder,
                             onClick = {
                                 if (!checkoutEntryReady) return@PrimaryButton

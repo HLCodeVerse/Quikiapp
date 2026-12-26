@@ -61,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -99,6 +100,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.Banner
+import com.example.data.remote.HomeHeaderDto
 import com.example.data.model.UiState
 import com.example.data.model.Vertical
 import com.example.ui.components.QuickiShowcaseImage
@@ -126,6 +128,64 @@ private data class HeroPalette(
     val headlineStroke: Color,
     val tabAccent: Color
 )
+
+private fun parseHexColorOrNull(hex: String?): Color? {
+    val clean = hex?.trim()?.removePrefix("#") ?: return null
+    val normalized = when (clean.length) {
+        3 -> clean.map { "$it$it" }.joinToString("")
+        6 -> clean
+        else -> return null
+    }
+    return normalized.toLongOrNull(16)?.let { Color((0xFF000000L or it).toInt()) }
+}
+
+private fun isWinterHeader(header: HomeHeaderDto?): Boolean {
+    if (header == null) return false
+    val hay = listOfNotNull(header.title, header.subtitle).joinToString(" ").lowercase()
+    if (hay.contains("winter") || hay.contains("frost") || hay.contains("snow") || hay.contains("cozy")) return true
+    return header.bgColors.any {
+        val c = it.trim().lowercase()
+        c == "#0284c7" || c == "#0369a1" || c == "#7dd3fc" || c == "#e0f2fe" || c == "#bae6fd" || c == "#67e8f9"
+    }
+}
+
+private fun resolveHeroPalette(vertical: Vertical, header: HomeHeaderDto?): HeroPalette {
+    val base = paletteForVertical(vertical)
+    if (header == null) return base
+    val parsed = header.bgColors.mapNotNull(::parseHexColorOrNull)
+    val winter = isWinterHeader(header)
+    val top = parsed.getOrNull(0) ?: if (winter) Color(0xFF0284C7) else base.topSky
+    val mid = parsed.getOrNull(1) ?: if (winter) Color(0xFF7DD3FC) else parsed.getOrNull(0) ?: base.midSky
+    val lower = parsed.getOrNull(2) ?: if (winter) Color(0xFFE0F2FE) else parsed.lastOrNull() ?: base.lowerSky
+    val stroke = parseHexColorOrNull(header.textColor) ?: if (winter) Color(0xFF0C4A6E) else base.headlineStroke
+    return if (winter) {
+        val (t1, t2) = when (vertical) {
+            Vertical.FOOD -> Color(0xFF0284C7) to Color(0xFF38BDF8)
+            Vertical.GROCERY -> Color(0xFF0D9488) to Color(0xFF2DD4BF)
+            Vertical.SERVICES -> Color(0xFF1D4ED8) to Color(0xFF60A5FA)
+        }
+        HeroPalette(
+            topSky = top,
+            midSky = mid,
+            lowerSky = lower,
+            treePrimary = t1,
+            treeSecondary = t2,
+            headlineStroke = stroke,
+            tabAccent = when (vertical) {
+                Vertical.FOOD -> FoodPrimary
+                Vertical.GROCERY -> GroceryPrimary
+                Vertical.SERVICES -> ServicesPrimary
+            }
+        )
+    } else {
+        base.copy(
+            topSky = top,
+            midSky = mid,
+            lowerSky = lower,
+            headlineStroke = stroke
+        )
+    }
+}
 
 private fun paletteForVertical(vertical: Vertical): HeroPalette = when (vertical) {
     Vertical.FOOD -> HeroPalette(
@@ -184,7 +244,8 @@ internal fun AnimatedHomeHeroHeader(
     pureVegOnly: Boolean,
     fastestGroceryEta: Long?,
     bannersState: UiState<List<Banner>>,
-    collapseOffsetPx: Float,
+    homeHeader: HomeHeaderDto? = null,
+    collapseOffsetPx: () -> Float,
     topCollapsibleHeightPx: Float,
     bannerCollapsibleHeightPx: Float,
     onTopCollapsibleMeasured: (Float) -> Unit,
@@ -200,7 +261,8 @@ internal fun AnimatedHomeHeroHeader(
     modifier: Modifier = Modifier
 ) {
     val animationsEnabled = rememberAnimationsEnabled()
-    val targetPalette = remember(activeVertical) { paletteForVertical(activeVertical) }
+    val isWinter = remember(homeHeader) { isWinterHeader(homeHeader) }
+    val targetPalette = remember(activeVertical, homeHeader) { resolveHeroPalette(activeVertical, homeHeader) }
 
     val topSky by animateColorAsState(targetPalette.topSky, tween(360), label = "hero_top_sky")
     val midSky by animateColorAsState(targetPalette.midSky, tween(360), label = "hero_mid_sky")
@@ -211,10 +273,12 @@ internal fun AnimatedHomeHeroHeader(
     val tabAccent by animateColorAsState(targetPalette.tabAccent, tween(300), label = "hero_tab_accent")
 
     val totalCollapsible = (topCollapsibleHeightPx + bannerCollapsibleHeightPx).coerceAtLeast(1f)
-    val topCollapsedPx = collapseOffsetPx.coerceIn(0f, topCollapsibleHeightPx)
-    val bannerCollapsedPx = (collapseOffsetPx - topCollapsibleHeightPx).coerceIn(0f, bannerCollapsibleHeightPx)
-    val isCompact = collapseOffsetPx > totalCollapsible * 0.65f
-    val collapseFraction = (collapseOffsetPx / totalCollapsible).coerceIn(0f, 1f)
+    val isCompact by remember(totalCollapsible) {
+        derivedStateOf { collapseOffsetPx() > totalCollapsible * 0.65f }
+    }
+    val headerVisibleForAmbient by remember(totalCollapsible) {
+        derivedStateOf { (collapseOffsetPx() / totalCollapsible) < 0.85f }
+    }
 
     // Lifecycle-aware ambient animations paused when header is collapsed off-screen.
     // Values remain State<Float> and are read ONLY in Canvas/graphicsLayer to avoid per-frame recomposition!
@@ -227,7 +291,7 @@ internal fun AnimatedHomeHeroHeader(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    val runAmbient = animationsEnabled && isResumed && collapseFraction < 0.85f
+    val runAmbient = animationsEnabled && isResumed && headerVisibleForAmbient
     val driftState: State<Float>
     val twinkleState: State<Float>
     val swayState: State<Float>
@@ -244,7 +308,10 @@ internal fun AnimatedHomeHeroHeader(
         twinkleState = infinite.animateFloat(
             initialValue = 0f,
             targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(1900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            animationSpec = infiniteRepeatable(
+                tween(if (isWinter) 1250 else 1900, easing = FastOutSlowInEasing),
+                RepeatMode.Reverse
+            ),
             label = "twinkle"
         )
         swayState = infinite.animateFloat(
@@ -274,7 +341,11 @@ internal fun AnimatedHomeHeroHeader(
     }
 
     // Rotating generic search hints
-    val searchHints = remember(activeVertical) {
+    val searchHints = remember(activeVertical, homeHeader) {
+        val remoteHints = homeHeader?.searchHints.orEmpty().filter { it.isNotBlank() }
+        if (remoteHints.isNotEmpty()) {
+            remoteHints
+        } else
         when (activeVertical) {
             Vertical.FOOD -> listOf(
                 "Search \"biryani\"",
@@ -296,8 +367,8 @@ internal fun AnimatedHomeHeroHeader(
             )
         }
     }
-    var hintIndex by remember(activeVertical) { mutableIntStateOf(0) }
-    LaunchedEffect(activeVertical, animationsEnabled) {
+    var hintIndex by remember(activeVertical, searchHints) { mutableIntStateOf(0) }
+    LaunchedEffect(activeVertical, searchHints, animationsEnabled) {
         if (!animationsEnabled) return@LaunchedEffect
         while (true) {
             delay(3200L)
@@ -332,16 +403,13 @@ internal fun AnimatedHomeHeroHeader(
                 val swayVal = swayState.value
                 val snowVal = snowState.value
 
-                // Soft moving radial shimmer behind headline
-                val glowX = w * (0.26f + 0.48f * driftVal)
-                val glowY = h * 0.45f
+                val collapseFraction = (collapseOffsetPx() / totalCollapsible).coerceIn(0f, 1f)
+                // Lightweight moving shimmer (no per-frame shader allocation)
+                val glowX = w * (0.28f + 0.44f * driftVal)
+                val glowY = h * 0.46f
                 drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.24f), Color.Transparent),
-                        center = Offset(glowX, glowY),
-                        radius = w * 0.48f
-                    ),
-                    radius = w * 0.48f,
+                    color = Color.White.copy(alpha = 0.14f),
+                    radius = w * 0.34f,
                     center = Offset(glowX, glowY)
                 )
 
@@ -350,26 +418,38 @@ internal fun AnimatedHomeHeroHeader(
                 drawCloudCluster(Offset(w * 0.14f + cloudOffset, h * 0.14f), w * 0.09f)
                 drawCloudCluster(Offset(w * 0.78f - cloudOffset * 0.7f, h * 0.16f), w * 0.11f)
 
-                // Curved festive fairy light strings along the top left & right corners
-                drawFairyLightArc(
-                    start = Offset(-w * 0.02f, h * 0.08f),
-                    control = Offset(w * 0.18f, h * 0.16f),
-                    end = Offset(w * 0.40f, -h * 0.02f),
-                    twinkle = twinkleVal,
-                    offsetSeed = 0
-                )
-                drawFairyLightArc(
-                    start = Offset(w * 0.58f, -h * 0.02f),
-                    control = Offset(w * 0.80f, h * 0.17f),
-                    end = Offset(w * 1.03f, h * 0.06f),
-                    twinkle = twinkleVal,
-                    offsetSeed = 3
-                )
+                // Curved festive / winter blinking string light line along the top
+                if (isWinter) {
+                    drawFairyLightArc(
+                        start = Offset(-w * 0.02f, h * 0.06f),
+                        control = Offset(w * 0.50f, h * 0.18f),
+                        end = Offset(w * 1.02f, h * 0.06f),
+                        twinkle = twinkleVal,
+                        offsetSeed = 1,
+                        winterMode = true,
+                        bulbs = 14
+                    )
+                } else {
+                    drawFairyLightArc(
+                        start = Offset(-w * 0.02f, h * 0.08f),
+                        control = Offset(w * 0.18f, h * 0.16f),
+                        end = Offset(w * 0.40f, -h * 0.02f),
+                        twinkle = twinkleVal,
+                        offsetSeed = 0
+                    )
+                    drawFairyLightArc(
+                        start = Offset(w * 0.58f, -h * 0.02f),
+                        control = Offset(w * 0.80f, h * 0.17f),
+                        end = Offset(w * 1.03f, h * 0.06f),
+                        twinkle = twinkleVal,
+                        offsetSeed = 3
+                    )
+                }
 
-                // Stylized swaying decorative pines / accents along bottom corners (fade nicely on collapse)
+                // Stylized swaying decorative pines (snow-dusted in winter!)
                 val decorAlpha = (1f - collapseFraction * 1.3f).coerceIn(0f, 1f)
                 if (decorAlpha > 0.04f) {
-                    val sway = swayVal * 6f
+                    val sway = swayVal * (if (isWinter) 9f else 6f)
                     drawStylizedPine(
                         baseX = w * 0.07f,
                         baseY = h * 0.96f,
@@ -377,7 +457,8 @@ internal fun AnimatedHomeHeroHeader(
                         pineHeight = h * 0.34f,
                         swayPx = sway,
                         fillColor = treePrimary.copy(alpha = 0.92f * decorAlpha),
-                        highlightColor = Color.White.copy(alpha = 0.38f * decorAlpha)
+                        highlightColor = Color.White.copy(alpha = if (isWinter) 0.72f * decorAlpha else 0.38f * decorAlpha),
+                        snowCapped = isWinter
                     )
                     drawStylizedPine(
                         baseX = w * 0.19f,
@@ -386,7 +467,8 @@ internal fun AnimatedHomeHeroHeader(
                         pineHeight = h * 0.24f,
                         swayPx = sway * 0.75f,
                         fillColor = treeSecondary.copy(alpha = 0.82f * decorAlpha),
-                        highlightColor = Color.White.copy(alpha = 0.30f * decorAlpha)
+                        highlightColor = Color.White.copy(alpha = if (isWinter) 0.65f * decorAlpha else 0.30f * decorAlpha),
+                        snowCapped = isWinter
                     )
                     drawStylizedPine(
                         baseX = w * 0.82f,
@@ -395,7 +477,8 @@ internal fun AnimatedHomeHeroHeader(
                         pineHeight = h * 0.24f,
                         swayPx = -sway * 0.75f,
                         fillColor = treeSecondary.copy(alpha = 0.82f * decorAlpha),
-                        highlightColor = Color.White.copy(alpha = 0.30f * decorAlpha)
+                        highlightColor = Color.White.copy(alpha = if (isWinter) 0.65f * decorAlpha else 0.30f * decorAlpha),
+                        snowCapped = isWinter
                     )
                     drawStylizedPine(
                         baseX = w * 0.94f,
@@ -404,12 +487,13 @@ internal fun AnimatedHomeHeroHeader(
                         pineHeight = h * 0.36f,
                         swayPx = -sway,
                         fillColor = treePrimary.copy(alpha = 0.92f * decorAlpha),
-                        highlightColor = Color.White.copy(alpha = 0.38f * decorAlpha)
+                        highlightColor = Color.White.copy(alpha = if (isWinter) 0.72f * decorAlpha else 0.38f * decorAlpha),
+                        snowCapped = isWinter
                     )
                 }
 
                 // Soft falling sparkle / snowfall dots
-                drawFallingSparkles(snowPhase = snowVal, driftPhase = driftVal)
+                drawFallingSparkles(snowPhase = snowVal, driftPhase = driftVal, winterMode = isWinter)
 
                 // Soft curved white wave along the bottom edge transitioning cleanly into the feed
                 val waveHeight = h * 0.045f * (1f - collapseFraction * 0.7f)
@@ -441,14 +525,15 @@ internal fun AnimatedHomeHeroHeader(
                             if (fullH > 0 && topCollapsibleHeightPx != fullH.toFloat()) {
                                 onTopCollapsibleMeasured(fullH.toFloat())
                             }
-                            val collapsed = topCollapsedPx.coerceIn(0f, fullH.toFloat()).roundToInt()
+                            val collapsed = collapseOffsetPx().coerceIn(0f, topCollapsibleHeightPx.coerceAtMost(fullH.toFloat())).roundToInt()
                             val currentH = (fullH - collapsed).coerceAtLeast(0)
                             layout(placeable.width, currentH) {
                                 placeable.placeRelative(0, -collapsed)
                             }
                         }
                         .graphicsLayer {
-                            val p = if (topCollapsibleHeightPx > 0f) (topCollapsedPx / topCollapsibleHeightPx).coerceIn(0f, 1f) else 0f
+                            val curTop = collapseOffsetPx().coerceIn(0f, topCollapsibleHeightPx)
+                            val p = if (topCollapsibleHeightPx > 0f) (curTop / topCollapsibleHeightPx).coerceIn(0f, 1f) else 0f
                             alpha = (1f - p * 1.4f).coerceIn(0f, 1f)
                         }
                 ) {
@@ -755,14 +840,16 @@ internal fun AnimatedHomeHeroHeader(
                             if (fullH > 0 && bannerCollapsibleHeightPx != fullH.toFloat()) {
                                 onBannerCollapsibleMeasured(fullH.toFloat())
                             }
-                            val collapsed = bannerCollapsedPx.coerceIn(0f, fullH.toFloat()).roundToInt()
+                            val curBanner = (collapseOffsetPx() - topCollapsibleHeightPx).coerceIn(0f, bannerCollapsibleHeightPx)
+                            val collapsed = curBanner.coerceIn(0f, fullH.toFloat()).roundToInt()
                             val currentH = (fullH - collapsed).coerceAtLeast(0)
                             layout(placeable.width, currentH) {
                                 placeable.placeRelative(0, -collapsed)
                             }
                         }
                         .graphicsLayer {
-                            val p = if (bannerCollapsibleHeightPx > 0f) (bannerCollapsedPx / bannerCollapsibleHeightPx).coerceIn(0f, 1f) else 0f
+                            val curBanner = (collapseOffsetPx() - topCollapsibleHeightPx).coerceIn(0f, bannerCollapsibleHeightPx)
+                            val p = if (bannerCollapsibleHeightPx > 0f) (curBanner / bannerCollapsibleHeightPx).coerceIn(0f, 1f) else 0f
                             alpha = (1f - p * 1.45f).coerceIn(0f, 1f)
                             translationY = -p * 24f
                         }
@@ -770,6 +857,8 @@ internal fun AnimatedHomeHeroHeader(
                     HeroBannerStage(
                         activeVertical = activeVertical,
                         bannersState = bannersState,
+                        homeHeader = homeHeader,
+                        isWinter = isWinter,
                         strokeColor = headlineStroke,
                         bobPhase = { swayState.value },
                         onBannerClick = onBannerClick,
@@ -961,6 +1050,8 @@ private fun ImageVerticalModeTabs(
 private fun HeroBannerStage(
     activeVertical: Vertical,
     bannersState: UiState<List<Banner>>,
+    homeHeader: HomeHeaderDto?,
+    isWinter: Boolean,
     strokeColor: Color,
     bobPhase: () -> Float,
     onBannerClick: (Banner) -> Unit,
@@ -994,12 +1085,12 @@ private fun HeroBannerStage(
             }
 
             if (verticalBanners.isEmpty()) {
-                // Clean, truthful Quiki brand welcome (no fake discount numbers!)
-                val headline = when (activeVertical) {
+                val headline = homeHeader?.title?.takeIf { it.isNotBlank() }?.uppercase() ?: when (activeVertical) {
                     Vertical.FOOD -> "FRESH FOOD,\nDELIVERED FAST"
                     Vertical.GROCERY -> "DAILY ESSENTIALS\nAT YOUR DOOR"
                     Vertical.SERVICES -> "TRUSTED HOME\nEXPERTS NEARBY"
                 }
+                val subtitle = homeHeader?.subtitle?.takeIf { it.isNotBlank() }
                 Column(
                     modifier = modifier
                         .fillMaxWidth()
@@ -1011,6 +1102,17 @@ private fun HeroBannerStage(
                         text = headline,
                         strokeColor = strokeColor
                     )
+                    if (subtitle != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = if (isWinter) Color(0xFF0C4A6E) else Color(0xFF1F2937),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             } else {
                 val pagerState = rememberPagerState(pageCount = { verticalBanners.size })
@@ -1028,6 +1130,7 @@ private fun HeroBannerStage(
                     modifier = modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+
                     HorizontalPager(
                         state = pagerState,
                         contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1035,95 +1138,24 @@ private fun HeroBannerStage(
                         modifier = Modifier.fillMaxWidth()
                     ) { idx ->
                         val banner = verticalBanners[idx]
-                        val hasImg = !banner.imageUrl.isNullOrBlank()
-                        Row(
+                        Surface(
+                            onClick = { onBannerClick(banner) },
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.White,
+                            shadowElevation = 4.dp,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(18.dp))
-                                .clickable { onBannerClick(banner) }
-                                .padding(vertical = 8.dp, horizontal = 4.dp)
-                                .testTag("hero_banner_${banner.id}"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                                .height(138.dp)
+                                .testTag("hero_banner_${banner.id}")
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .graphicsLayer { translationY = bobPhase() * 2.5f },
-                                horizontalAlignment = if (hasImg) Alignment.Start else Alignment.CenterHorizontally
-                            ) {
-                                OutlinedHeroDisplayTitle(
-                                    text = banner.title.uppercase(),
-                                    strokeColor = strokeColor,
-                                    textAlign = if (hasImg) TextAlign.Start else TextAlign.Center
-                                )
-                                val subText = listOfNotNull(
-                                    banner.subtitle.takeIf { it.isNotBlank() },
-                                    banner.couponCode?.takeIf { it.isNotBlank() }?.let { "Code: $it" }
-                                ).joinToString(" · ")
-                                if (subText.isNotBlank()) {
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = subText,
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = Color(0xFF1F2937),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = if (hasImg) TextAlign.Start else TextAlign.Center
-                                    )
-                                }
-                                Spacer(Modifier.height(10.dp))
-                                Surface(
-                                    onClick = { onBannerClick(banner) },
-                                    shape = RoundedCornerShape(QuickiRadius.pill),
-                                    color = Color(0xFF111111),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.65f)),
-                                    shadowElevation = 4.dp,
-                                    modifier = Modifier.minimumInteractiveComponentSize()
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                    ) {
-                                        Text(
-                                            text = banner.ctaLabel.ifBlank { "Order now" },
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 13.sp
-                                            ),
-                                            color = Color.White
-                                        )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (hasImg) {
-                                Spacer(Modifier.width(12.dp))
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = Color.White,
-                                    shadowElevation = 6.dp,
-                                    border = BorderStroke(2.dp, Color.White),
-                                    modifier = Modifier
-                                        .size(92.dp)
-                                        .graphicsLayer { translationY = -bobPhase() * 3f }
-                                ) {
-                                    QuickiShowcaseImage(
-                                        drawableRes = 0,
-                                        imageUrl = banner.imageUrl,
-                                        contentDescription = banner.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                            }
+                            QuickiShowcaseImage(
+                                drawableRes = 0,
+                                imageUrl = banner.imageUrl,
+                                contentDescription = banner.title.ifBlank { "Promotional banner" },
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
                     }
 
@@ -1200,29 +1232,49 @@ private fun DrawScope.drawFairyLightArc(
     control: Offset,
     end: Offset,
     twinkle: Float,
-    offsetSeed: Int
+    offsetSeed: Int,
+    winterMode: Boolean = false,
+    bulbs: Int = 8
 ) {
     val wirePath = Path().apply {
         moveTo(start.x, start.y)
         quadraticTo(control.x, control.y, end.x, end.y)
     }
-    drawPath(wirePath, color = Color(0xFF4B5563).copy(alpha = 0.45f), style = Stroke(width = 2.5f, cap = StrokeCap.Round))
+    drawPath(
+        wirePath,
+        color = if (winterMode) Color(0xFFE0F2FE).copy(alpha = 0.72f) else Color(0xFF4B5563).copy(alpha = 0.45f),
+        style = Stroke(width = if (winterMode) 3f else 2.5f, cap = StrokeCap.Round)
+    )
 
-    val bulbs = 8
     for (i in 1 until bulbs) {
         val t = i.toFloat() / bulbs.toFloat()
         val inv = 1f - t
         val x = inv * inv * start.x + 2f * inv * t * control.x + t * t * end.x
         val y = inv * inv * start.y + 2f * inv * t * control.y + t * t * end.y
-        val pulse = 0.62f + 0.38f * sin((twinkle * PI * 2.0 + (i + offsetSeed) * 1.1).toDouble()).toFloat()
+        val rawWave = sin((twinkle * PI * 2.0 + (i + offsetSeed) * (if (winterMode) 1.55 else 1.1)).toDouble()).toFloat()
+        val pulse = if (winterMode) 0.25f + 0.75f * ((rawWave + 1f) * 0.5f) else 0.62f + 0.38f * rawWave
+        val haloColor = if (winterMode) {
+            when (i % 3) {
+                0 -> Color(0xFFFFFFFF)
+                1 -> Color(0xFFBAE6FD)
+                else -> Color(0xFFFFF3B0)
+            }
+        } else Color(0xFFFFE58F)
+        val coreColor = if (winterMode) {
+            when (i % 3) {
+                0 -> Color(0xFFFFFFFF)
+                1 -> Color(0xFFE0F2FE)
+                else -> Color(0xFFFFFBEB)
+            }
+        } else Color(0xFFFFF3B0)
         drawCircle(
-            color = Color(0xFFFFE58F).copy(alpha = 0.34f * pulse),
-            radius = 12f,
+            color = haloColor.copy(alpha = (if (winterMode) 0.55f else 0.34f) * pulse),
+            radius = if (winterMode) 14f else 12f,
             center = Offset(x, y)
         )
         drawCircle(
-            color = Color(0xFFFFF3B0).copy(alpha = 0.92f * pulse),
-            radius = 4.5f,
+            color = coreColor.copy(alpha = (if (winterMode) 0.98f else 0.92f) * pulse),
+            radius = if (winterMode) 5f else 4.5f,
             center = Offset(x, y)
         )
     }
@@ -1235,7 +1287,8 @@ private fun DrawScope.drawStylizedPine(
     pineHeight: Float,
     swayPx: Float,
     fillColor: Color,
-    highlightColor: Color
+    highlightColor: Color,
+    snowCapped: Boolean = false
 ) {
     val tiers = 4
     for (tier in 0 until tiers) {
@@ -1251,6 +1304,16 @@ private fun DrawScope.drawStylizedPine(
             close()
         }
         drawPath(path, color = fillColor)
+        if (snowCapped) {
+            val snowY = topY + (bottomY - topY) * 0.38f
+            val snowPath = Path().apply {
+                moveTo(baseX + tierSway, topY)
+                lineTo(baseX - halfW * 0.44f + tierSway * 0.65f, snowY)
+                quadraticTo(baseX + tierSway * 0.55f, snowY + 5f, baseX + halfW * 0.44f + tierSway * 0.65f, snowY)
+                close()
+            }
+            drawPath(snowPath, color = Color.White.copy(alpha = 0.88f))
+        }
         drawLine(
             color = highlightColor,
             start = Offset(baseX + tierSway, topY + 2f),
@@ -1261,16 +1324,16 @@ private fun DrawScope.drawStylizedPine(
     }
 }
 
-private fun DrawScope.drawFallingSparkles(snowPhase: Float, driftPhase: Float) {
-    val count = 18
+private fun DrawScope.drawFallingSparkles(snowPhase: Float, driftPhase: Float, winterMode: Boolean = false) {
+    val count = if (winterMode) 22 else 12
     for (i in 0 until count) {
         val seedX = ((i * 73 + 17) % 100) / 100f
         val seedY = ((i * 41 + 9) % 100) / 100f
         val y = ((seedY + snowPhase) % 1f) * size.height * 0.92f
-        val sway = sin((driftPhase * PI * 2.0 + i * 0.9).toDouble()).toFloat() * 14f
+        val sway = sin((driftPhase * PI * 2.0 + i * 0.9).toDouble()).toFloat() * (if (winterMode) 18f else 14f)
         val x = seedX * size.width + sway
-        val radius = if (i % 3 == 0) 4.2f else 2.6f
-        val alpha = 0.35f + 0.35f * ((i % 4) / 3f)
+        val radius = if (i % 3 == 0) (if (winterMode) 5.2f else 4.2f) else (if (winterMode) 3.2f else 2.6f)
+        val alpha = (if (winterMode) 0.50f else 0.35f) + 0.35f * ((i % 4) / 3f)
         drawCircle(
             color = Color.White.copy(alpha = alpha),
             radius = radius,

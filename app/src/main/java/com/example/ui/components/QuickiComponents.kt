@@ -215,18 +215,20 @@ fun QuantityStepper(
         }
     } else {
         Surface(
-            modifier = modifier,
+            modifier = modifier.height(32.dp),
             color = accent.primary,
             shape = RoundedCornerShape(50),
             shadowElevation = 2.dp
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.padding(horizontal = 2.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
+                        .size(28.dp)
+                        .clip(CircleShape)
                         .clickable(onClick = onRemove)
                         .testTag("${testTagPrefix}_minus"),
                     contentAlignment = Alignment.Center
@@ -236,11 +238,14 @@ fun QuantityStepper(
                 Text(
                     text = quantity.toString(),
                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White
+                    color = Color.White,
+                    maxLines = 1,
+                    modifier = Modifier.padding(horizontal = 4.dp)
                 )
                 Box(
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
+                        .size(28.dp)
+                        .clip(CircleShape)
                         .clickable(enabled = quantity < maxStock, onClick = onAdd)
                         .testTag("${testTagPrefix}_plus"),
                     contentAlignment = Alignment.Center
@@ -272,40 +277,78 @@ fun StickyCartBar(
         exit = slideOutVertically(tween(200)) { it } + fadeOut(tween(200)),
         modifier = modifier
     ) {
-        Box(
-            modifier = Modifier
+        Surface(
+            onClick = onOpenCart,
+            shape = RoundedCornerShape(22.dp),
+            color = Color(0xFF111827),
+            shadowElevation = 12.dp,
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+            modifier = modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-                .clip(RoundedCornerShape(50))
-                .background(accent.primaryGradient)
-                .semantics {
-                    role = Role.Button
-                }
-                .clickable(onClick = onOpenCart)
+                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .semantics { role = Role.Button }
                 .testTag("sticky_cart_bar")
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                    .padding(start = 12.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "View Cart · ${cart.itemCount} item${if (cart.itemCount > 1) "s" else ""} · ${formatRupees(cart.payableTotal(config, availableCoins))}",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Icon(
-                    Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = "Open cart",
-                    tint = Color.White,
-                    modifier = Modifier.size(18.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = accent.primary.copy(alpha = 0.22f),
+                    border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "${cart.itemCount}",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = cart.storeName.ifBlank { "${cart.itemCount} item${if (cart.itemCount > 1) "s" else ""} in cart" },
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+                        color = Color.White.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${cart.itemCount} item${if (cart.itemCount > 1) "s" else ""}  •  ${formatRupees(cart.payableTotal(config, availableCoins))}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = accent.primary
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "View Cart",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color.White
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Open cart",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -737,7 +780,20 @@ fun QuickiShowcaseImage(
             Icon(Icons.Filled.Restaurant, contentDescription = contentDescription, tint = LocalQuickiAccent.current.primary)
         }
     } else {
-        val cleanUrl = imageUrl?.takeIf { it.isNotBlank() }
+        val cleanUrl = remember(imageUrl) {
+            val raw = imageUrl?.trim()?.takeIf { it.isNotBlank() } ?: return@remember null
+            when {
+                raw.contains("images.unsplash.com") -> {
+                    val base = raw.substringBefore("?")
+                    "$base?auto=format&fit=crop&w=480&q=75"
+                }
+                raw.contains("ik.imagekit.io") && !raw.contains("tr=") -> {
+                    val sep = if (raw.contains("?")) "&" else "?"
+                    "$raw${sep}tr=w-480,q-75"
+                }
+                else -> raw
+            }
+        }
         if (cleanUrl == null && drawableRes == 0) {
             Box(
                 modifier = modifier.background(LocalQuickiAccent.current.surfaceSoft),
@@ -764,6 +820,7 @@ fun QuickiShowcaseImage(
                     }
                     .crossfade(false)
                     .allowHardware(true)
+                    .size(480)
                     .precision(Precision.INEXACT)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
@@ -810,27 +867,9 @@ fun StoreVisualTile(
                 drawableRes = photoRes ?: 0,
                 imageUrl = imageUrl,
                 contentDescription = imageKey ?: "Quiki showcase",
+                contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(overlayBrush)
-            )
-            Surface(
-                shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.35f),
-                modifier = Modifier.size((iconSize + 14.dp))
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = catalogIconForKey(imageKey),
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(iconSize * 0.78f)
-                    )
-                }
-            }
         } else {
             Icon(
                 imageVector = catalogIconForKey(imageKey),
