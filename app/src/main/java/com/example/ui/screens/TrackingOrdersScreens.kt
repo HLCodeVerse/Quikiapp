@@ -533,6 +533,9 @@ fun OrderTrackingScreen(
         }
 
         LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -714,7 +717,7 @@ fun OrderTrackingScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                order.distanceKm?.let { dist ->
+                                order.distanceKm?.takeIf { it.isFinite() && it >= 0.0 }?.let { dist ->
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = Color.White.copy(alpha = 0.92f),
@@ -729,7 +732,7 @@ fun OrderTrackingScreen(
                                             Column {
                                                 Text("Distance", style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
                                                 Text(
-                                                    text = String.format("%.2f km", dist),
+                                                    text = String.format(java.util.Locale.US, "%.2f km", dist),
                                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                                     color = accent.textPrimary
                                                 )
@@ -737,7 +740,7 @@ fun OrderTrackingScreen(
                                         }
                                     }
                                 }
-                                order.speedKmh?.let { spd ->
+                                order.speedKmh?.takeIf { it.isFinite() && it >= 0.0 }?.let { spd ->
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
                                         color = Color.White.copy(alpha = 0.92f),
@@ -752,7 +755,7 @@ fun OrderTrackingScreen(
                                             Column {
                                                 Text("Rider Speed", style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
                                                 Text(
-                                                    text = String.format("%.0f km/h", spd),
+                                                    text = String.format(java.util.Locale.US, "%.0f km/h", spd),
                                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                                     color = accent.textPrimary
                                                 )
@@ -1224,6 +1227,9 @@ fun BookingTrackingScreen(
         }
 
         LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {

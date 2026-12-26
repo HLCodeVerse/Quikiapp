@@ -215,9 +215,15 @@ fun GroceryAppHome(
             }
         }
 
-        // 2. Shop By Aisle 4-column category grid
+        // 2. Shop By Aisle 4-column category grid on fresh mint band
         item(key = "grocery_aisles", contentType = "aisles_grid") {
-            Spacer(Modifier.height(18.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .background(Color(0xFFF1FBF5))
+                    .padding(vertical = 12.dp)
+            ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -305,11 +311,12 @@ fun GroceryAppHome(
                     modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 4.dp)
                 )
             }
+            }
         }
 
-        // 3. Express Dark Stores — sleek horizontal carousel
+        // 3. Express Dark Stores — sleek horizontal carousel on white
         item(key = "grocery_stores_hdr", contentType = "section_header") {
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(14.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -378,28 +385,35 @@ fun GroceryAppHome(
             }
         }
 
-        // 4. 2-Column Product Grid from DB
+        // 4. 2-Column Product Grid from DB on soft sage-neutral band
         if (flashShelfItems.isNotEmpty()) {
             item(key = "grocery_bestsellers_hdr", contentType = "section_header") {
-                Spacer(Modifier.height(18.dp))
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(top = 16.dp)
+                        .background(Color(0xFFF5F8F6))
+                        .padding(top = 10.dp)
                 ) {
-                    Text(
-                        text = "Grocery Items",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = accent.textPrimary
-                    )
-                    TextButton(onClick = { onOpenCatalogMode(Vertical.GROCERY, "BESTSELLERS") }) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "See All",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = GroceryPrimary
+                            text = "Grocery Items",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = accent.textPrimary
                         )
+                        TextButton(onClick = { onOpenCatalogMode(Vertical.GROCERY, "BESTSELLERS") }) {
+                            Text(
+                                text = "See All",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = GroceryPrimary
+                            )
+                        }
                     }
                 }
             }
@@ -413,6 +427,7 @@ fun GroceryAppHome(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .background(Color(0xFFF5F8F6))
                         .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {

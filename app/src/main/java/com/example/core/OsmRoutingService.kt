@@ -88,7 +88,9 @@ object OsmRoutingService {
                 val pair = coords.getJSONArray(i)
                 val lon = pair.getDouble(0)
                 val lat = pair.getDouble(1)
-                points.add(GeoPoint(lat, lon))
+                if (lat.isFinite() && lon.isFinite() && lat in -85.0..85.0 && lon in -180.0..180.0) {
+                    points.add(GeoPoint(lat, lon))
+                }
             }
 
             val parsedSteps = mutableListOf<OsmRouteStep>()

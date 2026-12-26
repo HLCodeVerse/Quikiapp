@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.core.PersistedAuthSession
 import com.example.core.QuickiPrefsDataStore
 import com.example.data.model.BookingStatus
 import com.example.data.model.CartItem
@@ -9,6 +10,8 @@ import com.example.data.model.PaymentMethod
 import com.example.data.model.Vertical
 import com.example.data.remote.ApiJsonMapper
 import com.example.data.remote.QuickiApiException
+import com.example.ui.components.isValidGeoCoord
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
@@ -466,5 +469,47 @@ class QuickiBackendApiTest {
 
         val ticketClosedErr = QuickiApiException(409, "TICKET_CLOSED", "Closed")
         assertTrue(ticketClosedErr.toUserFriendlyMessage().isNotBlank())
+    }
+
+    @Test
+    fun `authSession persistence keeps user signed in across restarts with fallback userId`() = runTest {
+        assertFalse(PersistedAuthSession().isAuthenticated)
+        assertFalse(PersistedAuthSession(accessToken = "", userId = "u1").isAuthenticated)
+        assertTrue(PersistedAuthSession(accessToken = "tok_123", userId = "u1").isAuthenticated)
+        assertTrue(PersistedAuthSession(accessToken = "tok_123", userPhone = "9876543210").isAuthenticated)
+        assertTrue(PersistedAuthSession(accessToken = "tok_123", mobileSessionActive = true).isAuthenticated)
+
+        val context = RuntimeEnvironment.getApplication()
+        val prefs = QuickiPrefsDataStore(context)
+        prefs.saveAuthSession(
+            accessToken = "jwt_abc",
+            refreshToken = "",
+            userId = "",
+            phone = "+91 98765 43210",
+            name = "Aarav"
+        )
+        val restored = prefs.getAuthSessionSnapshot()
+        assertTrue(restored.isAuthenticated)
+        assertEquals("jwt_abc", restored.accessToken)
+        assertEquals("phone_9876543210", restored.userId)
+        assertEquals("9876543210", restored.userPhone)
+        assertTrue(restored.mobileSessionActive)
+        assertTrue(prefs.onboardingDone.first())
+
+        prefs.clearAuthSession()
+        assertFalse(prefs.getAuthSessionSnapshot().isAuthenticated)
+    }
+
+    @Test
+    fun `isValidGeoCoord accepts valid coordinates and rejects zero or non-finite values`() {
+        assertTrue(isValidGeoCoord(12.9716, 77.5946))
+        assertTrue(isValidGeoCoord(-33.8688, 151.2093))
+        assertFalse(isValidGeoCoord(null, 77.5946))
+        assertFalse(isValidGeoCoord(12.9716, null))
+        assertFalse(isValidGeoCoord(0.0, 0.0))
+        assertFalse(isValidGeoCoord(Double.NaN, 77.5946))
+        assertFalse(isValidGeoCoord(12.9716, Double.POSITIVE_INFINITY))
+        assertFalse(isValidGeoCoord(89.5, 77.5946))
+        assertFalse(isValidGeoCoord(12.9716, -181.0))
     }
 }

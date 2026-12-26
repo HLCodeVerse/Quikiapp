@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -1048,6 +1049,7 @@ class ApiQuickiStore(
     }
 
     fun startOrderTracking(orderId: String) {
+        if (orderId.isBlank()) return
         orderTrackingJob?.cancel()
         orderTrackingJob = scope.launch {
             val token = prefs.getAuthSessionSnapshot().accessToken
@@ -1071,46 +1073,50 @@ class ApiQuickiStore(
             if (token.isNotBlank()) {
                 val orderChannel = snapshot?.trackingChannel ?: "order:$orderId"
                 launch {
-                    wsClient.observeChannel(token, orderChannel).collect { ev ->
-                        val statusRaw = ev.payload.optStringOrNull("status")
-                        val eta = ev.payload.optLongCompat("eta_minutes", default = -1L).takeIf { it > 0L }
-                        val riderName = ev.payload.optStringOrNull("rider_name")
-                        val riderPhone = ev.payload.optStringOrNull("rider_phone")
-                        _orders.update { list ->
-                            list.map { o ->
-                                if (o.id != orderId) o
-                                else o.copy(
-                                    status = statusRaw?.let { ApiJsonMapper.mapOrderStatus(it).name } ?: o.status,
-                                    etaMinutes = eta ?: o.etaMinutes,
-                                    riderName = riderName ?: o.riderName,
-                                    riderPhone = riderPhone ?: o.riderPhone
-                                )
-                            }
-                        }
-                    }
-                }
-                val riderChannel = snapshot?.riderChannel ?: "rider_location:$orderId"
-                launch {
-                    wsClient.observeChannel(token, riderChannel).collect { ev ->
-                        val lat = ev.payload.optDoubleOrNull("lat", "latitude")
-                        val lng = ev.payload.optDoubleOrNull("lng", "longitude")
-                        val distKm = ev.payload.optDoubleOrNull("distance_km", "distanceKm")
-                        val speedKmh = ev.payload.optDoubleOrNull("speed_kmh", "speedKmh")
-                        val eta = ev.payload.optLongCompat("eta_minutes", "etaMinutes", default = -1L).takeIf { it > 0L }
-                        if (lat != null && lng != null) {
+                    wsClient.observeChannel(token, orderChannel)
+                        .catch { }
+                        .collect { ev ->
+                            val statusRaw = ev.payload.optStringOrNull("status")
+                            val eta = ev.payload.optLongCompat("eta_minutes", default = -1L).takeIf { it > 0L }
+                            val riderName = ev.payload.optStringOrNull("rider_name")
+                            val riderPhone = ev.payload.optStringOrNull("rider_phone")
                             _orders.update { list ->
                                 list.map { o ->
-                                    if (o.id == orderId) o.copy(
-                                        riderLat = lat,
-                                        riderLng = lng,
-                                        distanceKm = distKm ?: o.distanceKm,
-                                        speedKmh = speedKmh ?: o.speedKmh,
-                                        etaMinutes = eta ?: o.etaMinutes
-                                    ) else o
+                                    if (o.id != orderId) o
+                                    else o.copy(
+                                        status = statusRaw?.let { ApiJsonMapper.mapOrderStatus(it).name } ?: o.status,
+                                        etaMinutes = eta ?: o.etaMinutes,
+                                        riderName = riderName ?: o.riderName,
+                                        riderPhone = riderPhone ?: o.riderPhone
+                                    )
                                 }
                             }
                         }
-                    }
+                }
+                val riderChannel = snapshot?.riderChannel ?: "rider_location:$orderId"
+                launch {
+                    wsClient.observeChannel(token, riderChannel)
+                        .catch { }
+                        .collect { ev ->
+                            val lat = ev.payload.optDoubleOrNull("lat", "latitude")
+                            val lng = ev.payload.optDoubleOrNull("lng", "longitude")
+                            val distKm = ev.payload.optDoubleOrNull("distance_km", "distanceKm")
+                            val speedKmh = ev.payload.optDoubleOrNull("speed_kmh", "speedKmh")
+                            val eta = ev.payload.optLongCompat("eta_minutes", "etaMinutes", default = -1L).takeIf { it > 0L }
+                            if (lat != null && lng != null) {
+                                _orders.update { list ->
+                                    list.map { o ->
+                                        if (o.id == orderId) o.copy(
+                                            riderLat = lat,
+                                            riderLng = lng,
+                                            distanceKm = distKm ?: o.distanceKm,
+                                            speedKmh = speedKmh ?: o.speedKmh,
+                                            etaMinutes = eta ?: o.etaMinutes
+                                        ) else o
+                                    }
+                                }
+                            }
+                        }
                 }
             }
 
@@ -1133,6 +1139,7 @@ class ApiQuickiStore(
     }
 
     fun startBookingTracking(bookingId: String) {
+        if (bookingId.isBlank()) return
         bookingTrackingJob?.cancel()
         bookingTrackingJob = scope.launch {
             val token = prefs.getAuthSessionSnapshot().accessToken
@@ -1151,21 +1158,23 @@ class ApiQuickiStore(
             if (token.isNotBlank()) {
                 val channel = snapshot?.trackingChannel ?: "booking:$bookingId"
                 launch {
-                    wsClient.observeChannel(token, channel).collect { ev ->
-                        val statusRaw = ev.payload.optStringOrNull("status")
-                        val lat = ev.payload.optDoubleOrNull("lat", "latitude", "provider_lat")
-                        val lng = ev.payload.optDoubleOrNull("lng", "longitude", "provider_lng")
-                        _bookings.update { list ->
-                            list.map { b ->
-                                if (b.id != bookingId) b
-                                else b.copy(
-                                    status = statusRaw?.let { ApiJsonMapper.mapBookingStatus(it).name } ?: b.status,
-                                    providerLat = lat ?: b.providerLat,
-                                    providerLng = lng ?: b.providerLng
-                                )
+                    wsClient.observeChannel(token, channel)
+                        .catch { }
+                        .collect { ev ->
+                            val statusRaw = ev.payload.optStringOrNull("status")
+                            val lat = ev.payload.optDoubleOrNull("lat", "latitude", "provider_lat")
+                            val lng = ev.payload.optDoubleOrNull("lng", "longitude", "provider_lng")
+                            _bookings.update { list ->
+                                list.map { b ->
+                                    if (b.id != bookingId) b
+                                    else b.copy(
+                                        status = statusRaw?.let { ApiJsonMapper.mapBookingStatus(it).name } ?: b.status,
+                                        providerLat = lat ?: b.providerLat,
+                                        providerLng = lng ?: b.providerLng
+                                    )
+                                }
                             }
                         }
-                    }
                 }
             }
             while (isActive) {
@@ -1199,15 +1208,17 @@ class ApiQuickiStore(
         notifWsJob?.cancel()
         notifWsJob = scope.launch {
             val session = prefs.getAuthSessionSnapshot()
-            if (!session.isAuthenticated) return@launch
-            wsClient.observeChannel(session.accessToken, "notifications:${session.userId}").collect { ev ->
-                val notif = ApiJsonMapper.parseNotification(ev.payload)
-                if (notif.id.isNotBlank() || notif.title.isNotBlank()) {
-                    _notifications.update { list ->
-                        listOf(notif) + list.filterNot { it.id.isNotBlank() && it.id == notif.id }
+            if (!session.isAuthenticated || session.userId.isBlank()) return@launch
+            wsClient.observeChannel(session.accessToken, "notifications:${session.userId}")
+                .catch { }
+                .collect { ev ->
+                    val notif = ApiJsonMapper.parseNotification(ev.payload)
+                    if (notif.id.isNotBlank() || notif.title.isNotBlank()) {
+                        _notifications.update { list ->
+                            listOf(notif) + list.filterNot { it.id.isNotBlank() && it.id == notif.id }
+                        }
                     }
                 }
-            }
         }
     }
 

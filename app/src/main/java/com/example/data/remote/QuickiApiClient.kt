@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import android.util.Base64
 import com.example.BuildConfig
 import com.example.core.QuickiPrefsDataStore
 import com.example.core.inferStateFromCityOrPin
@@ -146,19 +147,37 @@ class QuickiApiClient(
             if (!referralCode.isNullOrBlank()) put("referral_code", referralCode.trim())
         }
         val data = requestObject("POST", "/v1/auth/otp/verify", body = body, requireAuth = false)
-        val accessToken = data.optStringOrNull("access_token", "accessToken").orEmpty()
-        val refreshToken = data.optStringOrNull("refresh_token", "refreshToken").orEmpty()
-        val user = ApiJsonMapper.parseUserProfile(
+        val tokenSource = data.optJSONObject("session")
+            ?: data.optJSONObject("tokens")
+            ?: data
+        val accessToken = tokenSource.optStringOrNull("access_token", "accessToken", "token", "jwt")
+            ?: data.optStringOrNull("access_token", "accessToken", "token", "jwt").orEmpty()
+        val refreshToken = tokenSource.optStringOrNull("refresh_token", "refreshToken")
+            ?: data.optStringOrNull("refresh_token", "refreshToken").orEmpty()
+        val cleanFallbackPhone = fallbackPhone.filter { it.isDigit() }.takeLast(10)
+        val parsedUser = ApiJsonMapper.parseUserProfile(
             data,
-            fallbackPhone = fallbackPhone.filter { it.isDigit() }.takeLast(10),
+            fallbackPhone = cleanFallbackPhone,
             fallbackName = fullName.orEmpty()
         )
+        val jwtSub = decodeJwtSubject(accessToken)
+        val resolvedUserId = parsedUser.uid.ifBlank { parsedUser.id }
+            .ifBlank { jwtSub }
+            .ifBlank { if (cleanFallbackPhone.isNotBlank()) "phone_$cleanFallbackPhone" else "" }
+        val user = if (parsedUser.id.isBlank() || parsedUser.uid.isBlank()) {
+            parsedUser.copy(id = resolvedUserId, uid = resolvedUserId)
+        } else {
+            parsedUser
+        }
         return OtpVerifyResult(
             verified = data.optBoolean("verified", accessToken.isNotBlank()),
             isNewUser = data.optBoolean("is_new_user", false),
             accessToken = accessToken,
             refreshToken = refreshToken,
-            expiresIn = data.optLongCompat("expires_in", default = 3600L),
+            expiresIn = tokenSource.optLongCompat(
+                "expires_in",
+                default = data.optLongCompat("expires_in", default = 3600L)
+            ),
             user = user
         )
     }
@@ -1340,7 +1359,7 @@ class QuickiApiClient(
         }
 
         if (status == 401 && retryOn401 && requireAuth) {
-            when (tryRefreshToken(failedAccessToken = session.accessToken)) {
+            when (tryRefreshToken(failedAccessToken = session.accessToken, sourcePath = path)) {
                 RefreshResult.SUCCESS -> {
                     return@withContext requestAny(
                         method = method,
@@ -1359,6 +1378,9 @@ class QuickiApiClient(
                         "NETWORK_RETRY",
                         "Server is waking up or connection was interrupted. Please try again."
                     )
+                }
+                RefreshResult.ENDPOINT_UNAUTHORIZED -> {
+                    throw QuickiApiException(401, "UNAUTHORIZED", "This action is not authorized.")
                 }
                 RefreshResult.REJECTED -> {
                     prefs.clearAuthSession()
@@ -1390,14 +1412,37 @@ class QuickiApiClient(
         }
     }
 
-    private enum class RefreshResult { SUCCESS, REJECTED, TRANSIENT_FAILURE }
+    private enum class RefreshResult { SUCCESS, REJECTED, TRANSIENT_FAILURE, ENDPOINT_UNAUTHORIZED }
 
-    private suspend fun tryRefreshToken(failedAccessToken: String): RefreshResult = refreshMutex.withLock {
+    private suspend fun tryRefreshToken(
+        failedAccessToken: String,
+        sourcePath: String = ""
+    ): RefreshResult = refreshMutex.withLock {
         val current = prefs.getAuthSessionSnapshot()
         if (current.accessToken.isNotBlank() && current.accessToken != failedAccessToken) {
             return@withLock RefreshResult.SUCCESS
         }
-        if (current.refreshToken.isBlank()) return@withLock RefreshResult.REJECTED
+        if (current.refreshToken.isBlank()) {
+            // If a backend does not issue refresh tokens or a secondary route rejects with 401,
+            // verify /v1/me before evicting the persisted session on app relaunch.
+            if (sourcePath == "/v1/me" || current.accessToken.isBlank()) {
+                return@withLock RefreshResult.REJECTED
+            }
+            val meReq = Request.Builder()
+                .url("$baseUrl/v1/me")
+                .get()
+                .header("Accept", "application/json")
+                .header("Authorization", "Bearer ${current.accessToken}")
+                .build()
+            val meResp = runCatching { okHttpClient.newCall(meReq).execute() }.getOrNull()
+                ?: return@withLock RefreshResult.TRANSIENT_FAILURE
+            val meCode = meResp.use { it.code }
+            return@withLock when {
+                meCode in 200..299 -> RefreshResult.ENDPOINT_UNAUTHORIZED
+                meCode == 401 || meCode == 403 -> RefreshResult.REJECTED
+                else -> RefreshResult.TRANSIENT_FAILURE
+            }
+        }
 
         val payload = JSONObject().put("refresh_token", current.refreshToken)
         val req = Request.Builder()
@@ -1411,14 +1456,28 @@ class QuickiApiClient(
         val (code, bodyStr) = resp.use { it.code to it.body?.string() }
         if (code == 401 || code == 403) return@withLock RefreshResult.REJECTED
         if (code !in 200..299 || bodyStr.isNullOrBlank()) return@withLock RefreshResult.TRANSIENT_FAILURE
-        val data = runCatching { JSONObject(bodyStr).optJSONObject("data") }.getOrNull()
+        val root = runCatching { JSONObject(bodyStr) }.getOrNull()
             ?: return@withLock RefreshResult.TRANSIENT_FAILURE
-        val newAccess = data.optStringOrNull("access_token", "accessToken").orEmpty()
-        val newRefresh = data.optStringOrNull("refresh_token", "refreshToken").orEmpty()
+        val dataObj = root.optJSONObject("data") ?: root
+        val tokenSource = dataObj.optJSONObject("session")
+            ?: dataObj.optJSONObject("tokens")
+            ?: dataObj
+        val newAccess = tokenSource.optStringOrNull("access_token", "accessToken", "token", "jwt")
+            ?: dataObj.optStringOrNull("access_token", "accessToken", "token", "jwt").orEmpty()
+        val newRefresh = tokenSource.optStringOrNull("refresh_token", "refreshToken")
+            ?: dataObj.optStringOrNull("refresh_token", "refreshToken").orEmpty()
         if (newAccess.isBlank()) return@withLock RefreshResult.TRANSIENT_FAILURE
         prefs.updateTokens(newAccess, newRefresh)
         RefreshResult.SUCCESS
     }
+
+    private fun decodeJwtSubject(jwt: String): String = runCatching {
+        val parts = jwt.split(".")
+        if (parts.size < 2) return@runCatching ""
+        val payloadBytes = Base64.decode(parts[1], Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val json = JSONObject(String(payloadBytes, Charsets.UTF_8))
+        json.optStringOrNull("sub", "user_id", "userId", "uid", "id").orEmpty()
+    }.getOrDefault("")
 
     private fun extractArray(source: Any?, vararg keys: String): JSONArray {
         if (source is JSONArray) return source

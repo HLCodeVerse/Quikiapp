@@ -26,10 +26,12 @@ data class PersistedAuthSession(
     val userId: String = "",
     val userPhone: String = "",
     val userName: String = "",
-    val userEmail: String = ""
+    val userEmail: String = "",
+    val mobileSessionActive: Boolean = false
 ) {
     val isAuthenticated: Boolean
-        get() = accessToken.isNotBlank() && userId.isNotBlank()
+        get() = accessToken.isNotBlank() &&
+            (userId.isNotBlank() || userPhone.isNotBlank() || mobileSessionActive)
 }
 
 data class ActiveLocationPref(
@@ -101,7 +103,8 @@ class QuickiPrefsDataStore(context: Context) {
             userId = prefs[Keys.USER_ID].orEmpty(),
             userPhone = prefs[Keys.VERIFIED_PHONE].orEmpty(),
             userName = prefs[Keys.PENDING_SIGNUP_NAME].orEmpty(),
-            userEmail = prefs[Keys.USER_EMAIL].orEmpty()
+            userEmail = prefs[Keys.USER_EMAIL].orEmpty(),
+            mobileSessionActive = prefs[Keys.MOBILE_SESSION_ACTIVE] ?: false
         )
     }
 
@@ -146,14 +149,22 @@ class QuickiPrefsDataStore(context: Context) {
     ) {
         val cleanPhone = phone.filter { it.isDigit() }.takeLast(10)
         val cleanName = name.trim().take(80)
+        val resolvedUserId = userId.trim().ifBlank {
+            if (cleanPhone.isNotBlank()) "phone_$cleanPhone" else ""
+        }
         dataStore.edit { prefs ->
             prefs[Keys.ACCESS_TOKEN] = accessToken
-            prefs[Keys.REFRESH_TOKEN] = refreshToken
-            prefs[Keys.USER_ID] = userId
+            if (refreshToken.isNotBlank()) {
+                prefs[Keys.REFRESH_TOKEN] = refreshToken
+            }
+            if (resolvedUserId.isNotBlank()) {
+                prefs[Keys.USER_ID] = resolvedUserId
+            }
             if (cleanPhone.isNotBlank()) prefs[Keys.VERIFIED_PHONE] = cleanPhone
             if (cleanName.isNotBlank()) prefs[Keys.PENDING_SIGNUP_NAME] = cleanName
             if (email.isNotBlank()) prefs[Keys.USER_EMAIL] = email.trim()
             prefs[Keys.MOBILE_SESSION_ACTIVE] = true
+            prefs[Keys.ONBOARDING_DONE] = true
         }
     }
 

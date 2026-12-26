@@ -72,6 +72,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.core.OsmRouteResult
 import com.example.core.OsmRoutingService
@@ -171,18 +174,64 @@ internal enum class QuickiMapLayer(val label: String) {
     fun next(): QuickiMapLayer = entries[(ordinal + 1) % entries.size]
 }
 
-internal fun ensureOsmConfig(context: Context) {
-    Configuration.getInstance().apply {
-        val baseDir = File(context.cacheDir, "osmdroid").apply { mkdirs() }
-        val cacheDir = File(baseDir, "tiles").apply { mkdirs() }
-        if (userAgentValue.isNullOrBlank() || userAgentValue == "osmdroid") {
-            userAgentValue = "QuikiApp/1.0 (${context.packageName}; Android)"
+internal fun isValidGeoCoord(lat: Double?, lng: Double?): Boolean =
+    lat != null && lng != null &&
+        lat.isFinite() && lng.isFinite() &&
+        lat in -85.0..85.0 && lng in -180.0..180.0 &&
+        !(lat == 0.0 && lng == 0.0)
+
+private fun safeFitRouteOnMap(
+    map: MapView,
+    rawPoints: List<GeoPoint>,
+    animated: Boolean
+) {
+    if (!map.isAttachedToWindow) return
+    val pts = rawPoints.filter { isValidGeoCoord(it.latitude, it.longitude) }
+    if (pts.isEmpty()) return
+    if (map.width <= 0 || map.height <= 0) {
+        map.post {
+            if (map.isAttachedToWindow) {
+                safeFitRouteOnMap(map, pts, animated = false)
+            }
         }
-        osmdroidBasePath = baseDir
-        osmdroidTileCache = cacheDir
-        tileDownloadThreads = 2
-        tileFileSystemThreads = 4
-        isMapViewHardwareAccelerated = true
+        return
+    }
+    val minLat = pts.minOf { it.latitude }
+    val maxLat = pts.maxOf { it.latitude }
+    val minLon = pts.minOf { it.longitude }
+    val maxLon = pts.maxOf { it.longitude }
+    if ((maxLat - minLat) < 0.0005 && (maxLon - minLon) < 0.0005) {
+        runCatching {
+            map.controller.setZoom(15.5)
+            map.controller.setCenter(pts.first())
+        }
+        return
+    }
+    runCatching {
+        val box = BoundingBox.fromGeoPoints(pts)
+        map.zoomToBoundingBox(box, animated, 92)
+    }.onFailure {
+        runCatching {
+            map.controller.setZoom(14.5)
+            map.controller.setCenter(pts.first())
+        }
+    }
+}
+
+internal fun ensureOsmConfig(context: Context) {
+    runCatching {
+        Configuration.getInstance().apply {
+            val baseDir = File(context.cacheDir, "osmdroid").apply { mkdirs() }
+            val cacheDir = File(baseDir, "tiles").apply { mkdirs() }
+            if (userAgentValue.isNullOrBlank() || userAgentValue == "osmdroid") {
+                userAgentValue = "QuikiApp/1.0 (${context.packageName}; Android)"
+            }
+            osmdroidBasePath = baseDir
+            osmdroidTileCache = cacheDir
+            tileDownloadThreads = 2
+            tileFileSystemThreads = 4
+            isMapViewHardwareAccelerated = true
+        }
     }
 }
 
@@ -216,7 +265,7 @@ fun LiveTrackingMapCard(
     val context = LocalContext.current
     val accent = LocalQuickiAccent.current
 
-    val hasAssignedRiderCoords = liveRiderLat != null && liveRiderLng != null
+    val hasAssignedRiderCoords = isValidGeoCoord(liveRiderLat, liveRiderLng)
     val showLiveTracking = (isOutForDelivery || hasAssignedRiderCoords) && !isCompleted && !isCancelled
 
     var hasLocationPermission by remember {
@@ -229,16 +278,28 @@ fun LiveTrackingMapCard(
     val fallbackPoints = remember(seedKey) {
         buildDeterministicBengaluruRoute(seedKey)
     }
+    val hasValidOrigin = isValidGeoCoord(originLat, originLng)
+    val hasValidDest = isValidGeoCoord(destLat, destLng)
     val originPoint = remember(originLat, originLng, fallbackPoints) {
-        if (originLat != null && originLng != null) GeoPoint(originLat, originLng) else fallbackPoints.first()
+        if (originLat != null && originLng != null && isValidGeoCoord(originLat, originLng)) {
+            GeoPoint(originLat, originLng)
+        } else {
+            fallbackPoints.first()
+        }
     }
     val destinationPoint = remember(destLat, destLng, fallbackPoints) {
-        if (destLat != null && destLng != null) GeoPoint(destLat, destLng) else fallbackPoints.last()
+        if (destLat != null && destLng != null && isValidGeoCoord(destLat, destLng)) {
+            GeoPoint(destLat, destLng)
+        } else {
+            fallbackPoints.last()
+        }
     }
-    val defaultPath = remember(originPoint, destinationPoint, fallbackPoints) {
-        if (originLat != null && originLng != null && destLat != null && destLng != null) {
+    val defaultPath = remember(originPoint, destinationPoint, fallbackPoints, hasValidOrigin, hasValidDest) {
+        if (hasValidOrigin && hasValidDest) {
             listOf(originPoint, destinationPoint)
-        } else fallbackPoints
+        } else {
+            fallbackPoints
+        }
     }
 
     var osrmRoute by remember(seedKey, originPoint, destinationPoint) { mutableStateOf<OsmRouteResult?>(null) }
@@ -246,14 +307,17 @@ fun LiveTrackingMapCard(
 
     LaunchedEffect(seedKey, showLiveTracking, originPoint, destinationPoint) {
         if (osrmRoute == null && originPoint != destinationPoint) {
-            osrmRoute = OsmRoutingService.fetchDrivingRoute(originPoint, destinationPoint)
+            osrmRoute = runCatching {
+                OsmRoutingService.fetchDrivingRoute(originPoint, destinationPoint)
+            }.getOrNull()
         }
     }
 
     val riderPoint = remember(routePoints, progress, showLiveTracking, liveRiderLat, liveRiderLng, originPoint) {
         when {
             !showLiveTracking -> originPoint
-            liveRiderLat != null && liveRiderLng != null -> GeoPoint(liveRiderLat, liveRiderLng)
+            liveRiderLat != null && liveRiderLng != null && isValidGeoCoord(liveRiderLat, liveRiderLng) ->
+                GeoPoint(liveRiderLat, liveRiderLng)
             else -> interpolateAlongRoute(routePoints, progress.coerceIn(0f, 1f))
         }
     }
@@ -261,15 +325,13 @@ fun LiveTrackingMapCard(
     var mapViewRef by remember { mutableStateOf<QuikiMapView?>(null) }
     var didInitialFit by remember(seedKey) { mutableStateOf(false) }
 
-    LaunchedEffect(showLiveTracking, osrmRoute) {
+    LaunchedEffect(showLiveTracking, osrmRoute, mapViewRef) {
         val map = mapViewRef ?: return@LaunchedEffect
+        if (!map.isAttachedToWindow) return@LaunchedEffect
         val fitPoints = if (showLiveTracking) routePoints else listOf(originPoint, destinationPoint)
         if (!didInitialFit || showLiveTracking) {
             didInitialFit = true
-            runCatching {
-                val box = BoundingBox.fromGeoPoints(fitPoints)
-                map.zoomToBoundingBox(box, true, 92)
-            }
+            safeFitRouteOnMap(map, fitPoints, animated = true)
         }
     }
 
@@ -281,9 +343,11 @@ fun LiveTrackingMapCard(
         hasLocationPermission = granted
         if (granted) {
             requestCurrentOrLastKnownGeoPoint(context) { loc ->
-                if (loc != null) {
+                if (loc != null && isValidGeoCoord(loc.latitude, loc.longitude)) {
                     userGpsPoint = loc
-                    mapViewRef?.controller?.animateTo(loc, 15.5, 550L)
+                    mapViewRef?.takeIf { it.isAttachedToWindow }?.let { map ->
+                        runCatching { map.controller.animateTo(loc, 15.5, 550L) }
+                    }
                 }
             }
         }
@@ -292,6 +356,7 @@ fun LiveTrackingMapCard(
     LaunchedEffect(hasLocationPermission) {
         if (hasLocationPermission && userGpsPoint == null) {
             userGpsPoint = readLastKnownGeoPoint(context)
+                ?.takeIf { isValidGeoCoord(it.latitude, it.longitude) }
         }
     }
 
@@ -386,11 +451,12 @@ fun LiveTrackingMapCard(
                             controller.setCenter(center)
 
                             post {
-                                runCatching {
-                                    val box = BoundingBox.fromGeoPoints(
-                                        if (showLiveTracking) routePoints else listOf(originPoint, destinationPoint)
+                                if (isAttachedToWindow) {
+                                    safeFitRouteOnMap(
+                                        this,
+                                        if (showLiveTracking) routePoints else listOf(originPoint, destinationPoint),
+                                        animated = false
                                     )
-                                    zoomToBoundingBox(box, false, 92)
                                 }
                             }
                             onResume()
@@ -398,24 +464,31 @@ fun LiveTrackingMapCard(
                         }
                     },
                     update = { map ->
+                        if (!map.isAttachedToWindow) return@AndroidView
                         var needsRedraw = false
-                        if (map.tileProvider.tileSource.name() != mapLayer.tileSource().name()) {
-                            map.setTileSource(mapLayer.tileSource())
-                            needsRedraw = true
+                        runCatching {
+                            if (map.tileProvider?.tileSource?.name() != mapLayer.tileSource().name()) {
+                                map.setTileSource(mapLayer.tileSource())
+                                needsRedraw = true
+                            }
                         }
                         val desiredBase = if (routePoints.size >= 2) routePoints else emptyList()
                         routeOverlayRef.value?.let { base ->
                             if (base.actualPoints != desiredBase) {
-                                base.setPoints(desiredBase)
-                                needsRedraw = true
+                                runCatching {
+                                    base.setPoints(desiredBase)
+                                    needsRedraw = true
+                                }
                             }
                         }
                         val desiredActive = if (showLiveTracking) routeSlice(routePoints, progress) else emptyList()
                         activePathOverlayRef.value?.let { active ->
                             active.outlinePaint.color = accentColor.toArgb()
                             if (active.actualPoints != desiredActive) {
-                                active.setPoints(desiredActive)
-                                needsRedraw = true
+                                runCatching {
+                                    active.setPoints(desiredActive)
+                                    needsRedraw = true
+                                }
                             }
                         }
                         originMarkerRef.value?.let { origin ->
@@ -442,7 +515,7 @@ fun LiveTrackingMapCard(
                             }
                         }
                         val gps = userGpsPoint
-                        if (gps != null) {
+                        if (gps != null && isValidGeoCoord(gps.latitude, gps.longitude)) {
                             val existing = userGpsMarkerRef.value
                             if (existing == null) {
                                 val marker = Marker(map).apply {
@@ -463,14 +536,38 @@ fun LiveTrackingMapCard(
                             map.invalidate()
                         }
                     },
+                    onRelease = { map ->
+                        routeOverlayRef.value = null
+                        activePathOverlayRef.value = null
+                        originMarkerRef.value = null
+                        destMarkerRef.value = null
+                        riderMarkerRef.value = null
+                        userGpsMarkerRef.value = null
+                        if (mapViewRef === map) {
+                            mapViewRef = null
+                        }
+                        runCatching {
+                            map.onPause()
+                            map.overlays.clear()
+                            map.onDetach()
+                        }
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
 
-                DisposableEffect(Unit) {
-                    mapViewRef?.onResume()
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner, mapViewRef) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        val map = mapViewRef ?: return@LifecycleEventObserver
+                        when (event) {
+                            Lifecycle.Event.ON_RESUME -> runCatching { map.onResume() }
+                            Lifecycle.Event.ON_PAUSE -> runCatching { map.onPause() }
+                            else -> Unit
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
                     onDispose {
-                        mapViewRef?.onPause()
-                        mapViewRef?.onDetach()
+                        lifecycleOwner.lifecycle.removeObserver(observer)
                     }
                 }
 
@@ -517,29 +614,55 @@ fun LiveTrackingMapCard(
                     }
                 }
 
-                // Top-end free map layer switcher (Street / Clean / Detail)
-                Surface(
-                    onClick = { mapLayer = mapLayer.next() },
-                    shape = RoundedCornerShape(50),
-                    color = Color.White.copy(alpha = 0.96f),
-                    shadowElevation = 4.dp,
+                // Top-end controls: free map layer switcher + full-screen toggle
+                Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                        .minimumInteractiveComponentSize()
-                        .testTag("tracking_map_layer_button")
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Surface(
+                        onClick = { mapLayer = mapLayer.next() },
+                        shape = RoundedCornerShape(50),
+                        color = Color.White.copy(alpha = 0.96f),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("tracking_map_layer_button")
                     ) {
-                        Icon(Icons.Filled.Layers, contentDescription = "Switch map layer", tint = accentColor, modifier = Modifier.size(15.dp))
-                        Text(
-                            text = mapLayer.label,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color(0xFF181A1F)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Filled.Layers, contentDescription = "Switch map layer", tint = accentColor, modifier = Modifier.size(15.dp))
+                            Text(
+                                text = mapLayer.label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFF181A1F)
+                            )
+                        }
+                    }
+
+                    Surface(
+                        onClick = { isFullScreen = !isFullScreen },
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.96f),
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .size(38.dp)
+                            .testTag("tracking_map_fullscreen_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isFullScreen) Icons.Filled.Close else Icons.Filled.OpenInFull,
+                                contentDescription = if (isFullScreen) "Close full screen map" else "Open full screen live map",
+                                tint = Color(0xFF181A1F),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
 
@@ -557,29 +680,6 @@ fun LiveTrackingMapCard(
                         color = Color(0xFF334155),
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
-                }
-
-                // Top-end Full-Screen toggle button
-                Surface(
-                    onClick = { isFullScreen = !isFullScreen },
-                    shape = CircleShape,
-                    color = Color.White.copy(alpha = 0.96f),
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                        .minimumInteractiveComponentSize()
-                        .size(38.dp)
-                        .testTag("tracking_map_fullscreen_btn")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isFullScreen) Icons.Filled.Close else Icons.Filled.OpenInFull,
-                            contentDescription = if (isFullScreen) "Close full screen map" else "Open full screen live map",
-                            tint = Color(0xFF181A1F),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
                 }
 
                 // Bottom-end map controls: Zoom (+ / -), Recenter, and My Location
@@ -601,7 +701,11 @@ fun LiveTrackingMapCard(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .size(40.dp)
-                                    .clickable { mapViewRef?.controller?.zoomIn() }
+                                    .clickable {
+                                        mapViewRef?.takeIf { it.isAttachedToWindow }?.let {
+                                            runCatching { it.controller.zoomIn() }
+                                        }
+                                    }
                                     .testTag("tracking_map_zoom_in"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -612,7 +716,11 @@ fun LiveTrackingMapCard(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .size(40.dp)
-                                    .clickable { mapViewRef?.controller?.zoomOut() }
+                                    .clickable {
+                                        mapViewRef?.takeIf { it.isAttachedToWindow }?.let {
+                                            runCatching { it.controller.zoomOut() }
+                                        }
+                                    }
                                     .testTag("tracking_map_zoom_out"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -626,10 +734,7 @@ fun LiveTrackingMapCard(
                             onClick = {
                                 mapViewRef?.let { map ->
                                     val fitPts = if (showLiveTracking) routePoints else listOf(originPoint, destinationPoint)
-                                    runCatching {
-                                        val box = BoundingBox.fromGeoPoints(fitPts)
-                                        map.zoomToBoundingBox(box, true, 92)
-                                    }
+                                    safeFitRouteOnMap(map, fitPts, animated = true)
                                 }
                             },
                             shape = CircleShape,
@@ -649,9 +754,12 @@ fun LiveTrackingMapCard(
                             onClick = {
                                 if (hasLocationPermission) {
                                     requestCurrentOrLastKnownGeoPoint(context) { loc ->
-                                        val target = loc ?: if (showLiveTracking) riderPoint else destinationPoint
-                                        if (loc != null) userGpsPoint = loc
-                                        mapViewRef?.controller?.animateTo(target, 15.8, 550L)
+                                        val validLoc = loc?.takeIf { isValidGeoCoord(it.latitude, it.longitude) }
+                                        val target = validLoc ?: if (showLiveTracking) riderPoint else destinationPoint
+                                        if (validLoc != null) userGpsPoint = validLoc
+                                        mapViewRef?.takeIf { it.isAttachedToWindow }?.let { map ->
+                                            runCatching { map.controller.animateTo(target, 15.8, 550L) }
+                                        }
                                     }
                                 } else {
                                     locationPermissionLauncher.launch(

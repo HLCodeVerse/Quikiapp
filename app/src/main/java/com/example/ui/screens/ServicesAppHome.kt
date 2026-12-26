@@ -194,9 +194,15 @@ fun ServicesAppHome(
             }
         }
 
-        // 3. Book a Service 3×2 Category Grid
+        // 3. Book a Service 3×2 Category Grid on soft periwinkle band
         item(key = "services_grid", contentType = "services_grid") {
-            Spacer(Modifier.height(18.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .background(Color(0xFFF3F4FF))
+                    .padding(vertical = 12.dp)
+            ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -305,49 +311,56 @@ fun ServicesAppHome(
                     }
                 }
             }
+            }
         }
 
-        // 4. Standard Rate Card Packages (DB-backed horizontal carousel)
+        // 4. Standard Rate Card Packages on warm cream band
         if (topPackages.isNotEmpty()) {
             item(key = "services_packages", contentType = "packages_carousel") {
-                Spacer(Modifier.height(18.dp))
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .background(Color(0xFFFFF9EE))
+                        .padding(vertical = 14.dp)
                 ) {
-                    Text(
-                        text = "Popular Packages",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = accent.textPrimary
-                    )
-                    TextButton(onClick = onOpenAllServices) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = "See All",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = ServicesPrimary
+                            text = "Popular Packages",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = accent.textPrimary
                         )
+                        TextButton(onClick = onOpenAllServices) {
+                            Text(
+                                text = "See All",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = ServicesPrimary
+                            )
+                        }
                     }
-                }
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(topPackages, key = { it.id }, contentType = { "service_pkg" }) { pkg ->
-                        ServiceRateCardTile(
-                            pkg = pkg,
-                            onClick = { onOpenServiceType(pkg.serviceType) }
-                        )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(topPackages, key = { it.id }, contentType = { "service_pkg" }) { pkg ->
+                            ServiceRateCardTile(
+                                pkg = pkg,
+                                onClick = { onOpenServiceType(pkg.serviceType) }
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // 5. Verified Local Pros (clean divider-separated rows with indigo Book pill)
+        // 5. Verified Local Pros on crisp white
         item(key = "services_pros_hdr", contentType = "section_header") {
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(18.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

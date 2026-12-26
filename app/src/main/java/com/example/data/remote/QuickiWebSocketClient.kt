@@ -32,33 +32,38 @@ class QuickiWebSocketClient(
         val url = "$wsBaseUrl/v1/ws?token=$encodedToken&channel=$encodedChannel"
         val request = Request.Builder().url(url).build()
 
-        val ws = okHttpClient.newWebSocket(
-            request,
-            object : WebSocketListener() {
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    runCatching {
-                        val json = JSONObject(text)
-                        val type = json.optString("type", json.optString("event", "update"))
-                        val payload = json.optJSONObject("payload")
-                            ?: json.optJSONObject("data")
-                            ?: json
-                        trySend(WsEvent(channel = channel, type = type, payload = payload))
+        val ws = runCatching {
+            okHttpClient.newWebSocket(
+                request,
+                object : WebSocketListener() {
+                    override fun onMessage(webSocket: WebSocket, text: String) {
+                        runCatching {
+                            val json = JSONObject(text)
+                            val type = json.optString("type", json.optString("event", "update"))
+                            val payload = json.optJSONObject("payload")
+                                ?: json.optJSONObject("data")
+                                ?: json
+                            trySend(WsEvent(channel = channel, type = type, payload = payload))
+                        }
+                    }
+
+                    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                        // Gracefully end flow; caller falls back to REST polling/refresh.
+                        close()
+                    }
+
+                    override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                        close()
                     }
                 }
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    // Gracefully end flow; caller falls back to REST polling/refresh.
-                    close()
-                }
-
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-                    close()
-                }
-            }
-        )
+            )
+        }.getOrElse {
+            close()
+            null
+        }
 
         awaitClose {
-            runCatching { ws.close(1000, "closed") }
+            runCatching { ws?.close(1000, "closed") }
         }
     }
 }

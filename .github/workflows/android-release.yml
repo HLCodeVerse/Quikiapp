@@ -18,6 +18,11 @@ on:
         required: false
         type: boolean
         default: false
+      use_release_keystore:
+        description: "Use release upload keystore instead of debug signature (for store uploads only)"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -154,9 +159,10 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+          USE_RELEASE_KEYSTORE: ${{ github.event.inputs.use_release_keystore || 'false' }}
         run: |
           set -euo pipefail
-          if [[ -n "${KEYSTORE_BASE64:-}" && -n "${STORE_PASSWORD:-}" && -n "${KEY_PASSWORD:-}" ]]; then
+          if [[ "${USE_RELEASE_KEYSTORE}" == "true" && -n "${KEYSTORE_BASE64:-}" && -n "${STORE_PASSWORD:-}" && -n "${KEY_PASSWORD:-}" ]]; then
             echo "Using persistent upload keystore from GitHub Secrets for signed release build."
             printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${GITHUB_WORKSPACE}/my-upload-key.jks"
             if [[ ! -s "${GITHUB_WORKSPACE}/my-upload-key.jks" ]]; then
@@ -164,37 +170,40 @@ jobs:
               exit 1
             fi
             CERT_FP=$(keytool -list -v -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" -storepass "$STORE_PASSWORD" -alias upload 2>/dev/null | grep -E "SHA1:|SHA256:" | head -n2 || true)
+            CERT_SHA256=$(printf '%s\n' "$CERT_FP" | grep "SHA256:" | head -n1 | sed -E 's/.*SHA256:[[:space:]]*//' || true)
             echo "Release Keystore Fingerprint: $CERT_FP"
             echo "build_task=assembleRelease" >> "$GITHUB_OUTPUT"
             echo "apk_path=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
             echo "build_variant=release (persistent upload key)" >> "$GITHUB_OUTPUT"
-          elif [[ -n "${KEYSTORE_BASE64:-}" ]]; then
-            echo "::error::KEYSTORE_BASE64 is set, but STORE_PASSWORD or KEY_PASSWORD is missing. Add all three secrets for a release build, or use DEBUG_KEYSTORE_BASE64 for the project debug keystore."
-            exit 1
+            echo "cert_sha256=${CERT_SHA256:-unknown}" >> "$GITHUB_OUTPUT"
           elif [[ -n "${DEBUG_KEYSTORE_BASE64:-}" ]]; then
-            echo "Using DEBUG_KEYSTORE_BASE64 secret so GitHub releases share the exact same certificate as local/AI Studio APKs."
+            echo "Using DEBUG_KEYSTORE_BASE64 secret so GitHub releases share the exact same certificate as installed debug APKs."
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
             if [[ ! -s "${GITHUB_WORKSPACE}/debug.keystore" ]]; then
               echo "::error::Decoded debug.keystore is empty. Verify DEBUG_KEYSTORE_BASE64 secret."
               exit 1
             fi
             CERT_FP=$(keytool -list -v -keystore "${GITHUB_WORKSPACE}/debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null | grep -E "SHA1:|SHA256:" | head -n2 || true)
+            CERT_SHA256=$(printf '%s\n' "$CERT_FP" | grep "SHA256:" | head -n1 | sed -E 's/.*SHA256:[[:space:]]*//' || true)
             echo "Debug Keystore Fingerprint: $CERT_FP"
             echo "build_task=assembleDebug" >> "$GITHUB_OUTPUT"
             echo "apk_path=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
             echo "build_variant=debug-signed (DEBUG_KEYSTORE_BASE64 secret)" >> "$GITHUB_OUTPUT"
+            echo "cert_sha256=${CERT_SHA256:-unknown}" >> "$GITHUB_OUTPUT"
           elif [[ -f "debug.keystore.base64" ]]; then
-            echo "Using committed debug.keystore.base64 so GitHub releases share the exact same certificate as local/AI Studio APKs."
+            echo "Using committed debug.keystore.base64 so GitHub releases share the exact same certificate as installed debug APKs."
             tr -d '[:space:]' < debug.keystore.base64 | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
             if [[ ! -s "${GITHUB_WORKSPACE}/debug.keystore" ]]; then
               echo "::error::Decoded debug.keystore is empty. Verify debug.keystore.base64."
               exit 1
             fi
             CERT_FP=$(keytool -list -v -keystore "${GITHUB_WORKSPACE}/debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null | grep -E "SHA1:|SHA256:" | head -n2 || true)
+            CERT_SHA256=$(printf '%s\n' "$CERT_FP" | grep "SHA256:" | head -n1 | sed -E 's/.*SHA256:[[:space:]]*//' || true)
             echo "Debug Keystore Fingerprint: $CERT_FP"
             echo "build_task=assembleDebug" >> "$GITHUB_OUTPUT"
             echo "apk_path=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
-            echo "build_variant=debug-signed (persistent project keystore)" >> "$GITHUB_OUTPUT"
+            echo "build_variant=debug-signed (project debug.keystore.base64)" >> "$GITHUB_OUTPUT"
+            echo "cert_sha256=${CERT_SHA256:-unknown}" >> "$GITHUB_OUTPUT"
           else
             CACHE_KEYSTORE="$HOME/.quicki-signing/debug.keystore"
             mkdir -p "$HOME/.quicki-signing"
@@ -213,7 +222,7 @@ jobs:
                 echo "### :information_source: Using Zero-Secret Cached Debug Keystore"
                 echo "This build created a reusable \`debug.keystore\` cached in GitHub Actions so subsequent GitHub releases keep the same certificate for in-place updates."
                 echo ""
-                echo "*Note:* GitHub Actions caches expire after 7 days of inactivity. For permanent signing that also matches AI Studio APKs, add \`DEBUG_KEYSTORE_BASE64\` (or \`KEYSTORE_BASE64\` + \`STORE_PASSWORD\` + \`KEY_PASSWORD\`) in **Settings → Secrets and variables → Actions**."
+                echo "*Note:* Add \`DEBUG_KEYSTORE_BASE64\` in **Settings → Secrets and variables → Actions** to lock the exact debug signing certificate across runs."
               } >> "$GITHUB_STEP_SUMMARY"
             fi
             cp "$CACHE_KEYSTORE" "${GITHUB_WORKSPACE}/debug.keystore"
@@ -222,10 +231,12 @@ jobs:
               exit 1
             fi
             CERT_FP=$(keytool -list -v -keystore "${GITHUB_WORKSPACE}/debug.keystore" -storepass android -alias androiddebugkey 2>/dev/null | grep -E "SHA1:|SHA256:" | head -n2 || true)
+            CERT_SHA256=$(printf '%s\n' "$CERT_FP" | grep "SHA256:" | head -n1 | sed -E 's/.*SHA256:[[:space:]]*//' || true)
             echo "Debug Keystore Fingerprint: $CERT_FP"
             echo "build_task=assembleDebug" >> "$GITHUB_OUTPUT"
             echo "apk_path=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
             echo "build_variant=${VARIANT}" >> "$GITHUB_OUTPUT"
+            echo "cert_sha256=${CERT_SHA256:-unknown}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Restore & validate google-services.json
@@ -361,11 +372,13 @@ jobs:
             <!-- quicki-version-code: ${{ steps.version.outputs.code }} -->
             <!-- quicki-version-name: ${{ steps.version.outputs.name }} -->
             <!-- quicki-force-update: ${{ github.event.inputs.force_update || 'false' }} -->
+            <!-- quicki-cert-sha256: ${{ steps.signing.outputs.cert_sha256 }} -->
             ${{ github.event.inputs.release_notes || 'New Quicki APK built automatically on push.' }}
 
             - **Version:** `${{ steps.version.outputs.name }}` (build `${{ steps.version.outputs.code }}`)
             - **Firebase:** `${{ steps.firebase.outputs.status }}`
             - **Signing:** `${{ steps.signing.outputs.build_variant }}`
+            - **Cert SHA-256:** `${{ steps.signing.outputs.cert_sha256 }}`
             - **Commit:** `${{ github.sha }}`
           files: dist/${{ steps.version.outputs.apk_name }}
 

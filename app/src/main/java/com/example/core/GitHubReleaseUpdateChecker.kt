@@ -135,15 +135,20 @@ object GitHubReleaseUpdateChecker {
 
     private fun pickApkAssetUrl(assets: JSONArray?): String {
         if (assets == null) return ""
+        var fallbackUrl = ""
         for (i in 0 until assets.length()) {
             val asset = assets.optJSONObject(i) ?: continue
             val name = asset.optString("name").lowercase()
             val url = asset.optString("browser_download_url").trim()
-            if (name.endsWith(".apk") && url.startsWith("https://")) {
-                return url
+            if (!name.endsWith(".apk") || !url.startsWith("https://")) continue
+            if (!name.contains("unsigned")) {
+                if (name.contains("debug")) return url
+                if (fallbackUrl.isBlank()) fallbackUrl = url
+            } else if (fallbackUrl.isBlank()) {
+                fallbackUrl = url
             }
         }
-        return ""
+        return fallbackUrl
     }
 
     private fun httpGet(urlString: String): String? {

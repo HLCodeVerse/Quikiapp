@@ -144,4 +144,34 @@ class GitHubReleaseUpdateCheckerTest {
         assertEquals(Intent.ACTION_DELETE, uninstallIntent.action)
         assertEquals("package:${context.packageName}", uninstallIntent.dataString)
     }
+
+    @Test
+    fun parseReleaseJson_prefersDebugCompatibleApkOverUnsigned() {
+        val sampleJson = """
+            {
+              "tag_name": "v1.0.14",
+              "name": "Quicki v1.0.14",
+              "draft": false,
+              "html_url": "https://github.com/HLCodeVerse/Quikiapp/releases/tag/v1.0.14",
+              "body": "<!-- quicki-version-code: 15 -->\n<!-- quicki-version-name: 1.0.14 -->\nSigned update",
+              "assets": [
+                {
+                  "name": "Quicki-v1.0.14-b15-unsigned.apk",
+                  "browser_download_url": "https://github.com/HLCodeVerse/Quikiapp/releases/download/v1.0.14/Quicki-v1.0.14-b15-unsigned.apk"
+                },
+                {
+                  "name": "Quicki-v1.0.14-b15-debug.apk",
+                  "browser_download_url": "https://github.com/HLCodeVerse/Quikiapp/releases/download/v1.0.14/Quicki-v1.0.14-b15-debug.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val release = GitHubReleaseUpdateChecker.parseReleaseJson(sampleJson)
+        assertNotNull(release)
+        assertEquals(
+            "https://github.com/HLCodeVerse/Quikiapp/releases/download/v1.0.14/Quicki-v1.0.14-b15-debug.apk",
+            release!!.downloadUrl
+        )
+    }
 }

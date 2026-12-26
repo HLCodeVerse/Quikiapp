@@ -260,6 +260,15 @@ fun QuickiAppRoot(
         )
     }
 
+    var prefsLoaded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(prefs) {
+        withTimeoutOrNull(1_500L) {
+            prefs.getAuthSessionSnapshot()
+        }
+        prefsLoaded = true
+    }
+
     LaunchedEffect(apiClient) {
         apiClient.warmUpServer()
     }
@@ -267,7 +276,7 @@ fun QuickiAppRoot(
     var splashTimerDone by rememberSaveable { mutableStateOf(false) }
 
     val stage = when {
-        !splashTimerDone -> RootStage.SPLASH
+        !splashTimerDone || !prefsLoaded -> RootStage.SPLASH
         authSession.isAuthenticated -> RootStage.AUTHENTICATED
         !onboardingDone -> RootStage.ONBOARDING
         else -> RootStage.AUTH
@@ -296,11 +305,14 @@ fun QuickiAppRoot(
                 MobileOtpSignInScreen(
                     apiClient = apiClient,
                     onAuthSuccess = { res, phone ->
+                        val resolvedPhone = res.user.phone.ifBlank { phone }.filter { it.isDigit() }.takeLast(10)
+                        val resolvedUserId = res.user.uid.ifBlank { res.user.id }
+                            .ifBlank { if (resolvedPhone.isNotBlank()) "phone_$resolvedPhone" else "" }
                         prefs.saveAuthSession(
                             accessToken = res.accessToken,
                             refreshToken = res.refreshToken,
-                            userId = res.user.uid.ifBlank { res.user.id },
-                            phone = res.user.phone.ifBlank { phone },
+                            userId = resolvedUserId,
+                            phone = resolvedPhone,
                             name = res.user.name,
                             email = res.user.email
                         )
