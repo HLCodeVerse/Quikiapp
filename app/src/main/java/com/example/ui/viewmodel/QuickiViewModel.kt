@@ -16,6 +16,7 @@ import com.example.data.model.BookingStatus
 import com.example.data.model.CartItem
 import com.example.data.model.CartState
 import com.example.data.model.CategoryItem
+import com.example.data.model.CategoryBrowseResult
 import com.example.data.model.CoinTransaction
 import com.example.data.model.ConsentRecord
 import com.example.data.model.Coupon
@@ -198,6 +199,22 @@ class QuickiViewModel(
         _retrySeed.flatMapLatest { repository.observeCategories() }
             .catch { emit(emptyList()) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
+
+    private val _categoryBrowseState = MutableStateFlow<UiState<CategoryBrowseResult>>(UiState.Loading)
+    val categoryBrowseState: StateFlow<UiState<CategoryBrowseResult>> = _categoryBrowseState.asStateFlow()
+
+    fun loadCategoryBrowse(category: CategoryItem) {
+        if (!repository.isApiMode || category.id.isBlank()) return
+        viewModelScope.launch {
+            _categoryBrowseState.value = UiState.Loading
+            repository.loadApiCategoryBrowse(category.id)
+                .onSuccess { _categoryBrowseState.value = UiState.Success(it) }
+                .onFailure {
+                    _categoryBrowseState.value = UiState.Error(friendlyError(it, "Could not load this category."))
+                    emitError(friendlyError(it, "Could not load this category."))
+                }
+        }
+    }
 
     val couponsState: StateFlow<UiState<List<Coupon>>> =
         _retrySeed.flatMapLatest { repository.observeCoupons() }.asUiState("Could not load coupons.")

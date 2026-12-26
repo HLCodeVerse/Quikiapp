@@ -488,7 +488,15 @@ data class CategoryItem(
     val imageUrl: String? = null,
     val imageKey: String? = null,
     val sortOrder: Long = 0L,
-    val active: Boolean = true
+    val active: Boolean = true,
+    val itemCount: Int = 0,
+    val storeCount: Int = 0
+)
+
+data class CategoryBrowseResult(
+    val category: CategoryItem,
+    val stores: List<Store>,
+    val items: List<StoreItem>
 )
 
 data class ServicePackage(

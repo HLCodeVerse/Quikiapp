@@ -172,7 +172,7 @@ private object Routes {
     const val SUBCATEGORY = "subcategory/{vertical}/{subcategory}"
     const val DEALS = "deals"
     const val CATALOG = "catalog/{vertical}/{mode}"
-    const val SERVICE_PACKAGES = "service_packages/{serviceType}"
+    const val SERVICE_PACKAGES = "service_packages/{serviceType}?categoryId={categoryId}&categoryTitle={categoryTitle}"
     const val CART = "cart"
     const val CHECKOUT = "checkout"
     const val ORDER_SUCCESS = "order_success/{orderId}"
@@ -395,6 +395,7 @@ private fun AuthenticatedQuickiApp(
     val servicePackages by vm.servicePackagesState.collectAsStateWithLifecycle()
     val bannersState by vm.bannersState.collectAsStateWithLifecycle()
     val categoriesState by vm.categoriesState.collectAsStateWithLifecycle()
+    val categoryBrowseState by vm.categoryBrowseState.collectAsStateWithLifecycle()
     val couponsState by vm.couponsState.collectAsStateWithLifecycle()
     val ordersState by vm.ordersState.collectAsStateWithLifecycle()
     val bookingsState by vm.bookingsState.collectAsStateWithLifecycle()
@@ -895,7 +896,10 @@ private fun AuthenticatedQuickiApp(
                                 onOpenOrder = { orderId -> navController.navigate("order_track/$orderId") },
                                 onOpenSubcategory = { vert, sub ->
                                     vm.setVertical(vert)
-                                    navController.navigate("subcategory/${vert.name}/${Uri.encode(sub)}")
+                                    val category = categoriesState.firstOrNull {
+                                        it.name.equals(sub, ignoreCase = true) || it.slug.equals(sub, ignoreCase = true)
+                                    }
+                                    navController.navigate("subcategory/${vert.name}/${Uri.encode(category?.id ?: sub)}")
                                 },
                                 onOpenCatalogMode = { vert, mode ->
                                     vm.setVertical(vert)
@@ -1002,10 +1006,17 @@ private fun AuthenticatedQuickiApp(
                         CategoriesScreen(
                             activeVertical = activeVertical,
                             categories = categoriesState,
+                            isRefreshing = isRefreshing,
+                            onRetry = { vm.refreshCatalog(force = true) },
                             onSelectVertical = { vm.setVertical(it) },
                             onOpenSubcategory = { vertical, category ->
                                 vm.setVertical(vertical)
-                                navController.navigate("subcategory/${vertical.name}/${Uri.encode(category)}")
+                                if (vertical == Vertical.SERVICES) {
+                                    val serviceType = com.example.data.remote.ApiJsonMapper.mapServiceType(category.slug.ifBlank { category.name })
+                                    navController.navigate("service_packages/${serviceType.name}?categoryId=${Uri.encode(category.id)}&categoryTitle=${Uri.encode(category.name)}")
+                                } else {
+                                    navController.navigate("subcategory/${vertical.name}/${Uri.encode(category.id)}")
+                                }
                             }
                         )
                     }
@@ -1091,6 +1102,14 @@ private fun AuthenticatedQuickiApp(
                     ) { backStack ->
                         val vert = safeEnum(backStack.arguments?.getString("vertical"), Vertical.FOOD)
                         val sub = Uri.decode(backStack.arguments?.getString("subcategory").orEmpty())
+                        val selectedCategory = categoriesState.firstOrNull { category ->
+                            category.id.equals(sub, ignoreCase = true) ||
+                                category.slug.equals(sub, ignoreCase = true) ||
+                                category.name.equals(sub, ignoreCase = true)
+                        }
+                        LaunchedEffect(vert, selectedCategory?.id) {
+                            if (vert != Vertical.SERVICES) selectedCategory?.let(vm::loadCategoryBrowse)
+                        }
                         SubcategoryExplorerScreen(
                             vertical = vert,
                             initialSubcategory = sub,
@@ -1178,9 +1197,15 @@ private fun AuthenticatedQuickiApp(
 
                     composable(
                         route = Routes.SERVICE_PACKAGES,
-                        arguments = listOf(navArgument("serviceType") { type = NavType.StringType })
+                        arguments = listOf(
+                            navArgument("serviceType") { type = NavType.StringType },
+                            navArgument("categoryId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                            navArgument("categoryTitle") { type = NavType.StringType; nullable = true; defaultValue = null }
+                        )
                     ) { backStack ->
                         val serviceType = safeEnum(backStack.arguments?.getString("serviceType"), ServiceType.ELECTRICIAN)
+                        val serviceCategoryId = backStack.arguments?.getString("categoryId")
+                        val serviceCategoryTitle = backStack.arguments?.getString("categoryTitle")?.let(Uri::decode)
                         ServicePackagesScreen(
                             serviceType = serviceType,
                             providersState = providersState,
@@ -1526,7 +1551,11 @@ private fun AuthenticatedQuickiApp(
 
                     composable(
                         route = Routes.PROVIDERS,
-                        arguments = listOf(navArgument("serviceType") { type = NavType.StringType })
+                        arguments = listOf(
+                            navArgument("serviceType") { type = NavType.StringType },
+                            navArgument("categoryId") { type = NavType.StringType; nullable = true; defaultValue = null },
+                            navArgument("categoryTitle") { type = NavType.StringType; nullable = true; defaultValue = null }
+                        )
                     ) { backStack ->
                         val typeRaw = backStack.arguments?.getString("serviceType")
                         val serviceType = safeEnum(typeRaw, ServiceType.ELECTRICIAN)
@@ -1774,11 +1803,7 @@ private fun AuthenticatedQuickiApp(
                             privacyRequests = privacyRequestsState,
                             onBack = { navController.popBackStack() },
                             onRefresh = { vm.refreshSupportAndPrivacy() },
-                            onUpdateNotificationPrefs = { vm.updateNotificationPrefs(it) },
-                            onSetConsent = { purpose, granted -> vm.setConsent(purpose, granted) },
-                            onSubmitPrivacyRequest = { type, details, onSuccess ->
-                                vm.submitPrivacyRequest(type, details, onSuccess)
-                            }
+                            onUpdateNotificationPrefs = { vm
                         )
                     }
                 }

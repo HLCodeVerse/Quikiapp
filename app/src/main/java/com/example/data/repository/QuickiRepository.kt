@@ -14,6 +14,7 @@ import com.example.data.model.Booking
 import com.example.data.model.BookingStatus
 import com.example.data.model.CartState
 import com.example.data.model.CategoryItem
+import com.example.data.model.CategoryBrowseResult
 import com.example.data.model.CoinTransaction
 import com.example.data.model.ConsentRecord
 import com.example.data.model.Coupon
@@ -236,6 +237,10 @@ class QuickiRepository(
     suspend fun bootstrapApi(): Result<Unit> = apiStore?.bootstrap() ?: Result.success(Unit)
 
     suspend fun refreshApiDiscovery(): Result<Unit> = apiStore?.refreshDiscovery() ?: Result.success(Unit)
+
+    suspend fun loadApiCategoryBrowse(categoryIdOrSlug: String): Result<CategoryBrowseResult> =
+        apiStore?.loadCategoryBrowse(categoryIdOrSlug)
+            ?: Result.failure(IllegalStateException("Category browsing requires API mode."))
 
     suspend fun loadApiStoreMenu(storeId: String): Result<List<StoreItem>> =
         apiStore?.loadStoreMenu(storeId) ?: Result.success(emptyList())

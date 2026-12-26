@@ -512,4 +512,44 @@ class QuickiBackendApiTest {
         assertFalse(isValidGeoCoord(89.5, 77.5946))
         assertFalse(isValidGeoCoord(12.9716, -181.0))
     }
+
+    @Test
+    fun `parseCategory and category items preserve live API identity, counts, paise, and stores`() {
+        val category = ApiJsonMapper.parseCategory(JSONObject(
+            """
+            {
+              "id":"1053b22b-9b2d-4f97-b142-b1ff25bf82b8",
+              "vertical":"food",
+              "name":"South Indian",
+              "slug":"south-indian",
+              "image_url":"https://example.com/south-indian.jpg",
+              "sort_order":1,
+              "is_active":true,
+              "item_count":3,
+              "store_count":1
+            }
+            """.trimIndent()
+        ))
+        assertEquals("1053b22b-9b2d-4f97-b142-b1ff25bf82b8", category.id)
+        assertEquals("South Indian", category.name)
+        assertEquals(3, category.itemCount)
+        assertEquals(1, category.storeCount)
+
+        val browse = ApiJsonMapper.parseCategoryItemsResponse(JSONObject(
+            """
+            {
+              "category":{"id":"1053b22b-9b2d-4f97-b142-b1ff25bf82b8","name":"South Indian","slug":"south-indian","vertical":"food"},
+              "stores":[{"id":"st_1","name":"Tiffin Corner","vertical":"food","is_effectively_open":true}],
+              "items":[{"id":"it_1","store_id":"st_1","category_id":"1053b22b-9b2d-4f97-b142-b1ff25bf82b8","category_name":"South Indian","name":"Masala Dosa","vertical":"food","price_paise":7500,"mrp_paise":9900,"is_available":true,"stock_qty":99,"addons":[{"id":"add_1","name":"Extra Chutney","price_paise":1500}]}]
+            }
+            """.trimIndent()
+        ), "south-indian")
+        assertEquals("1053b22b-9b2d-4f97-b142-b1ff25bf82b8", browse.category.id)
+        assertEquals(1, browse.stores.size)
+        assertEquals(1, browse.items.size)
+        assertEquals(75L, browse.items.first().price)
+        assertEquals(99L, browse.items.first().stock)
+        assertEquals("add_1", browse.items.first().addOns.first().id)
+        assertEquals(15L, browse.items.first().addOns.first().price)
+    }
 }

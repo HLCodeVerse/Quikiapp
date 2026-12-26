@@ -960,6 +960,25 @@ class QuickiApiClient(
         return extractArray(data, "categories", "items").mapObjectsWithIndex(ApiJsonMapper::parseCategory)
     }
 
+    suspend fun getCategoryItems(
+        categoryIdOrSlug: String,
+        lat: Double? = null,
+        lng: Double? = null,
+        addressId: String? = null
+    ): CategoryItemsResponseDto {
+        val categoryKey = categoryIdOrSlug.trim()
+        require(categoryKey.isNotEmpty()) { "Category id is required." }
+        val query = buildLocationQuery(lat, lng, addressId)
+        val hasToken = prefs.getAuthSessionSnapshot().isAuthenticated
+        val data = requestObject(
+            "GET",
+            "/v1/categories/${java.net.URLEncoder.encode(categoryKey, Charsets.UTF_8.name())}/items",
+            query = query,
+            requireAuth = hasToken && !addressId.isNullOrBlank()
+        )
+        return ApiJsonMapper.parseCategoryItemsResponse(data, categoryKey)
+    }
+
     suspend fun getBookingTracking(bookingId: String): TrackingSnapshotDto {
         val data = requestObject("GET", "/v1/bookings/$bookingId/tracking", requireAuth = true)
         return parseTrackingSnapshot(bookingId, data)

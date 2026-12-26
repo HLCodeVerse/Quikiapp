@@ -8,6 +8,7 @@ import com.example.data.model.Booking
 import com.example.data.model.BookingExtraDto
 import com.example.data.model.BookingStatus
 import com.example.data.model.CategoryItem
+import com.example.data.model.CategoryBrowseResult
 import com.example.data.model.CoinTransaction
 import com.example.data.model.ConsentRecord
 import com.example.data.model.Coupon
@@ -111,6 +112,14 @@ data class HomeResponseDto(
     val serviceable: Boolean,
     val serviceabilityReason: String?
 )
+
+data class CategoryItemsResponseDto(
+    val category: CategoryItem,
+    val stores: List<Store>,
+    val items: List<StoreItem>
+) {
+    fun toBrowseResult() = CategoryBrowseResult(category, stores, items)
+}
 
 data class SearchResponseDto(
     val stores: List<Store>,
@@ -481,8 +490,39 @@ object ApiJsonMapper {
             imageUrl = obj.optStringOrNull("image_url", "imageUrl", "icon_url", "iconUrl"),
             imageKey = obj.optStringOrNull("image_key", "imageKey"),
             sortOrder = obj.optLongCompat("sort_order", "sortOrder", default = index.toLong()),
-            active = obj.optBooleanCompat("is_active", "isActive", "active", default = true)
+            active = obj.optBooleanCompat("is_active", "isActive", "active", default = true),
+            itemCount = obj.optLongCompat("item_count", "itemCount", default = 0L).toInt().coerceAtLeast(0),
+            storeCount = obj.optLongCompat("store_count", "storeCount", default = 0L).toInt().coerceAtLeast(0)
         )
+    }
+
+    fun parseCategoryItemsResponse(data: JSONObject, fallbackCategoryId: String): CategoryItemsResponseDto {
+        val categoryObject = data.optJSONObject("category") ?: JSONObject()
+        val category = parseCategory(categoryObject).let { parsed ->
+            if (parsed.id.isBlank()) parsed.copy(id = fallbackCategoryId) else parsed
+        }
+        val stores = buildList {
+            val array = data.optJSONArray("stores") ?: return@buildList
+            for (index in 0 until array.length()) {
+                array.optJSONObject(index)?.let { add(parseStore(it)) }
+            }
+        }
+        val storeIds = stores.map { it.id }.toSet()
+        val items = buildList {
+            val array = data.optJSONArray("items") ?: return@buildList
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val storeId = item.optStringOrNull("store_id", "storeId").orEmpty()
+                val parsedItem = parseStoreItem(
+                    item,
+                    fallbackStoreId = storeId,
+                    fallbackVertical = mapVertical(category.vertical),
+                    categoryNameById = mapOf(category.id to category.name)
+                )
+                if (storeIds.isEmpty() || parsedItem.storeId in storeIds) add(parsedItem)
+            }
+        }
+        return CategoryItemsResponseDto(category, stores, items)
     }
 
     fun parseStore(obj: JSONObject): Store {

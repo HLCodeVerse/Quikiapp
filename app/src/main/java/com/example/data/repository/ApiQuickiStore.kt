@@ -12,6 +12,7 @@ import com.example.data.model.Booking
 import com.example.data.model.BookingStatus
 import com.example.data.model.CartState
 import com.example.data.model.CategoryItem
+import com.example.data.model.CategoryBrowseResult
 import com.example.data.model.CoinTransaction
 import com.example.data.model.ConsentRecord
 import com.example.data.model.Coupon
@@ -392,6 +393,25 @@ class ApiQuickiStore(
         val items = api.getStoreMenu(storeId, vertical)
         _storeItemsByStore.update { it + (storeId to items) }
         items
+    }
+
+    suspend fun loadCategoryBrowse(categoryIdOrSlug: String): Result<CategoryBrowseResult> = runApiCall {
+        val location = prefs.getActiveLocationSnapshot()
+        val defaultAddress = _addresses.value.firstOrNull { it.defaultAddress } ?: _addresses.value.firstOrNull()
+        val response = api.getCategoryItems(
+            categoryIdOrSlug = categoryIdOrSlug,
+            lat = location.lat ?: defaultAddress?.lat,
+            lng = location.lng ?: defaultAddress?.lng,
+            addressId = location.addressId ?: defaultAddress?.id?.takeIf { it.isNotBlank() }
+        )
+        _stores.update { existing ->
+            (existing.filterNot { old -> response.stores.any { it.id == old.id } } + response.stores).distinctBy { it.id }
+        }
+        val itemsByStore = response.items.groupBy { it.storeId }
+        _storeItemsByStore.update { existing ->
+            response.stores.associate { store -> store.id to itemsByStore[store.id].orEmpty() } + existing.filterKeys { it !in response.stores.map(Store::id).toSet() }
+        }
+        response.toBrowseResult()
     }
 
     suspend fun loadReviewsForTarget(targetId: String, targetType: String = "store"): Result<List<Review>> = runApiCall {

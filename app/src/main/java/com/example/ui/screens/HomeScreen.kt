@@ -49,10 +49,8 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Stars
-import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,7 +84,6 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -107,11 +104,9 @@ import com.example.data.model.UiState
 import com.example.data.model.UserProfile
 import com.example.data.model.Vertical
 import com.example.data.model.ServicePackage
-import com.example.ui.components.AddButton
 import com.example.ui.components.LocationPickerSheet
 import com.example.ui.components.OfferPill
 import com.example.ui.components.PrimaryButton
-import com.example.ui.components.QtyStepper
 import com.example.ui.components.QuickiSearchBar
 import com.example.ui.components.RatingBadge
 import com.example.ui.components.StoreVisualTile
@@ -124,13 +119,11 @@ import com.example.ui.theme.GroceryTint
 import com.example.ui.theme.LocalQuickiAccent
 import com.example.ui.theme.OfferGoldText
 import com.example.ui.theme.OfferGoldTint
-import com.example.ui.theme.PriceTextStyle
 import com.example.ui.theme.QuickiRadius
 import com.example.ui.theme.QuickiSpacing
 import com.example.ui.theme.ServicesPrimary
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     activeVertical: Vertical,
@@ -201,9 +194,8 @@ fun HomeScreen(
             ?.minOfOrNull { it.etaMinutes }
     }
 
-    // Zero-recomposition collapsible header state driven by NestedScrollConnection
-    var collapsibleHeightPx by remember { mutableFloatStateOf(0f) }
     var collapseOffsetPx by remember { mutableFloatStateOf(0f) }
+    var collapsibleHeightPx by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(activeVertical) {
         collapseOffsetPx = 0f
@@ -853,110 +845,6 @@ private fun NativeVerticalModeTabs(
     }
 }
 
-@Composable
-fun HomeItemPriceCard(
-    item: StoreItem,
-    store: Store?,
-    qtyInCart: Int,
-    onOpenDetail: () -> Unit,
-    onAdd: () -> Unit,
-    onDecrement: () -> Unit
-) {
-    val accent = LocalQuickiAccent.current
-    val pctOff = if (item.mrp > item.price && item.mrp > 0L) {
-        (((item.mrp - item.price) * 100) / item.mrp).toInt()
-    } else 0
-
-    Card(
-        shape = RoundedCornerShape(QuickiRadius.card),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        border = BorderStroke(1.dp, accent.divider),
-        elevation = CardDefaults.cardElevation(0.dp),
-        modifier = Modifier
-            .width(156.dp)
-            .clip(RoundedCornerShape(QuickiRadius.card))
-            .clickable(onClick = onOpenDetail)
-            .testTag("home_item_${item.id}")
-    ) {
-        Column(modifier = Modifier.padding(8.dp)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(104.dp)
-            ) {
-                StoreVisualTile(
-                    imageKey = item.imageKey ?: store?.imageKey,
-                    imageUrl = item.imageUrl ?: store?.imageUrl,
-                    accentHex = store?.accentHex,
-                    iconSize = 26.dp,
-                    cornerRadius = QuickiRadius.image,
-                    modifier = Modifier.fillMaxSize()
-                )
-                Box(modifier = Modifier.align(Alignment.TopStart).padding(6.dp)) {
-                    VegIndicator(veg = item.veg, size = 13.dp)
-                }
-                if (pctOff >= 10) {
-                    OfferPill(
-                        text = "$pctOff% OFF",
-                        modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = item.name,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = accent.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = store?.name ?: item.category,
-                style = MaterialTheme.typography.bodySmall,
-                color = accent.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column {
-                    Text(
-                        text = formatRupees(item.price),
-                        style = PriceTextStyle,
-                        color = accent.textPrimary
-                    )
-                    if (item.mrp > item.price) {
-                        Text(
-                            text = formatRupees(item.mrp),
-                            style = MaterialTheme.typography.labelSmall.copy(textDecoration = TextDecoration.LineThrough),
-                            color = accent.textMuted
-                        )
-                    }
-                }
-                if (qtyInCart > 0) {
-                    QtyStepper(
-                        quantity = qtyInCart,
-                        maxQuantity = item.stock.toInt(),
-                        onDecrement = onDecrement,
-                        onIncrement = onAdd,
-                        testTagPrefix = "home_qty_${item.id}"
-                    )
-                } else {
-                    AddButton(
-                        onClick = onAdd,
-                        enabled = item.stock > 0L,
-                        contentDescription = "Add ${item.name}",
-                        testTag = "home_qty_${item.id}_add"
-                    )
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun StoreSummaryCard(
@@ -1031,7 +919,7 @@ fun StoreSummaryCard(
                         ) {
                             Icon(Icons.Filled.AccessTime, contentDescription = null, modifier = Modifier.size(13.dp), tint = accent.primary)
                             Text(
-                                text = "${store.etaMinutes} mins · ${String.format("%.1f", store.distanceKm)} km",
+                                text = "${store.etaMinutes} mins · ${String.format(java.util.Locale.US, "%.1f", store.distanceKm)} km",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = accent.textPrimary
                             )
@@ -1128,9 +1016,6 @@ fun ProviderSummaryCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (provider.verified) {
-                        Icon(Icons.Filled.Verified, contentDescription = "Verified pro", tint = ServicesPrimary, modifier = Modifier.size(16.dp))
-                    }
                 }
                 Text(
                     text = "${provider.serviceTypeLabel} · ${provider.experienceYears} yrs exp",

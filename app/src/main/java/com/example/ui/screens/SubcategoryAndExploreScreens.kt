@@ -82,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import com.example.core.formatRupees
 import com.example.data.model.AppConfig
 import com.example.data.model.CartState
+import com.example.data.model.CategoryBrowseResult
 import com.example.data.model.CategoryItem
 import com.example.data.model.Coupon
 import com.example.data.model.ItemAddOn
@@ -281,12 +282,21 @@ fun SubcategoryExplorerScreen(
     onToggleFavoriteStore: (String) -> Unit,
     onToggleFavoriteItem: (String) -> Unit,
     onRetry: () -> Unit,
-    categories: List<CategoryItem> = emptyList()
+    categories: List<CategoryItem> = emptyList(),
+    categoryBrowseState: UiState<CategoryBrowseResult> = UiState.Loading,
+    isApiMode: Boolean = false,
+    onRetryCategory: () -> Unit = {}
 ) {
     val accent = LocalQuickiAccent.current
-    val allItemsForVertical = remember(allItemsState, vertical) {
-        (allItemsState as? UiState.Success)?.data.orEmpty()
+    val liveCategoryBrowse = (categoryBrowseState as? UiState.Success<CategoryBrowseResult>)?.data
+    val allItemsForVertical = remember(allItemsState, vertical, liveCategoryBrowse) {
+        val baseItems = (allItemsState as? UiState.Success)?.data.orEmpty()
             .filter { it.vertical.equals(vertical.name, ignoreCase = true) }
+        if (isApiMode && liveCategoryBrowse != null) {
+            liveCategoryBrowse.items.filter { it.vertical.equals(vertical.name, ignoreCase = true) }.ifEmpty { baseItems }
+        } else {
+            baseItems
+        }
     }
     val subcats = remember(vertical, categories, allItemsForVertical) {
         val fromTable = categories.filter { it.vertical.equals(vertical.name, ignoreCase = true) }
@@ -1230,6 +1240,8 @@ fun CatalogModeScreen(
 @Composable
 fun ServicePackagesScreen(
     serviceType: ServiceType,
+    categoryId: String? = null,
+    categoryTitle: String? = null,
     providersState: UiState<List<ServiceProvider>>,
     servicePackages: List<ServicePackage> = emptyList(),
     onBack: () -> Unit,
@@ -1237,8 +1249,11 @@ fun ServicePackagesScreen(
     onViewAllPros: () -> Unit
 ) {
     val accent = LocalQuickiAccent.current
-    val packages = remember(serviceType, servicePackages) {
-        servicePackages.filter { it.serviceType == serviceType }
+    val packages = remember(serviceType, categoryId, servicePackages) {
+        servicePackages.filter { pkg ->
+            pkg.serviceType == serviceType &&
+                (categoryId.isNullOrBlank() || pkg.categoryId == categoryId)
+        }
     }
     val tags = remember(packages) { listOf("All") + packages.map { it.categoryTag }.distinct() }
     var selectedTag by remember(serviceType) { mutableStateOf("All") }
@@ -1248,7 +1263,7 @@ fun ServicePackagesScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(accent.background)) {
         TopBar(
-            title = "${serviceType.label} Packages",
+            title = categoryTitle?.takeIf { it.isNotBlank() } ?: "${serviceType.label} Packages",
             onBack = onBack,
             showBottomDivider = true,
             trailing = {
