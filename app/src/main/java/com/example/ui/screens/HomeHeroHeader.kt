@@ -1057,133 +1057,33 @@ private fun HeroBannerStage(
     onBannerClick: (Banner) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    when (bannersState) {
-        is UiState.Loading -> {
-            Column(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .height(124.dp)
-                    .padding(horizontal = 36.dp),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                ShimmerBox(Modifier.fillMaxWidth(0.76f).height(26.dp), cornerRadius = 10.dp)
-                Spacer(Modifier.height(10.dp))
-                ShimmerBox(Modifier.width(120.dp).height(34.dp), cornerRadius = 18.dp)
-            }
-        }
-
-        else -> {
-            val rawBanners = (bannersState as? UiState.Success)?.data.orEmpty()
-            val verticalBanners = remember(rawBanners, activeVertical) {
-                rawBanners
-                    .filter { it.title.isNotBlank() || !it.imageUrl.isNullOrBlank() }
-                    .let { all ->
-                        val exact = all.filter { it.vertical.equals(activeVertical.name, ignoreCase = true) }
-                        if (exact.isNotEmpty()) exact else all
-                    }
-            }
-
-            if (verticalBanners.isEmpty()) {
-                val headline = homeHeader?.title?.takeIf { it.isNotBlank() }?.uppercase() ?: when (activeVertical) {
-                    Vertical.FOOD -> "FRESH FOOD,\nDELIVERED FAST"
-                    Vertical.GROCERY -> "DAILY ESSENTIALS\nAT YOUR DOOR"
-                    Vertical.SERVICES -> "TRUSTED HOME\nEXPERTS NEARBY"
-                }
-                val subtitle = homeHeader?.subtitle?.takeIf { it.isNotBlank() }
-                Column(
-                    modifier = modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 14.dp)
-                        .graphicsLayer { translationY = bobPhase() * 3f },
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    OutlinedHeroDisplayTitle(
-                        text = headline,
-                        strokeColor = strokeColor
-                    )
-                    if (subtitle != null) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = if (isWinter) Color(0xFF0C4A6E) else Color(0xFF1F2937),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                    }
-                }
-            } else {
-                val pagerState = rememberPagerState(pageCount = { verticalBanners.size })
-                LaunchedEffect(verticalBanners.size) {
-                    if (verticalBanners.size > 1) {
-                        while (true) {
-                            delay(4500L)
-                            val next = (pagerState.currentPage + 1) % verticalBanners.size
-                            pagerState.animateScrollToPage(next, animationSpec = tween(420, easing = FastOutSlowInEasing))
-                        }
-                    }
-                }
-
-                Column(
-                    modifier = modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-
-                    HorizontalPager(
-                        state = pagerState,
-                        contentPadding = PaddingValues(horizontal = 20.dp),
-                        pageSpacing = 12.dp,
-                        modifier = Modifier.fillMaxWidth()
-                    ) { idx ->
-                        val banner = verticalBanners[idx]
-                        Surface(
-                            onClick = { onBannerClick(banner) },
-                            shape = RoundedCornerShape(18.dp),
-                            color = Color.White,
-                            shadowElevation = 4.dp,
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.85f)),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(138.dp)
-                                .testTag("hero_banner_${banner.id}")
-                        ) {
-                            QuickiShowcaseImage(
-                                drawableRes = 0,
-                                imageUrl = banner.imageUrl,
-                                contentDescription = banner.title.ifBlank { "Promotional banner" },
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-
-                    if (verticalBanners.size > 1) {
-                        Spacer(Modifier.height(6.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            repeat(verticalBanners.size) { dotIdx ->
-                                val isCurrent = pagerState.currentPage == dotIdx
-                                val dotWidth by animateDpAsState(
-                                    targetValue = if (isCurrent) 18.dp else 6.dp,
-                                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                    label = "hero_dot_$dotIdx"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .height(6.dp)
-                                        .width(dotWidth)
-                                        .clip(CircleShape)
-                                        .background(if (isCurrent) Color.White else Color.White.copy(alpha = 0.50f))
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+    val headline = homeHeader?.title?.takeIf { it.isNotBlank() }?.uppercase() ?: when (activeVertical) {
+        Vertical.FOOD -> "FRESH FOOD,\nDELIVERED FAST"
+        Vertical.GROCERY -> "DAILY ESSENTIALS\nAT YOUR DOOR"
+        Vertical.SERVICES -> "TRUSTED HOME\nEXPERTS NEARBY"
+    }
+    val subtitle = homeHeader?.subtitle?.takeIf { it.isNotBlank() }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp, vertical = 14.dp)
+            .graphicsLayer { translationY = bobPhase() * 3f },
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        OutlinedHeroDisplayTitle(
+            text = headline,
+            strokeColor = strokeColor
+        )
+        if (subtitle != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = if (isWinter) Color(0xFF0C4A6E) else Color(0xFF1F2937),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }
