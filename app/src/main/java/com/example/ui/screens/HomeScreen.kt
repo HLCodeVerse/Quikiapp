@@ -195,25 +195,28 @@ fun HomeScreen(
     }
 
     var collapseOffsetPx by remember { mutableFloatStateOf(0f) }
-    var collapsibleHeightPx by remember { mutableFloatStateOf(0f) }
+    var topCollapsibleHeightPx by remember { mutableFloatStateOf(0f) }
+    var bannerCollapsibleHeightPx by remember { mutableFloatStateOf(0f) }
+    val totalCollapsibleHeightPx = topCollapsibleHeightPx + bannerCollapsibleHeightPx
 
     LaunchedEffect(activeVertical) {
         collapseOffsetPx = 0f
     }
 
-    val collapseConnection = remember {
+    val collapseConnection = remember(topCollapsibleHeightPx, bannerCollapsibleHeightPx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val deltaY = available.y
-                if (deltaY < 0f && collapsibleHeightPx > 0f && collapseOffsetPx < collapsibleHeightPx) {
+                val maxCollapse = (topCollapsibleHeightPx + bannerCollapsibleHeightPx)
+                if (deltaY < 0f && maxCollapse > 0f && collapseOffsetPx < maxCollapse) {
                     val prev = collapseOffsetPx
-                    val next = (prev - deltaY).coerceIn(0f, collapsibleHeightPx)
+                    val next = (prev - deltaY).coerceIn(0f, maxCollapse)
                     collapseOffsetPx = next
                     return Offset(0f, -(next - prev))
                 }
                 if (deltaY > 0f && collapseOffsetPx > 0f) {
                     val prev = collapseOffsetPx
-                    val next = (prev - deltaY).coerceIn(0f, collapsibleHeightPx)
+                    val next = (prev - deltaY).coerceIn(0f, maxCollapse)
                     collapseOffsetPx = next
                     return Offset(0f, -(next - prev))
                 }
@@ -222,60 +225,10 @@ fun HomeScreen(
         }
     }
 
-    val isHeaderCompact by remember {
-        derivedStateOf { collapsibleHeightPx > 0f && collapseOffsetPx > collapsibleHeightPx * 0.65f }
-    }
     val isHeaderFullyExpanded by remember {
         derivedStateOf { collapseOffsetPx <= 1f }
     }
     val pullState = rememberPullToRefreshState()
-
-    val headerAmbient = rememberInfiniteTransition(label = "home_header_ambient")
-    val headerGlowShift by headerAmbient.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 4800, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "header_glow_shift"
-    )
-    val pinHaloScale by headerAmbient.animateFloat(
-        initialValue = 0.92f,
-        targetValue = 1.38f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1700, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pin_halo_scale"
-    )
-    val pinHaloAlpha by headerAmbient.animateFloat(
-        initialValue = 0.42f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1700, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "pin_halo_alpha"
-    )
-    val badgePulse by headerAmbient.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.16f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "badge_pulse"
-    )
-    val headerTopTint by animateColorAsState(
-        targetValue = when (activeVertical) {
-            Vertical.FOOD -> accent.foodTint.copy(alpha = 0.72f)
-            Vertical.GROCERY -> accent.groceryTint.copy(alpha = 0.72f)
-            Vertical.SERVICES -> accent.servicesTint.copy(alpha = 0.75f)
-        },
-        animationSpec = tween(360),
-        label = "header_top_tint"
-    )
 
     Column(
         modifier = Modifier
@@ -283,329 +236,48 @@ fun HomeScreen(
             .background(Color.White)
             .nestedScroll(collapseConnection)
     ) {
-        // Lively animated native header with soft vertical-tinted backdrop & micro-motion
-        Surface(
-            color = Color.Transparent,
-            shadowElevation = if (isHeaderCompact) 4.dp else 0.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            0.0f to headerTopTint,
-                            0.65f to headerTopTint.copy(alpha = 0.25f),
-                            1.0f to Color.White
-                        )
-                    )
-            ) {
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    val orbX = size.width * (0.18f + 0.64f * headerGlowShift)
-                    val orbY = size.height * 0.24f
-                    val radius = size.width * 0.42f
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                accent.primary.copy(alpha = 0.14f),
-                                Color.Transparent
-                            ),
-                            center = Offset(orbX, orbY),
-                            radius = radius
-                        ),
-                        radius = radius,
-                        center = Offset(orbX, orbY)
-                    )
+        AnimatedHomeHeroHeader(
+            activeVertical = activeVertical,
+            localityTitle = localityTitle,
+            addressSubtitle = addressSubtitle,
+            coinsBalance = userProfile?.coinsBalance ?: 0L,
+            hasFavorites = favStores.isNotEmpty(),
+            unreadNotifications = unreadNotifications,
+            pureVegOnly = pureVegOnly,
+            fastestGroceryEta = fastestGroceryEta,
+            bannersState = bannersState,
+            collapseOffsetPx = collapseOffsetPx,
+            topCollapsibleHeightPx = topCollapsibleHeightPx,
+            bannerCollapsibleHeightPx = bannerCollapsibleHeightPx,
+            onTopCollapsibleMeasured = { topCollapsibleHeightPx = it },
+            onBannerCollapsibleMeasured = { bannerCollapsibleHeightPx = it },
+            onOpenLocation = {
+                when {
+                    onOpenLocationPicker != null -> onOpenLocationPicker()
+                    onSavePickedLocation != null -> showLocationPicker = true
+                    else -> onOpenAddresses()
                 }
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(top = 6.dp)
-                ) {
-                    // Collapsible upper location bar + vertical mode pills
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clipToBounds()
-                            .layout { measurable, constraints ->
-                                val placeable = measurable.measure(constraints)
-                                val fullHeight = placeable.height
-                                if (fullHeight > 0 && collapsibleHeightPx != fullHeight.toFloat()) {
-                                    collapsibleHeightPx = fullHeight.toFloat()
-                                }
-                                val collapsed = collapseOffsetPx.coerceIn(0f, fullHeight.toFloat()).roundToInt()
-                                val currentHeight = (fullHeight - collapsed).coerceAtLeast(0)
-                                layout(placeable.width, currentHeight) {
-                                    placeable.placeRelative(0, -collapsed)
-                                }
-                            }
-                            .graphicsLayer {
-                                val progress = if (collapsibleHeightPx > 0f) (collapseOffsetPx / collapsibleHeightPx).coerceIn(0f, 1f) else 0f
-                                alpha = (1f - progress * 1.35f).coerceIn(0f, 1f)
-                            }
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // Native 2-line delivery location switcher with pulsing halo
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            when {
-                                                onOpenLocationPicker != null -> onOpenLocationPicker()
-                                                onSavePickedLocation != null -> showLocationPicker = true
-                                                else -> onOpenAddresses()
-                                            }
-                                        }
-                                        .padding(vertical = 4.dp)
-                                        .testTag("home_address_bar"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier.size(38.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .graphicsLayer {
-                                                    scaleX = pinHaloScale
-                                                    scaleY = pinHaloScale
-                                                    alpha = pinHaloAlpha
-                                                }
-                                                .clip(CircleShape)
-                                                .background(accent.primary)
-                                        )
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = Color.White.copy(alpha = 0.92f),
-                                            border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.25f)),
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.LocationOn,
-                                                    contentDescription = "Delivery location",
-                                                    tint = accent.primary,
-                                                    modifier = Modifier.size(19.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Text(
-                                                text = localityTitle,
-                                                style = MaterialTheme.typography.titleSmall.copy(
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    fontSize = 15.sp
-                                                ),
-                                                color = accent.textPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Filled.KeyboardArrowDown,
-                                                contentDescription = "Change address",
-                                                tint = accent.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = addressSubtitle,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = accent.textMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-
-                                Spacer(Modifier.width(4.dp))
-
-                                // Compact Coins reward pill with lively star sparkle
-                                Surface(
-                                    shape = RoundedCornerShape(QuickiRadius.pill),
-                                    color = OfferGoldTint,
-                                    border = BorderStroke(1.dp, DealAmber.copy(alpha = 0.34f)),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(QuickiRadius.pill))
-                                        .clickable(onClick = onOpenRewards)
-                                        .testTag("home_coins_pill")
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Stars,
-                                            contentDescription = "Quiki Coins",
-                                            tint = DealAmber,
-                                            modifier = Modifier
-                                                .size(14.dp)
-                                                .graphicsLayer {
-                                                    scaleX = badgePulse
-                                                    scaleY = badgePulse
-                                                    rotationZ = (headerGlowShift - 0.5f) * 14f
-                                                }
-                                        )
-                                        Text(
-                                            text = (userProfile?.coinsBalance ?: 0L).toString(),
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                            color = OfferGoldText
-                                        )
-                                    }
-                                }
-
-                                // Saved / Favourites shortcut icon in soft rounded circle
-                                Surface(
-                                    onClick = onOpenFavorites,
-                                    shape = CircleShape,
-                                    color = Color.White.copy(alpha = 0.90f),
-                                    border = BorderStroke(1.dp, accent.divider),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(38.dp)
-                                        .testTag("home_favorites_button")
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = if (favStores.isNotEmpty()) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                                            contentDescription = "Saved kitchens & items",
-                                            tint = if (favStores.isNotEmpty()) accent.danger else accent.textPrimary,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                }
-
-                                Spacer(Modifier.width(6.dp))
-
-                                // Notifications Bell with animated unread badge dot
-                                Box {
-                                    Surface(
-                                        onClick = onOpenNotifications,
-                                        shape = CircleShape,
-                                        color = Color.White.copy(alpha = 0.90f),
-                                        border = BorderStroke(1.dp, accent.divider),
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .size(38.dp)
-                                            .testTag("home_notifications_button")
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Filled.NotificationsNone,
-                                                contentDescription = "Notifications",
-                                                tint = accent.textPrimary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                    if (unreadNotifications > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(top = 6.dp, end = 6.dp)
-                                                .size(9.dp)
-                                                .graphicsLayer {
-                                                    scaleX = badgePulse
-                                                    scaleY = badgePulse
-                                                }
-                                                .clip(CircleShape)
-                                                .background(Color.White)
-                                                .padding(1.5.dp)
-                                                .clip(CircleShape)
-                                                .background(accent.danger)
-                                        )
-                                    }
-                                }
-                            }
-
-                        // Sleek native vertical mode pills (Food / Grocery / Services)
-                        NativeVerticalModeTabs(
-                            selected = activeVertical,
-                            fastestGroceryEta = fastestGroceryEta,
-                            onSelect = onSelectVertical,
-                            modifier = Modifier.padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 2.dp)
-                        )
-                        Spacer(Modifier.height(8.dp))
+            },
+            onOpenRewards = onOpenRewards,
+            onOpenFavorites = onOpenFavorites,
+            onOpenNotifications = onOpenNotifications,
+            onOpenSearch = onOpenSearch,
+            onToggleVeg = { pureVegOnly = !pureVegOnly },
+            onSelectVertical = onSelectVertical,
+            onBannerClick = { b ->
+                if (onOpenBanner != null) {
+                    onOpenBanner(b)
+                } else {
+                    val target = com.example.core.safeEnum(b.vertical, activeVertical)
+                    when (b.actionType?.uppercase()) {
+                        "COUPON", "DEALS" -> onOpenDeals()
+                        "CATEGORY" -> onOpenSubcategory(target, b.actionValue ?: "ALL")
+                        "VERTICAL" -> onSelectVertical(com.example.core.safeEnum(b.actionValue ?: b.vertical, target))
+                        else -> if (target == activeVertical) onOpenDeals() else onSelectVertical(target)
                     }
-                }
-
-                // Pinned Search Bar (always remains docked at top on scroll)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = QuickiSpacing.screenHorizontal, end = QuickiSpacing.screenHorizontal, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val searchHint = when (activeVertical) {
-                        Vertical.FOOD -> "Search restaurants & menu..."
-                        Vertical.GROCERY -> "Search groceries..."
-                        Vertical.SERVICES -> "Search services..."
-                    }
-                    QuickiSearchBar(
-                        query = "",
-                        onQueryChange = {},
-                        placeholder = searchHint,
-                        onClickInsteadOfEdit = onOpenSearch,
-                        showVegToggle = activeVertical == Vertical.FOOD,
-                        vegOnly = pureVegOnly,
-                        onToggleVeg = { pureVegOnly = !pureVegOnly },
-                        testTag = "home_search_bar",
-                        modifier = Modifier
-                            .weight(1f)
-                            .border(1.dp, accent.divider, RoundedCornerShape(QuickiRadius.input))
-                    )
-                    if (activeVertical == Vertical.GROCERY && fastestGroceryEta != null) {
-                        Surface(
-                            shape = RoundedCornerShape(QuickiRadius.input),
-                            color = GroceryTint,
-                            border = BorderStroke(1.dp, GroceryPrimary.copy(alpha = 0.25f)),
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Bolt,
-                                    contentDescription = null,
-                                    tint = GroceryPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = "${fastestGroceryEta}m",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = GroceryDark
-                                )
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = accent.divider, thickness = 1.dp)
                 }
             }
-        }
+        )
 
         // Body with gated Swipe-to-Refresh
         Box(
@@ -666,7 +338,8 @@ fun HomeScreen(
                         onSeedDemo = onSeedDemo,
                         onRetry = onRetry,
                         categories = categories,
-                        onOpenBanner = onOpenBanner
+                        onOpenBanner = onOpenBanner,
+                        showBanners = false
                     )
 
                     Vertical.GROCERY -> GroceryAppHome(
@@ -688,7 +361,8 @@ fun HomeScreen(
                         onRetry = onRetry,
                         categories = categories,
                         bannersState = bannersState,
-                        onOpenBanner = onOpenBanner
+                        onOpenBanner = onOpenBanner,
+                        showBanners = false
                     )
 
                     Vertical.SERVICES -> ServicesAppHome(
@@ -703,7 +377,8 @@ fun HomeScreen(
                         onSeedDemo = onSeedDemo,
                         onRetry = onRetry,
                         bannersState = bannersState,
-                        onOpenBanner = onOpenBanner
+                        onOpenBanner = onOpenBanner,
+                        showBanners = false
                     )
                 }
             }
@@ -758,90 +433,6 @@ fun HomeScreen(
                 showLocationPicker = false
             }
         )
-    }
-}
-
-@Composable
-private fun NativeVerticalModeTabs(
-    selected: Vertical,
-    fastestGroceryEta: Long?,
-    onSelect: (Vertical) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val accent = LocalQuickiAccent.current
-    val items = listOf(
-        Triple(Vertical.FOOD, stringResource(R.string.tab_food), Icons.Filled.Restaurant to FoodPrimary),
-        Triple(Vertical.GROCERY, stringResource(R.string.tab_grocery), Icons.Filled.LocalGroceryStore to GroceryPrimary),
-        Triple(Vertical.SERVICES, stringResource(R.string.tab_services), Icons.Filled.HomeRepairService to ServicesPrimary)
-    )
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items.forEach { (vertical, label, iconAndColor) ->
-            val (icon, brandColor) = iconAndColor
-            val isSelected = selected == vertical
-            val bg by animateColorAsState(
-                targetValue = if (isSelected) brandColor else Color.White.copy(alpha = 0.88f),
-                animationSpec = tween(200),
-                label = "mode_bg_${vertical.name}"
-            )
-            val fg by animateColorAsState(
-                targetValue = if (isSelected) Color.White else accent.textPrimary,
-                animationSpec = tween(200),
-                label = "mode_fg_${vertical.name}"
-            )
-            val pillScale by animateFloatAsState(
-                targetValue = if (isSelected) 1.02f else 0.98f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                ),
-                label = "mode_scale_${vertical.name}"
-            )
-            val displayLabel = if (vertical == Vertical.GROCERY && fastestGroceryEta != null) "$label · ${fastestGroceryEta}m" else label
-
-            Surface(
-                onClick = { onSelect(vertical) },
-                shape = RoundedCornerShape(QuickiRadius.pill),
-                color = bg,
-                border = if (isSelected) null else BorderStroke(1.dp, accent.divider),
-                shadowElevation = if (isSelected) 3.dp else 0.dp,
-                modifier = Modifier
-                    .weight(1f)
-                    .minimumInteractiveComponentSize()
-                    .graphicsLayer {
-                        scaleX = pillScale
-                        scaleY = pillScale
-                    }
-                    .height(38.dp)
-                    .testTag("vertical_tab_${vertical.name}")
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                    modifier = Modifier.padding(horizontal = 6.dp)
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = fg,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = displayLabel,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                            fontSize = 12.sp
-                        ),
-                        color = fg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
     }
 }
 

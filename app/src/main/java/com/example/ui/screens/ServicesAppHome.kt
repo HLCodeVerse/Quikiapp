@@ -81,7 +81,8 @@ fun ServicesAppHome(
     onSeedDemo: () -> Unit,
     onRetry: () -> Unit,
     bannersState: UiState<List<Banner>> = UiState.Success(emptyList()),
-    onOpenBanner: ((Banner) -> Unit)? = null
+    onOpenBanner: ((Banner) -> Unit)? = null,
+    showBanners: Boolean = true
 ) {
     val accent = LocalQuickiAccent.current
     val providers = (providersState as? UiState.Success)?.data.orEmpty()
@@ -109,7 +110,7 @@ fun ServicesAppHome(
         contentPadding = PaddingValues(top = 10.dp, bottom = 110.dp)
     ) {
         // 1. DB-backed Services Banner (no hardcoded hero banner or trust strip)
-        if (serviceBanners.isNotEmpty()) {
+        if (showBanners && serviceBanners.isNotEmpty()) {
             item(key = "services_hero", contentType = "banner") {
                 val b = serviceBanners.first()
                 Box(

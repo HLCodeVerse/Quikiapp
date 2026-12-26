@@ -1803,7 +1803,11 @@ private fun AuthenticatedQuickiApp(
                             privacyRequests = privacyRequestsState,
                             onBack = { navController.popBackStack() },
                             onRefresh = { vm.refreshSupportAndPrivacy() },
-                            onUpdateNotificationPrefs = { vm
+                            onUpdateNotificationPrefs = { vm.updateNotificationPrefs(it) },
+                            onSetConsent = { purpose, granted -> vm.setConsent(purpose, granted) },
+                            onSubmitPrivacyRequest = { type, details, onSuccess ->
+                                vm.submitPrivacyRequest(type, details, onSuccess)
+                            }
                         )
                     }
                 }

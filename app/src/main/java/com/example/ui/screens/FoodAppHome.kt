@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -126,7 +129,8 @@ fun FoodAppHome(
     onSeedDemo: () -> Unit,
     onRetry: () -> Unit,
     categories: List<CategoryItem> = emptyList(),
-    onOpenBanner: ((Banner) -> Unit)? = null
+    onOpenBanner: ((Banner) -> Unit)? = null,
+    showBanners: Boolean = true
 ) {
     val accent = LocalQuickiAccent.current
     var kitchenFilter by remember { mutableStateOf("ALL") }
@@ -165,6 +169,17 @@ fun FoodAppHome(
             "VEG" -> foodStores.filter { it.vegOnly }
             else -> foodStores
         }
+    }
+    val recommendedColumns = remember(filteredKitchens, kitchenFilter) {
+        val sorted = if (kitchenFilter == "ALL") {
+            filteredKitchens.sortedWith(
+                compareByDescending<Store> { it.rating }
+                    .thenBy { if (it.etaMinutes > 0L) it.etaMinutes else Long.MAX_VALUE }
+            )
+        } else {
+            filteredKitchens
+        }
+        sorted.take(12).chunked(2)
     }
 
     val allItems = (allItemsState as? UiState.Success)?.data.orEmpty()
@@ -229,7 +244,8 @@ fun FoodAppHome(
             }
         }
 
-        // 1. Editorial Dark-to-Warm Promo Banner Carousel
+        // 1. Editorial Dark-to-Warm Promo Banner Carousel (hidden when shown inside animated hero header)
+        if (showBanners) {
         item(key = "food_banners", contentType = "banners") {
             Column(
                 modifier = Modifier
@@ -315,8 +331,9 @@ fun FoodAppHome(
                 }
             }
         }
+        }
 
-        // 2. Pill Category Chips Row on soft warm peach band
+        // 2. Single-row Horizontal Photo Category Strip with active bottom indicator (reference layout)
         item(key = "food_cats_row", contentType = "cats_row") {
             val liveFoodCats = remember(categories, foodItems) {
                 val fromTable = categories.filter { it.vertical.equals(Vertical.FOOD.name, ignoreCase = true) }
@@ -342,59 +359,123 @@ fun FoodAppHome(
                 }
             }
             if (liveFoodCats.isNotEmpty()) {
+                val allPreview = remember(liveFoodCats) { liveFoodCats.firstOrNull() }
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFFFFF6EE))
-                        .padding(vertical = 14.dp)
+                        .background(Color.White)
+                        .padding(top = 10.dp, bottom = 6.dp)
                 ) {
-                    SectionHeaderRow(
-                        title = "Categories",
-                        actionLabel = "See All",
-                        onAction = { onOpenSubcategory(Vertical.FOOD, "ALL") }
-                    )
-                    val catSlots = remember(liveFoodCats) {
-                        val displayed = liveFoodCats.take(11)
-                        val entries = displayed.map { cat -> cat as CategoryItem? } + listOf<CategoryItem?>(null)
-                        entries.chunked(2)
-                    }
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(catSlots.size, key = { "cat_col_$it" }) { colIdx ->
-                            val pair = catSlots[colIdx]
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                pair.forEach { cat ->
-                                    if (cat != null) {
-                                        FoodCategoryCircleTile(
-                                            label = cat.name,
-                                            imageKey = cat.imageKey,
-                                            imageUrl = cat.imageUrl,
-                                            onClick = { onOpenSubcategory(Vertical.FOOD, cat.name) },
-                                            modifier = Modifier.testTag("home_subcat_${cat.id}")
-                                        )
-                                    } else {
-                                        FoodCategoryCircleTile(
-                                            label = "More",
-                                            imageKey = null,
-                                            iconOverride = Icons.Filled.GridView,
-                                            onClick = { onOpenSubcategory(Vertical.FOOD, "ALL") },
-                                            modifier = Modifier.testTag("home_subcat_more")
-                                        )
-                                    }
-                                }
-                            }
+                        item(key = "cat_all") {
+                            ScreenshotCategoryStripTile(
+                                label = "All",
+                                imageKey = allPreview?.imageKey,
+                                imageUrl = allPreview?.imageUrl,
+                                isSelected = kitchenFilter == "ALL" && !pureVegOnly,
+                                onClick = {
+                                    kitchenFilter = "ALL"
+                                    if (pureVegOnly) onToggleVeg()
+                                },
+                                modifier = Modifier.testTag("home_subcat_all")
+                            )
+                        }
+                        items(liveFoodCats, key = { "cat_${it.id}" }) { cat ->
+                            ScreenshotCategoryStripTile(
+                                label = cat.name,
+                                imageKey = cat.imageKey,
+                                imageUrl = cat.imageUrl,
+                                isSelected = false,
+                                onClick = { onOpenSubcategory(Vertical.FOOD, cat.name) },
+                                modifier = Modifier.testTag("home_subcat_${cat.id}")
+                            )
+                        }
+                        item(key = "cat_more") {
+                            ScreenshotCategoryStripTile(
+                                label = "More",
+                                imageKey = null,
+                                iconOverride = Icons.Filled.GridView,
+                                isSelected = false,
+                                onClick = { onOpenSubcategory(Vertical.FOOD, "ALL") },
+                                modifier = Modifier.testTag("home_subcat_more")
+                            )
                         }
                     }
                 }
             }
         }
 
-        // 3. "Popular Restaurants Near You" on crisp white surface
+        // 2b. Crisp Horizontal Filter Pill Strip (only real backend-supported store filters)
+        if (openFoodStores.isNotEmpty()) {
+            item(key = "food_quick_filters", contentType = "filter_strip") {
+                val hasEta = remember(openFoodStores) { openFoodStores.any { it.etaMinutes > 0L } }
+                val hasRating = remember(openFoodStores) { openFoodStores.any { it.rating > 0.0 } }
+                val hasVeg = remember(openFoodStores) { openFoodStores.any { it.vegOnly } }
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.White)
+                        .padding(top = 6.dp, bottom = 10.dp),
+                    contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item(key = "qf_all") {
+                        ScreenshotFilterPill(
+                            label = "All",
+                            icon = Icons.Filled.Tune,
+                            iconTint = accent.textPrimary,
+                            selected = kitchenFilter == "ALL" && !pureVegOnly,
+                            onClick = {
+                                kitchenFilter = "ALL"
+                                if (pureVegOnly) onToggleVeg()
+                            },
+                            modifier = Modifier.testTag("home_filter_all")
+                        )
+                    }
+                    if (hasEta) {
+                        item(key = "qf_fast") {
+                            ScreenshotFilterPill(
+                                label = "Near & Fast",
+                                icon = Icons.Filled.Bolt,
+                                iconTint = Color(0xFF16A34A),
+                                selected = kitchenFilter == "FAST",
+                                onClick = { kitchenFilter = if (kitchenFilter == "FAST") "ALL" else "FAST" },
+                                modifier = Modifier.testTag("home_filter_fast")
+                            )
+                        }
+                    }
+                    if (hasRating) {
+                        item(key = "qf_rated") {
+                            ScreenshotFilterPill(
+                                label = "Top Rated",
+                                icon = Icons.Filled.Star,
+                                iconTint = DealAmber,
+                                selected = kitchenFilter == "RATED",
+                                onClick = { kitchenFilter = if (kitchenFilter == "RATED") "ALL" else "RATED" },
+                                modifier = Modifier.testTag("home_filter_rated")
+                            )
+                        }
+                    }
+                    if (hasVeg) {
+                        item(key = "qf_veg") {
+                            ScreenshotFilterPill(
+                                label = "Pure Veg",
+                                icon = Icons.Filled.Eco,
+                                iconTint = Color(0xFF16A34A),
+                                selected = pureVegOnly,
+                                onClick = onToggleVeg,
+                                modifier = Modifier.testTag("home_filter_veg")
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. "RECOMMENDED FOR YOU" — Horizontal 2-Row Compact Store Grid (matching reference screenshot)
         when (storesState) {
             is UiState.Loading -> item(key = "food_loading", contentType = "skeleton") {
                 Column(modifier = Modifier.fillMaxWidth().background(Color.White).padding(vertical = 14.dp)) {
@@ -415,18 +496,33 @@ fun FoodAppHome(
                     }
                 } else {
                     item(key = "header_top_restaurants", contentType = "section_header") {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(Color.White)
-                                .padding(top = 16.dp)
+                                .padding(start = QuickiSpacing.screenHorizontal, end = 6.dp, top = 8.dp, bottom = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            SectionHeaderRow(
-                                title = "Popular Restaurants Near You",
-                                actionLabel = "See All",
-                                onAction = { onOpenCatalogMode(Vertical.FOOD, "STORES") },
-                                actionTestTag = "home_top_restaurants_see_all"
+                            Text(
+                                text = "RECOMMENDED FOR YOU",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    letterSpacing = 1.4.sp
+                                ),
+                                color = Color(0xFF6B7280)
                             )
+                            TextButton(
+                                onClick = { onOpenCatalogMode(Vertical.FOOD, "STORES") },
+                                modifier = Modifier.testTag("home_top_restaurants_see_all")
+                            ) {
+                                Text(
+                                    text = "See All",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = FoodPrimary
+                                )
+                            }
                         }
                     }
                     item(key = "food_top_carousel", contentType = "store_carousel") {
@@ -434,20 +530,25 @@ fun FoodAppHome(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .background(Color.White)
-                                .padding(bottom = 16.dp)
+                                .padding(bottom = 18.dp)
                         ) {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                items(popularStores, key = { "top_${it.id}" }) { store ->
-                                    CompactPopularRestaurantCard(
-                                        store = store,
-                                        isFavorite = store.id in favStores,
-                                        onToggleFavorite = { onToggleFavoriteStore(store.id) },
-                                        onClick = { onOpenStore(store) },
-                                        modifier = Modifier.testTag("store_card_${store.id}")
-                                    )
+                                items(recommendedColumns.size, key = { "rec_col_$it" }) { colIdx ->
+                                    val pair = recommendedColumns[colIdx]
+                                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                        pair.forEach { store ->
+                                            RecommendedGridStoreCard(
+                                                store = store,
+                                                isFavorite = store.id in favStores,
+                                                onToggleFavorite = { onToggleFavoriteStore(store.id) },
+                                                onClick = { onOpenStore(store) },
+                                                modifier = Modifier.testTag("store_card_${store.id}")
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -836,6 +937,298 @@ private fun EditorialPromoBannerCard(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScreenshotCategoryStripTile(
+    label: String,
+    imageKey: String?,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    iconOverride: ImageVector? = null,
+    imageUrl: String? = null
+) {
+    val accent = LocalQuickiAccent.current
+    val hasRemote = iconOverride == null && !imageUrl.isNullOrBlank()
+    val photoRes = remember(imageKey, iconOverride) {
+        if (iconOverride == null) photoDrawableForKey(imageKey) else null
+    }
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .width(68.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(top = 2.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(if (iconOverride != null) FoodTint else Color(0xFFF9FAFB)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (hasRemote || photoRes != null) {
+                QuickiShowcaseImage(
+                    drawableRes = photoRes ?: 0,
+                    imageUrl = imageUrl,
+                    contentDescription = label,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = iconOverride ?: catalogIconForKey(imageKey),
+                    contentDescription = label,
+                    tint = FoodPrimary,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 11.5.sp,
+                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium
+            ),
+            color = if (isSelected) accent.textPrimary else Color(0xFF4B5563),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .width(46.dp)
+                .height(2.5.dp)
+                .clip(CircleShape)
+                .background(if (isSelected) FoodPrimary else Color.Transparent)
+        )
+    }
+}
+
+@Composable
+private fun ScreenshotFilterPill(
+    label: String,
+    icon: ImageVector,
+    iconTint: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg by animateColorAsState(
+        targetValue = if (selected) FoodPrimary else Color.White,
+        animationSpec = tween(200),
+        label = "sf_bg_$label"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (selected) Color.White else Color(0xFF1F2937),
+        animationSpec = tween(200),
+        label = "sf_fg_$label"
+    )
+    val border by animateColorAsState(
+        targetValue = if (selected) FoodPrimary else Color(0xFFE5E7EB),
+        animationSpec = tween(200),
+        label = "sf_border_$label"
+    )
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = bg,
+        border = BorderStroke(1.dp, border),
+        shadowElevation = if (selected) 2.dp else 0.5.dp,
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .height(38.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) Color.White else iconTint,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    fontSize = 12.5.sp
+                ),
+                color = fg,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun RecommendedGridStoreCard(
+    store: Store,
+    isFavorite: Boolean,
+    onToggleFavorite: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = LocalQuickiAccent.current
+    val photoRes = remember(store.imageKey) { photoDrawableForKey(store.imageKey) }
+    Column(
+        modifier = modifier
+            .width(128.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(114.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(FoodTint)
+        ) {
+            if (!store.imageUrl.isNullOrBlank() || photoRes != null) {
+                QuickiShowcaseImage(
+                    drawableRes = photoRes ?: 0,
+                    imageUrl = store.imageUrl,
+                    contentDescription = store.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            // Subtle top & bottom gradient scrims for legibility
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0.0f to Color.Black.copy(alpha = 0.25f),
+                            0.4f to Color.Transparent,
+                            1.0f to Color.Black.copy(alpha = 0.22f)
+                        )
+                    )
+            )
+            // Top-left dark offer badge (ONLY when backend provides offerBadge)
+            if (!store.offerBadge.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color(0xDF111827),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                ) {
+                    Text(
+                        text = store.offerBadge,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            lineHeight = 11.sp
+                        ),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+            }
+            // Top-right favorite toggle (accessible 48dp touch area via minimumInteractiveComponentSize on inner target)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .minimumInteractiveComponentSize()
+                    .clickable(onClick = onToggleFavorite)
+                    .padding(6.dp),
+                contentAlignment = Alignment.TopEnd
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.36f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        contentDescription = if (isFavorite) "Remove ${store.name} from favourites" else "Save ${store.name}",
+                        tint = if (isFavorite) Color(0xFFFF6B6B) else Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+            // Bottom-left green rating pill overlapping photo edge
+            if (store.rating > 0.0) {
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color(0xFF1B7F37),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(10.dp)
+                        )
+                        Text(
+                            text = String.format(java.util.Locale.US, "%.1f", store.rating),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = Color.White
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = store.name,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold
+            ),
+            color = accent.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        if (store.etaMinutes > 0L) {
+            Spacer(Modifier.height(1.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Bolt,
+                    contentDescription = null,
+                    tint = Color(0xFF16A34A),
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = if (store.etaMinutes <= 18L) "Near & Fast" else "${store.etaMinutes} mins",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum"
+                    ),
+                    color = Color(0xFF15803D),
+                    maxLines = 1
+                )
             }
         }
     }

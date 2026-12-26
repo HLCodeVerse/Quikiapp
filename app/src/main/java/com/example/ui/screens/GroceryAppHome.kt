@@ -92,7 +92,8 @@ fun GroceryAppHome(
     onRetry: () -> Unit,
     categories: List<CategoryItem> = emptyList(),
     bannersState: UiState<List<Banner>> = UiState.Success(emptyList()),
-    onOpenBanner: ((Banner) -> Unit)? = null
+    onOpenBanner: ((Banner) -> Unit)? = null,
+    showBanners: Boolean = true
 ) {
     val accent = LocalQuickiAccent.current
     val storesList = (storesState as? UiState.Success)?.data.orEmpty()
@@ -130,7 +131,7 @@ fun GroceryAppHome(
         contentPadding = PaddingValues(top = 10.dp, bottom = 110.dp)
     ) {
         // 1. DB-backed Grocery Banners (no hardcoded promo banner or stock image)
-        if (groceryBanners.isNotEmpty()) {
+        if (showBanners && groceryBanners.isNotEmpty()) {
             item(key = "grocery_banner", contentType = "banner") {
                 val b = groceryBanners.first()
                 Box(
