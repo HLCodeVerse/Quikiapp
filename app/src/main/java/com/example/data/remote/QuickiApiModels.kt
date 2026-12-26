@@ -153,6 +153,45 @@ data class WsEvent(
     val payload: JSONObject
 )
 
+data class ServiceabilityResultDto(
+    val serviceable: Boolean,
+    val foodServiceable: Boolean = true,
+    val groceryServiceable: Boolean = true,
+    val servicesServiceable: Boolean = true,
+    val zoneName: String? = null,
+    val reason: String? = null
+)
+
+data class ZoneDto(
+    val id: String,
+    val name: String,
+    val city: String = "",
+    val radiusKm: Double? = null,
+    val active: Boolean = true
+)
+
+data class PaymentStatusDto(
+    val paymentId: String,
+    val status: String,
+    val amountPaise: Long = 0L,
+    val purpose: String = "",
+    val razorpayOrderId: String? = null,
+    val razorpayPaymentId: String? = null
+)
+
+data class ImageUploadResultDto(
+    val fileId: String,
+    val url: String,
+    val thumbnailUrl: String? = null
+)
+
+data class StorageUploadIntentDto(
+    val uploadUrl: String,
+    val objectKey: String,
+    val mimeType: String,
+    val maxBytes: Long = 0L
+)
+
 object ApiJsonMapper {
     fun paiseToRupees(paise: Long): Long = (paise / 100L).coerceAtLeast(0L)
 
@@ -1028,7 +1067,7 @@ object ApiJsonMapper {
             paymentStatus = (obj.optStringOrNull("payment_status", "paymentStatus") ?: "pending").uppercase(),
             paymentId = obj.optStringOrNull("payment_id", "paymentId"),
             status = mapBookingStatus(obj.optStringOrNull("status")).name,
-            otp = obj.optStringOrNull("start_otp", "startOtp", "otp") ?: "0000",
+            otp = obj.optStringOrNull("start_otp", "startOtp", "otp").orEmpty(),
             statusChangedAtMs = System.currentTimeMillis(),
             reviewed = obj.optBooleanCompat("reviewed", default = false),
             userRating = obj.optLongCompat("user_rating", "userRating", default = -1L).takeIf { it > 0L },

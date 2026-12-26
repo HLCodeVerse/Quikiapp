@@ -95,7 +95,8 @@ fun HelpAndSupportScreen(
     onOpenTicket: (String) -> Unit,
     onCloseTicketSheet: () -> Unit,
     onSendTicketMessage: (ticketId: String, message: String, onSent: () -> Unit) -> Unit,
-    onUpdateTicketStatus: (ticketId: String, status: String) -> Unit
+    onUpdateTicketStatus: (ticketId: String, status: String) -> Unit,
+    onRefreshRefund: ((String) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     val context = LocalContext.current
@@ -324,7 +325,10 @@ fun HelpAndSupportScreen(
                         colors = CardDefaults.cardColors(containerColor = Color.White),
                         border = BorderStroke(1.dp, accent.border),
                         elevation = CardDefaults.cardElevation(0.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = onRefreshRefund != null) { onRefreshRefund?.invoke(ref.id) }
+                            .testTag("refund_card_${ref.id}")
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(14.dp),
@@ -540,6 +544,17 @@ fun HelpAndSupportScreen(
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send reply", tint = accent.primary)
                         }
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { onUpdateTicketStatus(selectedTicket.id, "open") },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("ticket_reopen_btn")
+                    ) {
+                        Text("Reopen Ticket", fontWeight = FontWeight.Bold)
                     }
                 }
                 Spacer(Modifier.height(8.dp))

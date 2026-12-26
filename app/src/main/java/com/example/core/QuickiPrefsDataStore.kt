@@ -41,6 +41,15 @@ data class ActiveLocationPref(
     val label: String = ""
 )
 
+data class PendingPaymentPref(
+    val purpose: String, // "order", "booking", "wallet_topup"
+    val referenceId: String,
+    val paymentId: String,
+    val razorpayOrderId: String,
+    val amountPaise: Long,
+    val createdAtMs: Long = System.currentTimeMillis()
+)
+
 class QuickiPrefsDataStore(context: Context) {
     private val dataStore = context.applicationContext.quickiDataStore
 
@@ -64,6 +73,8 @@ class QuickiPrefsDataStore(context: Context) {
         val LOCATION_CONFIRMED = booleanPreferencesKey("location_confirmed")
 
         val FCM_TOKEN = stringPreferencesKey("fcm_token")
+        val REGISTERED_DEVICE_ID = stringPreferencesKey("registered_device_id")
+        val PENDING_PAYMENT_JSON = stringPreferencesKey("pending_payment_json")
 
         fun cartKey(uid: String) = stringPreferencesKey("cart_json_${uid.replace(Regex("[^a-zA-Z0-9_-]"), "_")}")
     }
@@ -188,6 +199,8 @@ class QuickiPrefsDataStore(context: Context) {
             prefs.remove(Keys.ACTIVE_ADDRESS_ID)
             prefs.remove(Keys.ACTIVE_LOCATION_LABEL)
             prefs.remove(Keys.LOCATION_CONFIRMED)
+            prefs.remove(Keys.REGISTERED_DEVICE_ID)
+            prefs.remove(Keys.PENDING_PAYMENT_JSON)
             prefs[Keys.MOBILE_SESSION_ACTIVE] = false
         }
     }
@@ -241,6 +254,52 @@ class QuickiPrefsDataStore(context: Context) {
         val clean = token.trim()
         if (clean.isBlank()) return
         dataStore.edit { it[Keys.FCM_TOKEN] = clean }
+    }
+
+    suspend fun saveRegisteredDeviceId(deviceId: String) {
+        val clean = deviceId.trim()
+        dataStore.edit { prefs ->
+            if (clean.isBlank()) prefs.remove(Keys.REGISTERED_DEVICE_ID)
+            else prefs[Keys.REGISTERED_DEVICE_ID] = clean
+        }
+    }
+
+    suspend fun getRegisteredDeviceIdSnapshot(): String =
+        dataStore.data.first()[Keys.REGISTERED_DEVICE_ID].orEmpty()
+
+    suspend fun savePendingPayment(pref: PendingPaymentPref) {
+        val json = JSONObject().apply {
+            put("purpose", pref.purpose)
+            put("referenceId", pref.referenceId)
+            put("paymentId", pref.paymentId)
+            put("razorpayOrderId", pref.razorpayOrderId)
+            put("amountPaise", pref.amountPaise)
+            put("createdAtMs", pref.createdAtMs)
+        }.toString()
+        dataStore.edit { it[Keys.PENDING_PAYMENT_JSON] = json }
+    }
+
+    suspend fun getPendingPaymentSnapshot(): PendingPaymentPref? {
+        val raw = runCatching { dataStore.data.first()[Keys.PENDING_PAYMENT_JSON] }.getOrNull()
+            ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            val paymentId = o.optString("paymentId")
+            val refId = o.optString("referenceId")
+            if (paymentId.isBlank() || refId.isBlank()) return@runCatching null
+            PendingPaymentPref(
+                purpose = o.optString("purpose", "order"),
+                referenceId = refId,
+                paymentId = paymentId,
+                razorpayOrderId = o.optString("razorpayOrderId"),
+                amountPaise = o.optLong("amountPaise", 0L),
+                createdAtMs = o.optLong("createdAtMs", 0L)
+            )
+        }.getOrNull()
+    }
+
+    suspend fun clearPendingPayment() {
+        dataStore.edit { it.remove(Keys.PENDING_PAYMENT_JSON) }
     }
 
     suspend fun addRecentSearch(query: String) {

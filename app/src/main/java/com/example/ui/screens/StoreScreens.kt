@@ -412,6 +412,34 @@ fun RestaurantMenuScreen(
                                         )
                                     }
                                 }
+                                if (!store.open) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Surface(
+                                        color = Color(0xFFFFEBEE),
+                                        shape = RoundedCornerShape(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("store_closed_banner")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Schedule,
+                                                contentDescription = "Closed",
+                                                tint = accent.danger,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Currently closed • Not accepting orders right now",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = accent.danger
+                                            )
+                                        }
+                                    }
+                                }
                             }
 
                             Row(
@@ -922,7 +950,8 @@ fun RestaurantMenuScreen(
             onAddToCart = { addOns, qty ->
                 onAddItem(dish, addOns, qty)
                 selectedItemForSheet = null
-            }
+            },
+            storeOpen = store.open
         )
     }
 }
@@ -1004,13 +1033,19 @@ fun GroceryStoreScreen(
                 showBottomDivider = true
             )
             Surface(
-                color = GroceryTint,
-                modifier = Modifier.fillMaxWidth()
+                color = if (store.open) GroceryTint else Color(0xFFFFEBEE),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag(if (store.open) "grocery_eta_banner" else "grocery_closed_banner")
             ) {
                 Text(
-                    text = "${store.etaMinutes} min delivery · ${store.cuisineOrCategory}",
+                    text = if (store.open) {
+                        "${store.etaMinutes} min delivery · ${store.cuisineOrCategory}"
+                    } else {
+                        "Store currently closed • Not accepting orders right now"
+                    },
                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = GroceryPrimary,
+                    color = if (store.open) GroceryPrimary else accent.danger,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
@@ -1238,8 +1273,8 @@ fun GroceryStoreScreen(
                                             Spacer(Modifier.height(6.dp))
                                             QuantityStepper(
                                                 quantity = qty,
-                                                maxStock = prod.stock.toInt(),
-                                                onAdd = { onAddItem(prod, 1) },
+                                                maxStock = if (store.open) prod.stock.toInt() else 0,
+                                                onAdd = { if (store.open) onAddItem(prod, 1) },
                                                 onRemove = { onDecrementItem(prod.id) },
                                                 modifier = Modifier.fillMaxWidth(),
                                                 testTagPrefix = "groc_${prod.id}"
@@ -1271,7 +1306,8 @@ fun GroceryStoreScreen(
             onAddToCart = { _, qty ->
                 onAddItem(item, qty)
                 detailItem = null
-            }
+            },
+            storeOpen = store.open
         )
     }
 }
@@ -1284,7 +1320,8 @@ fun ItemDetailAndAddOnSheet(
     onToggleFav: () -> Unit,
     onDismiss: () -> Unit,
     onAddToCart: (List<ItemAddOn>, Int) -> Unit,
-    onAddVariantToCart: ((ItemVariant?, List<ItemAddOn>, Int) -> Unit)? = null
+    onAddVariantToCart: ((ItemVariant?, List<ItemAddOn>, Int) -> Unit)? = null,
+    storeOpen: Boolean = true
 ) {
     val accent = LocalQuickiAccent.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1743,9 +1780,14 @@ fun ItemDetailAndAddOnSheet(
                         testTagPrefix = "sheet_qty"
                     )
                     Box(modifier = Modifier.weight(1f)) {
+                        val canOrder = storeOpen && effectiveStock > 0L
                         PrimaryButton(
-                            text = if (effectiveStock > 0L) "Add Item • ${formatRupees(lineTotal)}" else "Out of Stock",
-                            enabled = effectiveStock > 0L,
+                            text = when {
+                                !storeOpen -> "Store Closed"
+                                effectiveStock > 0L -> "Add Item • ${formatRupees(lineTotal)}"
+                                else -> "Out of Stock"
+                            },
+                            enabled = canOrder,
                             onClick = {
                                 if (onAddVariantToCart != null) {
                                     onAddVariantToCart(selectedVariant, selectedAddOns.toList(), quantity)
@@ -1873,7 +1915,8 @@ fun FavouritesScreen(
             onAddToCart = { addOns, qty ->
                 onAddItem(store, item, addOns, qty)
                 detailPair = null
-            }
+            },
+            storeOpen = store.open
         )
     }
 }

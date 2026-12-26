@@ -434,6 +434,10 @@ fun MobileOtpSignInScreen(
                     shakeTrigger += 1
                 } else {
                     isWrongOtpError = false
+                    if (err is QuickiApiException && err.code.equals("OTP_LOCKED", ignoreCase = true)) {
+                        otpCode = ""
+                        otpSendResult = null
+                    }
                     errorMessage = if (err is QuickiApiException) {
                         err.toUserFriendlyMessage()
                     } else {

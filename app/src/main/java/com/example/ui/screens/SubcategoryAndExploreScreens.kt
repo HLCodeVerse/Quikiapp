@@ -907,7 +907,7 @@ fun DealsAndOffersScreen(
                                         shape = RoundedCornerShape(QuickiRadius.pill),
                                         color = Color.White,
                                         border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
-                                        modifier = Modifier.weight(1f).height(42.dp).testTag("coupon_copy_${coupon.code}")
+                                        modifier = Modifier.weight(1f).height(48.dp).testTag("coupon_copy_${coupon.code}")
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -922,7 +922,7 @@ fun DealsAndOffersScreen(
                                         onClick = { onApplyCoupon(coupon) },
                                         shape = RoundedCornerShape(QuickiRadius.pill),
                                         colors = ButtonDefaults.buttonColors(containerColor = accent.primary),
-                                        modifier = Modifier.weight(1f).height(42.dp).testTag("coupon_apply_${coupon.code}")
+                                        modifier = Modifier.weight(1f).height(48.dp).testTag("coupon_apply_${coupon.code}")
                                     ) {
                                         Text(
                                             text = if (cart.empty) "Use Code" else "Apply",

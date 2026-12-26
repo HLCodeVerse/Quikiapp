@@ -271,6 +271,7 @@ fun QuickiAppRoot(
 
     LaunchedEffect(apiClient) {
         apiClient.warmUpServer()
+        runCatching { apiClient.getConfig() }
     }
 
     var splashTimerDone by rememberSaveable { mutableStateOf(false) }
@@ -424,6 +425,7 @@ private fun AuthenticatedQuickiApp(
     val locationConfirmed by vm.locationConfirmed.collectAsStateWithLifecycle()
     val isSeeding by vm.isSeeding.collectAsStateWithLifecycle()
     val isRefreshing by vm.isRefreshing.collectAsStateWithLifecycle()
+    val serviceabilityWarning by vm.serviceabilityWarning.collectAsStateWithLifecycle()
 
     val profile = (profileState as? UiState.Success)?.data
     val addressesList = (addressesState as? UiState.Success)?.data.orEmpty()
@@ -634,26 +636,29 @@ private fun AuthenticatedQuickiApp(
                     pending = pending.pendingPayment,
                     razorpayPaymentId = res.paymentId,
                     razorpayOrderId = res.orderId,
-                    razorpaySignature = res.signature
-                ) {
-                    when (pending) {
-                        is PendingRazorpayAction.OrderAction -> {
-                            vm.clearCart()
-                            navController.navigate("order_success/${pending.pendingPayment.referenceId}") {
-                                popUpTo(Routes.HOME) { inclusive = false }
+                    razorpaySignature = res.signature,
+                    onVerified = {
+                        when (pending) {
+                            is PendingRazorpayAction.OrderAction -> {
+                                vm.clearCart()
+                                navController.navigate("order_success/${pending.pendingPayment.referenceId}") {
+                                    popUpTo(Routes.HOME) { inclusive = false }
+                                }
+                            }
+                            is PendingRazorpayAction.BookingAction -> {
+                                navController.navigate("booking_success/${pending.pendingPayment.referenceId}") {
+                                    popUpTo(Routes.HOME) { inclusive = false }
+                                }
+                            }
+                            is PendingRazorpayAction.WalletTopUpAction -> {
+                                vm.emitMessage("₹${pending.amountRupees} added to Quiki Wallet!")
                             }
                         }
-                        is PendingRazorpayAction.BookingAction -> {
-                            navController.navigate("booking_success/${pending.pendingPayment.referenceId}") {
-                                popUpTo(Routes.HOME) { inclusive = false }
-                            }
-                        }
-                        is PendingRazorpayAction.WalletTopUpAction -> {
-                            vm.emitMessage("₹${pending.amountRupees} added to Quiki Wallet!")
-                        }
-                    }
-                }
+                    },
+                    onFailed = { /* Error toast already emitted; cart and pending recovery state stay intact. */ }
+                )
             } else {
+                vm.clearPendingOnlinePayment()
                 vm.emitMessage(res.errorMessage ?: "Payment cancelled.")
             }
         }
@@ -925,7 +930,7 @@ private fun AuthenticatedQuickiApp(
                                 onDecrementItem = { vm.decrementItemById(it) },
                                 onToggleFavoriteStore = { vm.toggleFavoriteStore(it) },
                                 onToggleFavoriteItem = { vm.toggleFavoriteItem(it) },
-                                onSeedDemo = { vm.seedDemoData() },
+                                onSeedDemo = { vm.refreshCatalog(force = true) },
                                 onRetry = { vm.refreshCatalog(force = true) },
                                 categories = categoriesState,
                                 onOpenBanner = { banner ->
@@ -953,7 +958,9 @@ private fun AuthenticatedQuickiApp(
                                 },
                                 onAddItemWithVariant = { store, item, addOns, qty, variant ->
                                     vm.addToCart(store, item, addOns, qty, selectedVariant = variant)
-                                }
+                                },
+                                serviceabilityWarning = serviceabilityWarning,
+                                pausedVerticals = config.pausedVerticals
                             )
                             StickyCartBar(
                                 cart = cart,
@@ -1036,7 +1043,8 @@ private fun AuthenticatedQuickiApp(
                             onRateBooking = { booking ->
                                 navController.navigate("review/BOOKING/${booking.id}/${booking.providerId}/${Uri.encode(booking.providerName)}")
                             },
-                            onRetry = { vm.refreshCatalog(force = true) }
+                            onRetry = { vm.refreshCatalog(force = true) },
+                            isRefreshing = isRefreshing
                         )
                     }
 
@@ -1089,7 +1097,10 @@ private fun AuthenticatedQuickiApp(
                             onLogout = {
                                 performSafeSignOut(scope, onSignedOut)
                             },
-                            ordersCount = totalOrdersCount
+                            ordersCount = totalOrdersCount,
+                            onUploadAvatar = { base64DataUri, fileName ->
+                                vm.uploadProfileAvatar(base64DataUri, fileName)
+                            }
                         )
                     }
 
@@ -1148,8 +1159,9 @@ private fun AuthenticatedQuickiApp(
                                 if (cart.empty) {
                                     vm.emitMessage("Add items to cart first, then use code ${coupon.code}!")
                                 } else {
-                                    vm.applyCoupon(coupon)
-                                    navController.navigate(Routes.CART)
+                                    vm.validateAndApplyCouponCode(coupon.code) {
+                                        navController.navigate(Routes.CART)
+                                    }
                                 }
                             },
                             onOpenStore = { store ->
@@ -1405,10 +1417,33 @@ private fun AuthenticatedQuickiApp(
                         arguments = listOf(navArgument("orderId") { type = NavType.StringType })
                     ) { backStack ->
                         val orderId = backStack.arguments?.getString("orderId").orEmpty()
+                        val createdOrder = (ordersState as? UiState.Success)?.data?.firstOrNull { it.id == orderId }
+                        val isGrocery = createdOrder?.vertical.equals(Vertical.GROCERY.name, ignoreCase = true)
+                        val meta = buildList {
+                            add("Order ID" to (createdOrder?.id?.take(10)?.uppercase() ?: orderId.take(10).uppercase()))
+                            if (!createdOrder?.storeName.isNullOrBlank()) {
+                                add("Store" to createdOrder.storeName)
+                            }
+                            if (createdOrder != null && createdOrder.etaMinutes > 0L) {
+                                add("Est. Arrival" to "${createdOrder.etaMinutes} min")
+                            }
+                            if (createdOrder != null && createdOrder.paymentMethod.isNotBlank()) {
+                                val method = com.example.core.safeEnum(createdOrder.paymentMethod, PaymentMethod.CASH_ON_DELIVERY)
+                                add("Payment" to "${method.label} (${createdOrder.paymentStatus.ifBlank { "Pending" }})")
+                            }
+                            if (createdOrder != null && createdOrder.deliveryOtp.isNotBlank()) {
+                                add("Delivery OTP" to createdOrder.deliveryOtp)
+                            }
+                        }
                         OrderSuccessScreen(
                             title = "Order Placed Successfully!",
-                            subtitle = "Your delicious food is on the way!",
+                            subtitle = if (isGrocery) {
+                                "Your grocery order is confirmed and being packed."
+                            } else {
+                                "Your order is confirmed. Follow live updates on the map."
+                            },
                             primaryLabel = "Track Order",
+                            metaLines = meta,
                             onPrimary = {
                                 navController.navigate("order_track/$orderId") {
                                     popUpTo(Routes.HOME) { inclusive = false }
@@ -1425,10 +1460,25 @@ private fun AuthenticatedQuickiApp(
                         arguments = listOf(navArgument("bookingId") { type = NavType.StringType })
                     ) { backStack ->
                         val bookingId = backStack.arguments?.getString("bookingId").orEmpty()
+                        val createdBooking = (bookingsState as? UiState.Success)?.data?.firstOrNull { it.id == bookingId }
+                        val meta = buildList {
+                            add("Booking ID" to (createdBooking?.id?.take(10)?.uppercase() ?: bookingId.take(10).uppercase()))
+                            if (!createdBooking?.providerName.isNullOrBlank()) {
+                                add("Professional" to createdBooking.providerName)
+                            }
+                            if (!createdBooking?.dateLabel.isNullOrBlank() || !createdBooking?.slot.isNullOrBlank()) {
+                                add("Slot" to listOfNotNull(createdBooking.dateLabel.ifBlank { null }, createdBooking.slot.ifBlank { null }).joinToString(" • "))
+                            }
+                            if (createdBooking != null && createdBooking.paymentMethod.isNotBlank()) {
+                                val method = com.example.core.safeEnum(createdBooking.paymentMethod, PaymentMethod.CASH_ON_DELIVERY)
+                                add("Payment" to "${method.label} (${createdBooking.paymentStatus.ifBlank { "Pending" }})")
+                            }
+                        }
                         OrderSuccessScreen(
                             title = "Service Booked!",
-                            subtitle = "Your time slot is atomically locked so nobody else can double-book it.",
+                            subtitle = "Your time slot is locked and confirmed with the service professional.",
                             primaryLabel = "Track Booking",
+                            metaLines = meta,
                             onPrimary = {
                                 navController.navigate("booking_track/$bookingId") {
                                     popUpTo(Routes.HOME) { inclusive = false }
@@ -1600,7 +1650,7 @@ private fun AuthenticatedQuickiApp(
                                 servicePackages = servicePackages,
                                 onBack = { navController.popBackStack() },
                                 onAddAddress = { navController.navigate(Routes.ADDRESSES) },
-                                onDateChanged = { dateKey -> vm.loadLockedSlots(provider.id, dateKey) },
+                                onDateChanged = { dateKey -> vm.loadLockedSlots(provider.id, dateKey, pkgId) },
                                 onBookSlot = { dateKey, dateLabel, slot, notes, payment, overridePrice, packageId ->
                                     val serviceAddr = profile?.defaultAddressText.orEmpty()
                                     if (payment == PaymentMethod.RAZORPAY) {
@@ -1792,7 +1842,8 @@ private fun AuthenticatedQuickiApp(
                             onOpenTicket = { vm.loadTicketDetail(it) },
                             onCloseTicketSheet = { vm.clearSelectedTicket() },
                             onSendTicketMessage = { tid, msg, onSent -> vm.sendTicketMessage(tid, msg, onSent) },
-                            onUpdateTicketStatus = { tid, st -> vm.updateTicketStatus(tid, st) }
+                            onUpdateTicketStatus = { tid, st -> vm.updateTicketStatus(tid, st) },
+                            onRefreshRefund = { refundId -> vm.refreshRefundDetail(refundId) }
                         )
                     }
 

@@ -1687,7 +1687,8 @@ fun OrderSuccessScreen(
     subtitle: String,
     primaryLabel: String,
     onPrimary: () -> Unit,
-    onSecondary: () -> Unit
+    onSecondary: () -> Unit,
+    metaLines: List<Pair<String, String>> = emptyList()
 ) {
     val accent = LocalQuickiAccent.current
     var popped by remember { mutableStateOf(false) }
@@ -1802,12 +1803,47 @@ fun OrderSuccessScreen(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 12.dp)
                 )
+                if (metaLines.isNotEmpty()) {
+                    Spacer(Modifier.height(14.dp))
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = accent.surfaceSoft,
+                        border = BorderStroke(1.dp, accent.divider),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("order_success_meta_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            metaLines.forEach { (label, value) ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = accent.textMuted
+                                    )
+                                    Text(
+                                        text = value,
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = accent.textPrimary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.height(20.dp))
                 QuickiShowcaseImage(
                     drawableRes = R.drawable.img_order_success_bag,
                     contentDescription = "Delivery bag illustration",
                     contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(210.dp)
+                    modifier = Modifier.size(190.dp)
                 )
             }
 

@@ -184,6 +184,10 @@ class QuickiApiClient(
 
     suspend fun logout() {
         val session = prefs.getAuthSessionSnapshot()
+        val deviceId = prefs.getRegisteredDeviceIdSnapshot()
+        if (deviceId.isNotBlank() && session.accessToken.isNotBlank()) {
+            runCatching { deleteDeviceToken(deviceId) }
+        }
         val body = JSONObject().apply {
             if (session.refreshToken.isNotBlank()) put("refresh_token", session.refreshToken)
         }
@@ -193,8 +197,8 @@ class QuickiApiClient(
         prefs.clearAuthSession()
     }
 
-    suspend fun registerDeviceToken(fcmToken: String, deviceId: String) {
-        if (fcmToken.isBlank()) return
+    suspend fun registerDeviceToken(fcmToken: String, deviceId: String): String {
+        if (fcmToken.isBlank()) return ""
         val body = JSONObject().apply {
             put("fcm_token", fcmToken)
             put("token", fcmToken)
@@ -202,7 +206,18 @@ class QuickiApiClient(
             put("device_id", deviceId)
             put("app_version", BuildConfig.VERSION_NAME)
         }
-        requestAny("POST", "/v1/devices", body = body, requireAuth = true)
+        val data = requestAny("POST", "/v1/devices", body = body, requireAuth = true)
+        val serverDeviceId = (data as? JSONObject)
+            ?.optStringOrNull("id", "device_id", "deviceId")
+            ?.takeIf { it.isNotBlank() }
+            ?: deviceId
+        prefs.saveRegisteredDeviceId(serverDeviceId)
+        return serverDeviceId
+    }
+
+    suspend fun deleteDeviceToken(deviceId: String) {
+        if (deviceId.isBlank()) return
+        requestAny("DELETE", "/v1/devices/$deviceId", requireAuth = true, retryOn401 = false)
     }
 
     suspend fun getMe(): UserProfile {
@@ -251,12 +266,24 @@ class QuickiApiClient(
         return summary.referralCode to summary.referralCount
     }
 
-    suspend fun applyReferralCode(code: String) {
+    suspend fun applyReferralCode(code: String): Long {
         val body = JSONObject().apply {
             put("referral_code", code.trim().uppercase())
             put("code", code.trim().uppercase())
         }
-        requestAny("POST", "/v1/referrals/apply", body = body, requireAuth = true)
+        val data = requestAny("POST", "/v1/referrals/apply", body = body, requireAuth = true)
+        val obj = data as? JSONObject ?: return 0L
+        val directCoins = obj.optLongCompat(
+            "bonus_coins",
+            "coins_earned",
+            "coins_awarded",
+            "reward_coins",
+            "coins",
+            default = -1L
+        )
+        if (directCoins >= 0L) return directCoins
+        val paiseReward = obj.optLongCompat("reward_paise", "bonus_paise", default = 0L)
+        return if (paiseReward > 0L) ApiJsonMapper.paiseToRupees(paiseReward) else 0L
     }
 
     // ---------- DPDP Consent & Privacy Requests ----------
@@ -351,6 +378,49 @@ class QuickiApiClient(
     suspend fun getConfig(): AppConfig {
         val data = requestObject("GET", "/v1/config", requireAuth = false)
         return ApiJsonMapper.parseAppConfig(data)
+    }
+
+    suspend fun checkServiceability(lat: Double?, lng: Double?, addressId: String? = null): ServiceabilityResultDto {
+        val body = JSONObject().apply {
+            if (!addressId.isNullOrBlank()) {
+                put("address_id", addressId)
+            } else if (lat != null && lng != null) {
+                put("lat", lat)
+                put("lng", lng)
+            }
+        }
+        val hasToken = prefs.getAuthSessionSnapshot().isAuthenticated
+        val data = requestObject(
+            "POST",
+            "/v1/serviceability/check",
+            body = body,
+            requireAuth = hasToken && !addressId.isNullOrBlank()
+        )
+        val food = data.optJSONObject("food")
+        val grocery = data.optJSONObject("grocery")
+        val services = data.optJSONObject("services")
+        val zone = data.optJSONObject("zone")
+        return ServiceabilityResultDto(
+            serviceable = data.optBoolean("serviceable", true),
+            foodServiceable = food?.optBoolean("serviceable", true) ?: data.optBoolean("serviceable", true),
+            groceryServiceable = grocery?.optBoolean("serviceable", true) ?: data.optBoolean("serviceable", true),
+            servicesServiceable = services?.optBoolean("serviceable", true) ?: data.optBoolean("serviceable", true),
+            zoneName = zone?.optStringOrNull("name") ?: data.optStringOrNull("zone_name"),
+            reason = data.optStringOrNull("reason", "message")
+        )
+    }
+
+    suspend fun getZones(): List<ZoneDto> {
+        val data = requestAny("GET", "/v1/zones", requireAuth = false)
+        return extractArray(data, "zones", "items").mapObjects { z ->
+            ZoneDto(
+                id = z.optStringOrNull("id").orEmpty(),
+                name = z.optStringOrNull("name").orEmpty(),
+                city = z.optStringOrNull("city").orEmpty(),
+                radiusKm = z.optDoubleOrNull("radius_km", "radiusKm"),
+                active = z.optBoolean("is_active", z.optBoolean("active", true))
+            )
+        }
     }
 
     suspend fun getHome(lat: Double?, lng: Double?, addressId: String?): HomeResponseDto {
@@ -529,6 +599,23 @@ class QuickiApiClient(
 
     // ---------- Cart, Quotes & Coupons ----------
 
+    suspend fun getServerCarts(): JSONArray {
+        val allCarts = requestAny("GET", "/v1/carts", requireAuth = true)
+        return extractArray(allCarts, "carts", "items")
+    }
+
+    suspend fun updateCartItemQty(cartId: String, cartItemId: String, qty: Int, notes: String? = null) {
+        val body = JSONObject().apply {
+            put("qty", qty)
+            if (notes != null) put("notes", notes)
+        }
+        requestAny("PATCH", "/v1/carts/$cartId/items/$cartItemId", body = body, requireAuth = true)
+    }
+
+    suspend fun deleteCartItem(cartId: String, cartItemId: String) {
+        requestAny("DELETE", "/v1/carts/$cartId/items/$cartItemId", requireAuth = true)
+    }
+
     suspend fun syncServerCart(storeId: String, items: List<CartItem>): String? {
         if (storeId.isBlank() || items.isEmpty()) return null
         val cartResp = requestObject(
@@ -542,10 +629,9 @@ class QuickiApiClient(
             ?: cartObj.optStringOrNull("id", "cart_id")
             ?: return null
 
-        // Clear any stale server-side cart items so retries/re-checkouts never double-count quantities
+        // Delta reconciliation using PATCH/DELETE/POST so existing matching rows are updated cleanly.
         val existingItems = cartObj.optJSONArray("items") ?: runCatching {
-            val allCarts = requestAny("GET", "/v1/carts", requireAuth = true)
-            val cartsArr = extractArray(allCarts, "carts", "items")
+            val cartsArr = getServerCarts()
             var matched: JSONArray? = null
             for (i in 0 until cartsArr.length()) {
                 val c = cartsArr.optJSONObject(i) ?: continue
@@ -557,24 +643,61 @@ class QuickiApiClient(
             matched
         }.getOrNull()
 
+        data class ExistingRow(val rowId: String, val signature: String, val qty: Int)
+        fun itemSignature(itemId: String, variantId: String?, addonIds: List<String>): String =
+            "$itemId|${variantId.orEmpty()}|${addonIds.filter { it.isNotBlank() }.sorted().joinToString(",")}"
+
+        val existingRows = mutableListOf<ExistingRow>()
         if (existingItems != null) {
             for (i in 0 until existingItems.length()) {
                 val row = existingItems.optJSONObject(i) ?: continue
                 val rowId = row.optStringOrNull("id", "cart_item_id", "cartItemId") ?: continue
-                runCatching {
-                    requestAny("DELETE", "/v1/carts/$cartId/items/$rowId", requireAuth = true)
+                val rItemId = row.optStringOrNull("item_id", "itemId").orEmpty()
+                val rVariant = row.optStringOrNull("variant_id", "variantId")
+                val rAddonsArr = row.optJSONArray("addon_ids") ?: row.optJSONArray("addonIds")
+                val rAddons = buildList {
+                    if (rAddonsArr != null) {
+                        for (j in 0 until rAddonsArr.length()) {
+                            rAddonsArr.optString(j).takeIf { it.isNotBlank() }?.let(::add)
+                        }
+                    }
+                }
+                existingRows.add(
+                    ExistingRow(
+                        rowId = rowId,
+                        signature = itemSignature(rItemId, rVariant, rAddons),
+                        qty = row.optInt("qty", row.optInt("quantity", 1))
+                    )
+                )
+            }
+        }
+
+        val desiredBySig = items.associateBy { itemSignature(it.itemId, it.variantId, it.addonIds) }
+        val keptSigs = mutableSetOf<String>()
+
+        for (row in existingRows) {
+            val desired = desiredBySig[row.signature]
+            if (desired == null) {
+                runCatching { deleteCartItem(cartId, row.rowId) }
+            } else {
+                keptSigs.add(row.signature)
+                if (row.qty != desired.quantity) {
+                    updateCartItemQty(cartId, row.rowId, desired.quantity)
                 }
             }
         }
 
         items.forEach { item ->
-            val itemBody = JSONObject().apply {
-                put("item_id", item.itemId)
-                put("qty", item.quantity)
-                if (!item.variantId.isNullOrBlank()) put("variant_id", item.variantId)
-                if (item.addonIds.isNotEmpty()) put("addon_ids", JSONArray(item.addonIds))
+            val sig = itemSignature(item.itemId, item.variantId, item.addonIds)
+            if (sig !in keptSigs) {
+                val itemBody = JSONObject().apply {
+                    put("item_id", item.itemId)
+                    put("qty", item.quantity)
+                    if (!item.variantId.isNullOrBlank()) put("variant_id", item.variantId)
+                    if (item.addonIds.isNotEmpty()) put("addon_ids", JSONArray(item.addonIds))
+                }
+                requestAny("POST", "/v1/carts/$cartId/items", body = itemBody, requireAuth = true)
             }
-            requestAny("POST", "/v1/carts/$cartId/items", body = itemBody, requireAuth = true)
         }
         return cartId
     }
@@ -1068,10 +1191,25 @@ class QuickiApiClient(
         )
     }
 
+    suspend fun getPaymentStatus(paymentId: String): PaymentStatusDto {
+        val data = requestObject("GET", "/v1/payments/$paymentId", requireAuth = true)
+        val obj = data.optJSONObject("payment") ?: data
+        return PaymentStatusDto(
+            paymentId = obj.optStringOrNull("payment_id", "id") ?: paymentId,
+            status = obj.optStringOrNull("status") ?: "pending",
+            amountPaise = obj.optLongCompat("amount_paise", default = 0L),
+            purpose = obj.optStringOrNull("purpose").orEmpty(),
+            razorpayOrderId = obj.optStringOrNull("razorpay_order_id"),
+            razorpayPaymentId = obj.optStringOrNull("razorpay_payment_id")
+        )
+    }
+
     suspend fun syncPayment(paymentId: String): PaymentVerifyResult {
         val data = requestObject("POST", "/v1/payments/$paymentId/sync", body = JSONObject(), requireAuth = true)
         return PaymentVerifyResult(
-            verified = data.optStringOrNull("status").equals("paid", ignoreCase = true) || data.optBoolean("verified", false),
+            verified = data.optStringOrNull("status").equals("paid", ignoreCase = true) ||
+                data.optStringOrNull("status").equals("captured", ignoreCase = true) ||
+                data.optBoolean("verified", false),
             paymentId = data.optStringOrNull("payment_id", "id") ?: paymentId,
             status = data.optStringOrNull("status") ?: "pending"
         )
@@ -1120,6 +1258,12 @@ class QuickiApiClient(
     suspend fun getRefunds(): List<RefundRecord> {
         val data = requestAny("GET", "/v1/refunds", requireAuth = true)
         return extractArray(data, "refunds", "items").mapObjects(ApiJsonMapper::parseRefundRecord)
+    }
+
+    suspend fun getRefundDetail(refundId: String): RefundRecord {
+        val data = requestObject("GET", "/v1/refunds/$refundId", requireAuth = true)
+        val obj = data.optJSONObject("refund") ?: data
+        return ApiJsonMapper.parseRefundRecord(obj)
     }
 
     suspend fun createRefund(
@@ -1198,6 +1342,72 @@ class QuickiApiClient(
         val data = requestObject("POST", "/v1/tickets/$ticketId/status", body = body, requireAuth = true)
         val obj = data.optJSONObject("ticket") ?: data
         return ApiJsonMapper.parseSupportTicket(obj)
+    }
+
+    suspend fun bindTicketAttachment(
+        ticketId: String,
+        objectKey: String,
+        fileName: String,
+        mimeType: String,
+        sizeBytes: Long
+    ) {
+        val body = JSONObject().apply {
+            put("object_key", objectKey)
+            put("file_name", fileName)
+            put("mime_type", mimeType)
+            put("size_bytes", sizeBytes)
+        }
+        requestAny("POST", "/v1/tickets/$ticketId/attachments", body = body, requireAuth = true)
+    }
+
+    // ---------- Media (ImageKit Public) & Private Storage ----------
+
+    suspend fun uploadImageKitMedia(
+        base64DataUri: String,
+        fileName: String,
+        folder: String = "/avatars"
+    ): ImageUploadResultDto {
+        val body = JSONObject().apply {
+            put("file", base64DataUri)
+            put("file_name", fileName)
+            put("folder", folder)
+        }
+        val data = requestObject("POST", "/v1/media/imagekit/upload", body = body, requireAuth = true)
+        return ImageUploadResultDto(
+            fileId = data.optStringOrNull("file_id", "fileId").orEmpty(),
+            url = data.optStringOrNull("url").orEmpty(),
+            thumbnailUrl = data.optStringOrNull("thumbnail_url", "thumbnailUrl")
+        )
+    }
+
+    suspend fun createStorageUploadIntent(
+        bucket: String,
+        fileName: String,
+        mimeType: String,
+        sizeBytes: Long
+    ): StorageUploadIntentDto {
+        val body = JSONObject().apply {
+            put("bucket", bucket)
+            put("file_name", fileName)
+            put("mime_type", mimeType)
+            put("size_bytes", sizeBytes)
+        }
+        val data = requestObject("POST", "/v1/storage/upload-intent", body = body, requireAuth = true)
+        return StorageUploadIntentDto(
+            uploadUrl = data.optStringOrNull("upload_url", "uploadUrl").orEmpty(),
+            objectKey = data.optStringOrNull("object_key", "objectKey").orEmpty(),
+            mimeType = data.optStringOrNull("mime_type", "mimeType") ?: mimeType,
+            maxBytes = data.optLongCompat("max_bytes", default = sizeBytes)
+        )
+    }
+
+    suspend fun confirmStorageUpload(objectKey: String, bucket: String = "support"): Boolean {
+        val body = JSONObject().apply {
+            put("object_key", objectKey)
+            put("bucket", bucket)
+        }
+        val data = requestObject("POST", "/v1/storage/confirm", body = body, requireAuth = true)
+        return data.optBoolean("confirmed", true)
     }
 
     // ---------- Notifications ----------

@@ -68,6 +68,7 @@ import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -133,7 +134,8 @@ fun OrdersAndBookingsScreen(
     onReorder: (Order) -> Unit,
     onRateOrder: (Order) -> Unit,
     onRateBooking: (Booking) -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    isRefreshing: Boolean = false
 ) {
     val accent = LocalQuickiAccent.current
     var sectionTab by remember { mutableIntStateOf(0) } // 0 = Orders, 1 = Bookings
@@ -234,6 +236,11 @@ fun OrdersAndBookingsScreen(
             }
         }
 
+        PullToRefreshBox(
+            isRefreshing = isRefreshing,
+            onRefresh = onRetry,
+            modifier = Modifier.weight(1f).fillMaxWidth()
+        ) {
         if (sectionTab == 0) {
             when (ordersState) {
                 is UiState.Loading -> ListLoadingSkeleton(3)
@@ -317,6 +324,7 @@ fun OrdersAndBookingsScreen(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -492,20 +500,13 @@ fun OrderTrackingScreen(
             }
         }
 
-        val nextInSec = if (demoMode && status.active && order.statusChangedAtMs > 0L) {
-            ((QuickiViewModel.DEMO_STEP_INTERVAL_MS - (nowMs - order.statusChangedAtMs)) / 1000L).coerceIn(0L, 20L)
-        } else null
+        val nextInSec: Long? = null
 
         val mapProgress = when (status) {
             OrderStatus.PLACED -> 0.08f
             OrderStatus.ACCEPTED -> 0.28f
             OrderStatus.PREPARING -> 0.48f
-            OrderStatus.PICKED_UP -> {
-                val frac = if (order.statusChangedAtMs > 0L) {
-                    ((nowMs - order.statusChangedAtMs).toFloat() / QuickiViewModel.DEMO_STEP_INTERVAL_MS.toFloat()).coerceIn(0f, 1f)
-                } else 0.5f
-                0.55f + frac * 0.40f
-            }
+            OrderStatus.PICKED_UP -> 0.72f
             OrderStatus.DELIVERED -> 1.0f
             OrderStatus.CANCELLED -> 0.0f
         }
@@ -1208,9 +1209,7 @@ fun BookingTrackingScreen(
             BookingStatus.IN_PROGRESS to "Service in progress",
             BookingStatus.COMPLETED to "Service completed"
         )
-        val nextInSec = if (demoMode && status.active && booking.statusChangedAtMs > 0L) {
-            ((QuickiViewModel.DEMO_STEP_INTERVAL_MS - (nowMs - booking.statusChangedAtMs)) / 1000L).coerceIn(0L, 20L)
-        } else null
+        val nextInSec: Long? = null
 
         val bookingMapProgress = when (status) {
             BookingStatus.REQUESTED -> 0.08f

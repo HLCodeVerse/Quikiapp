@@ -380,7 +380,7 @@ fun WalletScreen(
                 }
             }
 
-            if (!isApiMode && !razorpayReady) {
+            if (!razorpayReady) {
                 item {
                     Surface(
                         color = FoodTint,
@@ -390,7 +390,7 @@ fun WalletScreen(
                             .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 14.dp)
                     ) {
                         Text(
-                            text = "Testing Mode: Live Razorpay key is not set in AI Studio Secrets yet. Use Test Pay to add wallet balance instantly and test full wallet checkout.",
+                            text = "Online wallet top-ups require Razorpay capture. Configure RAZORPAY_KEY_ID on the server to enable instant wallet top-ups.",
                             style = MaterialTheme.typography.labelSmall,
                             color = accent.textPrimary,
                             modifier = Modifier.padding(12.dp)

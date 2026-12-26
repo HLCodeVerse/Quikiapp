@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Stars
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -165,7 +166,9 @@ fun HomeScreen(
     onRetry: () -> Unit,
     categories: List<CategoryItem> = emptyList(),
     onOpenBanner: ((Banner) -> Unit)? = null,
-    onAddItemWithVariant: ((Store, StoreItem, List<ItemAddOn>, Int, ItemVariant?) -> Unit)? = null
+    onAddItemWithVariant: ((Store, StoreItem, List<ItemAddOn>, Int, ItemVariant?) -> Unit)? = null,
+    serviceabilityWarning: String? = null,
+    pausedVerticals: List<String> = emptyList()
 ) {
     val accent = LocalQuickiAccent.current
     val favStores = userProfile?.favoriteStoreIds.orEmpty()
@@ -278,6 +281,63 @@ fun HomeScreen(
                 }
             }
         )
+
+        val isVerticalPaused = remember(pausedVerticals, activeVertical) {
+            pausedVerticals.any { it.equals(activeVertical.name, ignoreCase = true) }
+        }
+        val statusBannerText = when {
+            isVerticalPaused -> "${activeVertical.label} orders are temporarily paused right now. Please check back soon."
+            !serviceabilityWarning.isNullOrBlank() -> serviceabilityWarning
+            else -> null
+        }
+        if (statusBannerText != null) {
+            Surface(
+                color = if (isVerticalPaused) Color(0xFFFFF3E0) else Color(0xFFFFEBEE),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("home_service_status_banner")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.WarningAmber,
+                        contentDescription = "Service status",
+                        tint = if (isVerticalPaused) Color(0xFFB45309) else accent.danger,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = statusBannerText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (isVerticalPaused) Color(0xFF92400E) else Color(0xFF991B1B),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!isVerticalPaused) {
+                        Text(
+                            text = "Change",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = accent.primary,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable {
+                                    when {
+                                        onOpenLocationPicker != null -> onOpenLocationPicker()
+                                        onSavePickedLocation != null -> showLocationPicker = true
+                                        else -> onOpenAddresses()
+                                    }
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
 
         // Body with gated Swipe-to-Refresh
         Box(

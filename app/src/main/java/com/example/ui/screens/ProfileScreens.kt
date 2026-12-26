@@ -33,7 +33,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -178,7 +180,8 @@ fun ProfileScreen(
     onSeedDemo: () -> Unit = {},
     onDeleteAccount: () -> Unit,
     onLogout: () -> Unit,
-    ordersCount: Int = 0
+    ordersCount: Int = 0,
+    onUploadAvatar: ((base64DataUri: String, fileName: String) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     val context = LocalContext.current
@@ -770,7 +773,8 @@ fun ProfileScreen(
             onSave = { name, phone ->
                 onUpdateProfile(name, phone)
                 showEditSheet = false
-            }
+            },
+            onUploadAvatar = onUploadAvatar
         )
     }
 
@@ -863,10 +867,27 @@ private fun EditProfileSheet(
     profile: UserProfile?,
     initials: String,
     onDismiss: () -> Unit,
-    onSave: (name: String, phone: String) -> Unit
+    onSave: (name: String, phone: String) -> Unit,
+    onUploadAvatar: ((base64DataUri: String, fileName: String) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
+    val context = LocalContext.current
     val focusManager = LocalFocusManager.current
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null && onUploadAvatar != null) {
+            runCatching {
+                val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                if (bytes != null && bytes.isNotEmpty() && bytes.size <= 3_500_000) {
+                    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    val ext = if (mime.contains("png", true)) "png" else "jpg"
+                    onUploadAvatar("data:$mime;base64,$b64", "avatar_${System.currentTimeMillis()}.$ext")
+                }
+            }
+        }
+    }
     val initialName = remember(profile) { profile?.name.orEmpty().trim() }
     val initialPhone = remember(profile) { profile?.phone?.filter { it.isDigit() }?.takeLast(10).orEmpty() }
 
@@ -936,7 +957,10 @@ private fun EditProfileSheet(
                     displayName = nameInput.trim().ifBlank { "Customer" },
                     size = 52.dp
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
                         text = nameInput.trim().ifBlank { "Your name" },
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -949,6 +973,24 @@ private fun EditProfileSheet(
                         style = MaterialTheme.typography.bodySmall,
                         color = accent.textMuted
                     )
+                }
+                if (onUploadAvatar != null) {
+                    TextButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("edit_profile_photo_btn")
+                    ) {
+                        Text(
+                            text = "Photo",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = accent.primary
+                        )
+                    }
                 }
             }
 

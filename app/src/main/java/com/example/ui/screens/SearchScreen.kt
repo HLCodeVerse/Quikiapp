@@ -837,7 +837,8 @@ fun SearchScreen(
             onAddToCart = { addOns, qty ->
                 onAddItem(store, item, addOns, qty)
                 detailPair = null
-            }
+            },
+            storeOpen = store.open
         )
     }
 }
