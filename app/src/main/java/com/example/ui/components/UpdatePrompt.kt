@@ -378,6 +378,16 @@ fun UpdatePromptDialog(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                                 )
                             }
+                            if (state.detail.isNotBlank()) {
+                                Text(
+                                    text = state.detail,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
+                                    ),
+                                    color = accent.textMuted,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                             TextButton(
                                 onClick = onUninstallOldApp,
                                 modifier = Modifier

@@ -17,7 +17,8 @@ data class RemoteAppRelease(
     val title: String,
     val message: String,
     val downloadUrl: String,
-    val forceUpdate: Boolean = false
+    val forceUpdate: Boolean = false,
+    val expectedCertSha256: String = ""
 )
 
 object GitHubReleaseUpdateChecker {
@@ -28,6 +29,7 @@ object GitHubReleaseUpdateChecker {
     private val VERSION_CODE_MARKER = Regex("""<!--\s*quicki-version-code:\s*(\d+)\s*-->""")
     private val VERSION_NAME_MARKER = Regex("""<!--\s*quicki-version-name:\s*([0-9A-Za-z._-]+)\s*-->""")
     private val FORCE_UPDATE_MARKER = Regex("""<!--\s*quicki-force-update:\s*(true|false)\s*-->""", RegexOption.IGNORE_CASE)
+    private val CERT_SHA256_MARKER = Regex("""<!--\s*quicki-cert-sha256:\s*([0-9A-Fa-f:]+)\s*-->""")
     private val BUILD_SUFFIX_REGEX = Regex("""-b(\d+)$""", RegexOption.IGNORE_CASE)
 
     /**
@@ -84,6 +86,11 @@ object GitHubReleaseUpdateChecker {
             ?.groupValues
             ?.getOrNull(1)
             ?.equals("true", ignoreCase = true) == true
+        val expectedCertSha256 = CERT_SHA256_MARKER.find(rawBody)
+            ?.groupValues
+            ?.getOrNull(1)
+            ?.uppercase()
+            .orEmpty()
 
         val apkAssetUrl = pickApkAssetUrl(obj.optJSONArray("assets"))
         val downloadUrl = when {
@@ -129,7 +136,8 @@ object GitHubReleaseUpdateChecker {
             title = "Update Available",
             message = cleanedMessage,
             downloadUrl = downloadUrl,
-            forceUpdate = forceUpdate
+            forceUpdate = forceUpdate,
+            expectedCertSha256 = expectedCertSha256
         )
     }
 

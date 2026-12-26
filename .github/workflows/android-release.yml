@@ -19,10 +19,19 @@ on:
         type: boolean
         default: false
       use_release_keystore:
-        description: "Use release upload keystore instead of debug signature (for store uploads only)"
+        description: "Force release upload keystore (auto-used on push when KEYSTORE_BASE64 secrets are set)"
         required: false
         type: boolean
         default: false
+      signing_mode:
+        description: "Signing mode: auto (use release key if secrets exist, else debug), release, or debug"
+        required: false
+        type: choice
+        options:
+          - auto
+          - release
+          - debug
+        default: auto
 
 permissions:
   contents: write
@@ -158,24 +167,68 @@ jobs:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
           USE_RELEASE_KEYSTORE: ${{ github.event.inputs.use_release_keystore || 'false' }}
+          SIGNING_MODE: ${{ github.event.inputs.signing_mode || 'auto' }}
         run: |
           set -euo pipefail
-          if [[ "${USE_RELEASE_KEYSTORE}" == "true" && -n "${KEYSTORE_BASE64:-}" && -n "${STORE_PASSWORD:-}" && -n "${KEY_PASSWORD:-}" ]]; then
-            echo "Using persistent upload keystore from GitHub Secrets for signed release build."
+          HAS_RELEASE_SECRETS="false"
+          if [[ -n "${KEYSTORE_BASE64:-}" && -n "${STORE_PASSWORD:-}" && -n "${KEY_PASSWORD:-}" ]]; then
+            HAS_RELEASE_SECRETS="true"
+          fi
+
+          if [[ "${SIGNING_MODE}" == "release" && "${HAS_RELEASE_SECRETS}" != "true" ]]; then
+            echo "::error::signing_mode=release was requested, but KEYSTORE_BASE64, STORE_PASSWORD, and/or KEY_PASSWORD secrets are missing."
+            exit 1
+          fi
+
+          SHOULD_USE_RELEASE="false"
+          if [[ "${HAS_RELEASE_SECRETS}" == "true" && "${SIGNING_MODE}" != "debug" ]]; then
+            SHOULD_USE_RELEASE="true"
+          elif [[ "${USE_RELEASE_KEYSTORE}" == "true" && "${HAS_RELEASE_SECRETS}" == "true" ]]; then
+            SHOULD_USE_RELEASE="true"
+          fi
+
+          if [[ "${SHOULD_USE_RELEASE}" == "true" ]]; then
+            echo "Using persistent release upload keystore from GitHub Secrets."
             printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${GITHUB_WORKSPACE}/my-upload-key.jks"
             if [[ ! -s "${GITHUB_WORKSPACE}/my-upload-key.jks" ]]; then
               echo "::error::Decoded upload keystore is empty. Verify KEYSTORE_BASE64 secret."
               exit 1
             fi
+
+            # Support custom Android Studio key aliases without modifying protected app/build.gradle.kts signingConfigs.
+            EFFECTIVE_ALIAS="${KEY_ALIAS:-}"
+            if [[ -z "$EFFECTIVE_ALIAS" ]]; then
+              EFFECTIVE_ALIAS=$(keytool -list -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" -storepass "$STORE_PASSWORD" 2>/dev/null \
+                | grep -E "PrivateKeyEntry" | head -n1 | cut -d',' -f1 | tr -d '\r' | xargs || true)
+            fi
+            if [[ -z "$EFFECTIVE_ALIAS" ]]; then
+              echo "::error::Could not read private key alias from keystore. Verify STORE_PASSWORD and set KEY_ALIAS secret if needed."
+              exit 1
+            fi
+            if [[ "$EFFECTIVE_ALIAS" != "upload" ]]; then
+              echo "Normalizing keystore alias '${EFFECTIVE_ALIAS}' -> 'upload' in temporary CI copy."
+              keytool -changealias \
+                -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" \
+                -storepass "$STORE_PASSWORD" \
+                -alias "$EFFECTIVE_ALIAS" \
+                -keypass "$KEY_PASSWORD" \
+                -destalias "upload"
+            fi
+
             CERT_FP=$(keytool -list -v -keystore "${GITHUB_WORKSPACE}/my-upload-key.jks" -storepass "$STORE_PASSWORD" -alias upload 2>/dev/null | grep -E "SHA1:|SHA256:" | head -n2 || true)
             CERT_SHA256=$(printf '%s\n' "$CERT_FP" | grep "SHA256:" | head -n1 | sed -E 's/.*SHA256:[[:space:]]*//' || true)
+            if [[ -z "${CERT_SHA256:-}" ]]; then
+              echo "::error::Failed to verify release keystore certificate fingerprint. Check STORE_PASSWORD, KEY_PASSWORD, and KEY_ALIAS."
+              exit 1
+            fi
             echo "Release Keystore Fingerprint: $CERT_FP"
             echo "build_task=assembleRelease" >> "$GITHUB_OUTPUT"
             echo "apk_path=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
-            echo "build_variant=release (persistent upload key)" >> "$GITHUB_OUTPUT"
-            echo "cert_sha256=${CERT_SHA256:-unknown}" >> "$GITHUB_OUTPUT"
+            echo "build_variant=release (GitHub Secrets upload key)" >> "$GITHUB_OUTPUT"
+            echo "cert_sha256=${CERT_SHA256}" >> "$GITHUB_OUTPUT"
           elif [[ -n "${DEBUG_KEYSTORE_BASE64:-}" ]]; then
             echo "Using DEBUG_KEYSTORE_BASE64 secret so GitHub releases share the exact same certificate as installed debug APKs."
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "${GITHUB_WORKSPACE}/debug.keystore"
@@ -349,7 +402,9 @@ jobs:
           ls -lh dist/
           APKSIGNER_BIN=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name "apksigner" -type f 2>/dev/null | sort -V | tail -n1 || true)
           if [[ -n "$APKSIGNER_BIN" ]]; then
-            "$APKSIGNER_BIN" verify --print-certs "dist/${{ steps.version.outputs.apk_name }}" || true
+            "$APKSIGNER_BIN" verify --print-certs "dist/${{ steps.version.outputs.apk_name }}"
+          else
+            echo "::warning::apksigner not found; skipping post-build signature check."
           fi
 
       - name: Upload APK artifact
@@ -392,6 +447,7 @@ jobs:
           UPDATE_URL: https://github.com/${{ github.repository }}/releases/download/${{ steps.version.outputs.tag }}/${{ steps.version.outputs.apk_name }}
           UPDATE_MESSAGE: ${{ github.event.inputs.release_notes || 'A new version of Quicki is ready with improvements and fixes.' }}
           FORCE_UPDATE: ${{ github.event.inputs.force_update || 'false' }}
+          CERT_SHA256: ${{ steps.signing.outputs.cert_sha256 }}
         run: |
           if [[ -z "${FIREBASE_SERVICE_ACCOUNT_JSON:-}" ]]; then
             echo "FIREBASE_SERVICE_ACCOUNT_JSON not set; installed apps will still detect this release automatically via GitHub Releases API."
@@ -418,6 +474,7 @@ jobs:
             updateTitle: "Update Available",
             updateMessage: process.env.UPDATE_MESSAGE,
             updateUrl: process.env.UPDATE_URL,
+            certSha256: process.env.CERT_SHA256 || "",
             forceUpdate,
             updatedAt: FieldValue.serverTimestamp(),
           }, { merge: true }).then(() => {
