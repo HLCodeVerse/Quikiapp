@@ -37,13 +37,17 @@ import androidx.compose.material.icons.filled.DeliveryDining
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.HomeRepairService
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LocalGroceryStore
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Restaurant
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.outlined.StarOutline
@@ -101,7 +105,9 @@ import com.example.data.model.Order
 import com.example.data.model.OrderContactsDto
 import com.example.data.model.OrderInvoiceDto
 import com.example.data.model.OrderStatus
+import com.example.data.model.PaymentMethod
 import com.example.data.model.UiState
+import com.example.data.model.Vertical
 import com.example.data.model.WarrantyClaimDto
 import com.example.ui.components.BillSummary
 import com.example.ui.components.EmptyStateView
@@ -141,96 +147,183 @@ fun OrdersAndBookingsScreen(
     var sectionTab by remember { mutableIntStateOf(0) } // 0 = Orders, 1 = Bookings
     var activeFilter by remember { mutableIntStateOf(0) } // 0 = Active, 1 = Past
 
-    Column(modifier = Modifier.fillMaxSize().background(accent.surfaceSoft)) {
-        TopBar(
-            title = "My Orders",
-            showBottomDivider = false
-        )
+    val allOrders = (ordersState as? UiState.Success)?.data.orEmpty()
+    val allBookings = (bookingsState as? UiState.Success)?.data.orEmpty()
+    val activeOrdersCount = remember(allOrders) {
+        allOrders.count { safeEnum(it.status, OrderStatus.PLACED).active }
+    }
+    val pastOrdersCount = remember(allOrders, activeOrdersCount) {
+        (allOrders.size - activeOrdersCount).coerceAtLeast(0)
+    }
+    val activeBookingsCount = remember(allBookings) {
+        allBookings.count { safeEnum(it.status, BookingStatus.REQUESTED).active }
+    }
+    val pastBookingsCount = remember(allBookings, activeBookingsCount) {
+        (allBookings.size - activeBookingsCount).coerceAtLeast(0)
+    }
+    val filteredOrders = remember(allOrders, activeFilter) {
+        allOrders.filter { order ->
+            val st = safeEnum(order.status, OrderStatus.PLACED)
+            if (activeFilter == 0) st.active else !st.active
+        }
+    }
+    val filteredBookings = remember(allBookings, activeFilter) {
+        allBookings.filter { booking ->
+            val st = safeEnum(booking.status, BookingStatus.REQUESTED)
+            if (activeFilter == 0) st.active else !st.active
+        }
+    }
+    val totalActive = activeOrdersCount + activeBookingsCount
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFFF5F6F8))
+    ) {
+        // Sleek compact white header + segmented pill switch
         Surface(
-            color = accent.primary,
-            shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
+            color = Color.White,
+            shadowElevation = 1.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(accent.primaryGradient)
-                    .padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                    .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "Your Quicki journey",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = Color.White
-                )
-                Text(
-                    text = "Track deliveries, revisit favourites, and manage home services in one place.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.84f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        SecondaryTabRow(
-            selectedTabIndex = sectionTab,
-            containerColor = accent.surfaceSoft,
-            contentColor = accent.primary,
-            divider = { androidx.compose.material3.HorizontalDivider(color = accent.divider) },
-            indicator = {
-                TabRowDefaults.SecondaryIndicator(
-                    modifier = Modifier.tabIndicatorOffset(sectionTab, matchContentSize = false),
-                    color = accent.primary
-                )
-            }
-        ) {
-            Tab(
-                selected = sectionTab == 0,
-                onClick = { sectionTab = 0 },
-                text = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text(
-                        "Orders",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = if (sectionTab == 0) FontWeight.Bold else FontWeight.Medium
-                        )
+                        text = "Orders & Bookings",
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 22.sp
+                        ),
+                        color = accent.textPrimary
                     )
+                    if (totalActive > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = accent.primary.copy(alpha = 0.12f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(accent.primary)
+                                )
+                                Text(
+                                    text = "$totalActive live",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = accent.primary
+                                )
+                            }
+                        }
+                    }
                 }
-            )
-            Tab(
-                selected = sectionTab == 1,
-                onClick = { sectionTab = 1 },
-                text = {
-                    Text(
-                        "Bookings",
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = if (sectionTab == 1) FontWeight.Bold else FontWeight.Medium
-                        )
-                    )
+
+                // Segmented pill switcher: Food & Grocery | Services
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFF1F3F6),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(
+                            "Food & Grocery" to activeOrdersCount,
+                            "Services" to activeBookingsCount
+                        ).forEachIndexed { idx, (label, liveCount) ->
+                            val selected = sectionTab == idx
+                            Surface(
+                                onClick = { sectionTab = idx },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) Color.White else Color.Transparent,
+                                shadowElevation = if (selected) 2.dp else 0.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("orders_section_tab_$idx")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (selected) accent.textPrimary else accent.textMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (liveCount > 0) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = if (idx == 1) ServicesPrimary else accent.primary
+                                        ) {
+                                            Text(
+                                                text = liveCount.toString(),
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 10.sp
+                                                ),
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-            )
+            }
         }
 
+        // Compact Active / Past filter pills with counts
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            listOf("Active", "Past").forEachIndexed { idx, label ->
+            val activeCount = if (sectionTab == 0) activeOrdersCount else activeBookingsCount
+            val pastCount = if (sectionTab == 0) pastOrdersCount else pastBookingsCount
+            val tabAccent = if (sectionTab == 1) ServicesPrimary else accent.primary
+            listOf("Active" to activeCount, "Past" to pastCount).forEachIndexed { idx, (label, count) ->
                 val sel = activeFilter == idx
                 Surface(
                     onClick = { activeFilter = idx },
                     shape = RoundedCornerShape(QuickiRadius.pill),
-                    color = if (sel) accent.primary else accent.surfaceSoft,
+                    color = if (sel) tabAccent else Color.White,
+                    border = BorderStroke(1.dp, if (sel) tabAccent else Color(0xFFE5E7EB)),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("orders_filter_${label.lowercase()}")
                 ) {
                     Text(
-                        text = label,
+                        text = "$label ($count)",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = if (sel) Color.White else accent.textPrimary,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 9.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -239,37 +332,32 @@ fun OrdersAndBookingsScreen(
         PullToRefreshBox(
             isRefreshing = isRefreshing,
             onRefresh = onRetry,
-            modifier = Modifier.weight(1f).fillMaxWidth()
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
         ) {
-        if (sectionTab == 0) {
-            when (ordersState) {
-                is UiState.Loading -> ListLoadingSkeleton(3)
-                is UiState.Error -> ErrorStateView(ordersState.message, onRetry)
-                is UiState.Success -> {
-                    val list = ordersState.data.filter { order ->
-                        val st = safeEnum(order.status, OrderStatus.PLACED)
-                        if (activeFilter == 0) st.active else !st.active
-                    }
-                    if (list.isEmpty()) {
-                        EmptyStateView(
-                            icon = Icons.AutoMirrored.Filled.ReceiptLong,
-                            title = if (activeFilter == 0) "No active orders" else "No past orders yet",
-                            subtitle = "Your food and grocery orders will appear here with live tracking."
-                        )
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 100.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(list, key = { it.id }) { order ->
-                                val st = safeEnum(order.status, OrderStatus.PLACED)
-                                Surface(
-                                    color = Color.White,
-                                    shape = RoundedCornerShape(20.dp),
-                                    border = BorderStroke(1.dp, accent.divider),
-                                    shadowElevation = 1.dp,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
+            if (sectionTab == 0) {
+                when (ordersState) {
+                    is UiState.Loading -> ListLoadingSkeleton(3)
+                    is UiState.Error -> ErrorStateView(ordersState.message, onRetry)
+                    is UiState.Success -> {
+                        if (filteredOrders.isEmpty()) {
+                            EmptyStateView(
+                                icon = Icons.AutoMirrored.Filled.ReceiptLong,
+                                title = if (activeFilter == 0) "No active orders" else "No past orders yet",
+                                subtitle = "Your live and completed food & grocery orders will appear here."
+                            )
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 104.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(
+                                    items = filteredOrders,
+                                    key = { it.id },
+                                    contentType = { "order_card" }
+                                ) { order ->
+                                    val st = safeEnum(order.status, OrderStatus.PLACED)
                                     OrderListCard(
                                         order = order,
                                         status = st,
@@ -282,36 +370,28 @@ fun OrdersAndBookingsScreen(
                         }
                     }
                 }
-            }
-        } else {
-            when (bookingsState) {
-                is UiState.Loading -> ListLoadingSkeleton(3)
-                is UiState.Error -> ErrorStateView(bookingsState.message, onRetry)
-                is UiState.Success -> {
-                    val list = bookingsState.data.filter { booking ->
-                        val st = safeEnum(booking.status, BookingStatus.REQUESTED)
-                        if (activeFilter == 0) st.active else !st.active
-                    }
-                    if (list.isEmpty()) {
-                        EmptyStateView(
-                            icon = Icons.Filled.HomeRepairService,
-                            title = if (activeFilter == 0) "No active bookings" else "No past bookings yet",
-                            subtitle = "Book a verified home pro and track arrival right here."
-                        )
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 100.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            items(list, key = { it.id }) { booking ->
-                                val st = safeEnum(booking.status, BookingStatus.REQUESTED)
-                                Surface(
-                                    color = Color.White,
-                                    shape = RoundedCornerShape(20.dp),
-                                    border = BorderStroke(1.dp, accent.divider),
-                                    shadowElevation = 1.dp,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
+            } else {
+                when (bookingsState) {
+                    is UiState.Loading -> ListLoadingSkeleton(3)
+                    is UiState.Error -> ErrorStateView(bookingsState.message, onRetry)
+                    is UiState.Success -> {
+                        if (filteredBookings.isEmpty()) {
+                            EmptyStateView(
+                                icon = Icons.Filled.HomeRepairService,
+                                title = if (activeFilter == 0) "No active bookings" else "No past bookings yet",
+                                subtitle = "Book a verified home pro and track arrival right here."
+                            )
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 104.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                items(
+                                    items = filteredBookings,
+                                    key = { it.id },
+                                    contentType = { "booking_card" }
+                                ) { booking ->
+                                    val st = safeEnum(booking.status, BookingStatus.REQUESTED)
                                     BookingListCard(
                                         booking = booking,
                                         status = st,
@@ -325,7 +405,6 @@ fun OrdersAndBookingsScreen(
                 }
             }
         }
-        }
     }
 }
 
@@ -338,60 +417,229 @@ private fun OrderListCard(
     onRate: () -> Unit
 ) {
     val accent = LocalQuickiAccent.current
+    val isGrocery = order.vertical.equals(Vertical.GROCERY.name, ignoreCase = true)
+    val verticalColor = if (isGrocery) GroceryPrimary else accent.primary
     val statusColor = when (status) {
         OrderStatus.DELIVERED -> accent.success
         OrderStatus.CANCELLED -> accent.danger
-        else -> accent.primary
+        else -> verticalColor
     }
-    Column(
+    val orderNumber = order.orderNo?.takeIf { it.isNotBlank() }
+        ?: order.id.takeIf { it.isNotBlank() }?.take(8)?.uppercase()
+    val validOtp = order.deliveryOtp.trim().takeIf { it.isNotBlank() && it != "0000" }
+    val paymentMethodLabel = safeEnum(order.paymentMethod, PaymentMethod.CASH_ON_DELIVERY).label
+    val totalItemCount = remember(order.items) { order.items.sumOf { it.quantity.toInt() } }
+
+    Surface(
+        onClick = onClick,
+        color = Color.White,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, if (status.active) statusColor.copy(alpha = 0.25f) else Color(0xFFE7E9EE)),
+        shadowElevation = if (status.active) 2.dp else 0.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .testTag("order_card_${order.id}")
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(order.storeName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = accent.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(formatTimestampShort(order.createdAt), style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
-            }
-            Spacer(Modifier.width(8.dp))
-            Surface(color = statusColor.copy(alpha = 0.12f), shape = RoundedCornerShape(50)) {
-                Text(status.label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = statusColor, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), maxLines = 1)
-            }
-        }
-        Surface(color = accent.surfaceSoft, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = order.items.joinToString(" · ") { "${it.quantity}× ${it.name}" },
-                style = MaterialTheme.typography.bodySmall,
-                color = accent.textMuted,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-            )
-        }
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Column {
-                Text("Total", style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
-                Text(formatRupees(order.total), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = accent.textPrimary)
-            }
-            if (status.active) {
-                Button(onClick = onClick, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = accent.primary), contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp)) {
-                    Text("Track order", fontWeight = FontWeight.Bold)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Header row: Vertical icon + Store name + Status pill
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = verticalColor.copy(alpha = 0.11f),
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isGrocery) Icons.Filled.LocalGroceryStore else Icons.Filled.Restaurant,
+                            contentDescription = if (isGrocery) "Grocery order" else "Food order",
+                            tint = verticalColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
-            } else {
-                Button(onClick = onReorder, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = accent.primary), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)) {
-                    Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = order.storeName.ifBlank { "Order" },
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = accent.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val metaText = buildList {
+                        if (!orderNumber.isNullOrBlank()) add("#$orderNumber")
+                        val ts = formatTimestampShort(order.createdAt)
+                        if (ts.isNotBlank()) add(ts)
+                    }.joinToString(" • ")
+                    Text(
+                        text = metaText.ifBlank { if (isGrocery) "Grocery" else "Food" },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    color = statusColor.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(statusColor)
+                        )
+                        Text(
+                            text = status.label,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = statusColor,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Items preview strip
+            if (order.items.isNotEmpty()) {
+                Surface(
+                    color = Color(0xFFF6F7F9),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = order.items.joinToString(", ") { "${it.quantity}× ${it.name}" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = accent.textPrimary.copy(alpha = 0.85f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            // Chips row: payment method + active OTP / ETA
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFF1F3F6)
+                ) {
+                    Text(
+                        text = paymentMethodLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = accent.textMuted,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        maxLines = 1
+                    )
+                }
+                if (status.active && validOtp != null) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = accent.primary.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            text = "OTP $validOtp",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = accent.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            maxLines = 1
+                        )
+                    }
+                }
+                if (status.active && order.etaMinutes > 0L) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = accent.success.copy(alpha = 0.10f)
+                    ) {
+                        Text(
+                            text = "~${order.etaMinutes} min",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = accent.success,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = Color(0xFFECEFF3))
+
+            // Footer: Total + primary action
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = if (totalItemCount > 0) "$totalItemCount item${if (totalItemCount == 1) "" else "s"}" else "Total",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent.textMuted
+                    )
+                    Text(
+                        text = formatRupees(order.total),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = accent.textPrimary
+                    )
+                }
+                if (status.active) {
+                    Button(
+                        onClick = onClick,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = verticalColor),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text("Track Live", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(
+                        onClick = onReorder,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = verticalColor),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Reorder", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            if (status == OrderStatus.DELIVERED && !order.reviewed) {
+                OutlinedButton(
+                    onClick = onRate,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize(),
+                    contentPadding = PaddingValues(vertical = 8.dp)
+                ) {
+                    Icon(Icons.Filled.Star, contentDescription = null, tint = OfferGold, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Reorder", fontWeight = FontWeight.Bold)
+                    Text("Rate this order", fontWeight = FontWeight.Bold, color = accent.textPrimary)
                 }
-            }
-        }
-        if (status == OrderStatus.DELIVERED && !order.reviewed) {
-            OutlinedButton(onClick = onRate, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, accent.divider), modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 9.dp)) {
-                Icon(Icons.Filled.Star, contentDescription = null, tint = OfferGold, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Rate this order", fontWeight = FontWeight.Bold, color = accent.textPrimary)
             }
         }
     }
@@ -410,40 +658,146 @@ private fun BookingListCard(
         BookingStatus.CANCELLED -> accent.danger
         else -> ServicesPrimary
     }
-    Column(
+    val validOtp = booking.otp.trim().takeIf { it.isNotBlank() && it != "0000" }
+    Surface(
+        onClick = onClick,
+        color = Color.White,
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, if (status.active) ServicesPrimary.copy(alpha = 0.25f) else Color(0xFFE7E9EE)),
+        shadowElevation = if (status.active) 2.dp else 0.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .testTag("booking_card_${booking.id}")
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(booking.providerName, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = accent.textPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("${booking.serviceTypeLabel} · ${booking.dateLabel}", style = MaterialTheme.typography.bodySmall, color = accent.textMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(booking.slot, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = ServicesPrimary)
-            }
-            Spacer(Modifier.width(8.dp))
-            Surface(color = statusColor.copy(alpha = 0.12f), shape = RoundedCornerShape(50)) {
-                Text(status.label, style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = statusColor, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), maxLines = 1)
-            }
-        }
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Column {
-                Text("Booking total", style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
-                Text(formatRupees(booking.total), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = accent.textPrimary)
-            }
-            if (status.active) {
-                Button(onClick = onClick, shape = RoundedCornerShape(14.dp), colors = ButtonDefaults.buttonColors(containerColor = ServicesPrimary), contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp)) {
-                    Text("Track pro", fontWeight = FontWeight.Bold)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = ServicesPrimary.copy(alpha = 0.11f),
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.HomeRepairService,
+                            contentDescription = "Service booking",
+                            tint = ServicesPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = booking.providerName.ifBlank { "Home Service" },
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = accent.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "${booking.serviceTypeLabel} · ${booking.dateLabel}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = accent.textMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    color = statusColor.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(
+                        text = status.label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                        color = statusColor,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                        maxLines = 1
+                    )
                 }
             }
-        }
-        if (status == BookingStatus.COMPLETED && !booking.reviewed) {
-            OutlinedButton(onClick = onRate, shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, accent.divider), modifier = Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 9.dp)) {
-                Icon(Icons.Filled.Star, contentDescription = null, tint = OfferGold, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Rate this service", fontWeight = FontWeight.Bold, color = accent.textPrimary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (booking.slot.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = ServicesPrimary.copy(alpha = 0.10f)
+                    ) {
+                        Text(
+                            text = booking.slot,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = ServicesPrimary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                if (status.active && validOtp != null) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = accent.tint
+                    ) {
+                        Text(
+                            text = "OTP $validOtp",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFeatureSettings = "tnum"
+                            ),
+                            color = accent.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = Color(0xFFECEFF3))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text("Booking total", style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
+                    Text(
+                        text = formatRupees(booking.total),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = accent.textPrimary
+                    )
+                }
+                if (status.active) {
+                    Button(
+                        onClick = onClick,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = ServicesPrimary),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                        modifier = Modifier.minimumInteractiveComponentSize()
+                    ) {
+                        Text("Track Pro", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+            if (status == BookingStatus.COMPLETED && !booking.reviewed) {
+                OutlinedButton(
+                    onClick = onRate,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize(),
+                    contentPadding = PaddingValues(vertical = 8.dp)
+                ) {
+                    Icon(Icons.Filled.Star, contentDescription = null, tint = OfferGold, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Rate this service", fontWeight = FontWeight.Bold, color = accent.textPrimary)
+                }
             }
         }
     }
@@ -473,10 +827,15 @@ fun OrderTrackingScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(Color(0xFFF6F7F9))
     ) {
+        val headerTitle = remember(order?.orderNo, order?.id) {
+            val shortRef = order?.orderNo?.takeIf { it.isNotBlank() }
+                ?: order?.id?.takeIf { it.isNotBlank() }?.take(8)?.uppercase()
+            if (shortRef != null) "Track #$shortRef" else "Track Order"
+        }
         TopBar(
-            title = "Track Order",
+            title = headerTitle,
             onBack = onBack,
             showBottomDivider = true
         )
@@ -485,6 +844,7 @@ fun OrderTrackingScreen(
             return@Column
         }
         val status = safeEnum(order.status, OrderStatus.PLACED)
+        val isGrocery = order.vertical.equals(Vertical.GROCERY.name, ignoreCase = true)
         val context = LocalContext.current
         var notifGranted by remember { mutableStateOf(QuickiNotificationHelper.hasNotificationPermission(context)) }
         val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -500,8 +860,6 @@ fun OrderTrackingScreen(
             }
         }
 
-        val nextInSec: Long? = null
-
         val mapProgress = when (status) {
             OrderStatus.PLACED -> 0.08f
             OrderStatus.ACCEPTED -> 0.28f
@@ -510,13 +868,19 @@ fun OrderTrackingScreen(
             OrderStatus.DELIVERED -> 1.0f
             OrderStatus.CANCELLED -> 0.0f
         }
+        val hasRealEta = order.etaMinutes > 0L
         val etaBadgeText = when (status) {
             OrderStatus.DELIVERED -> "Delivered at doorstep"
             OrderStatus.CANCELLED -> "Order Cancelled"
-            OrderStatus.PICKED_UP -> "On the way • ${order.etaMinutes} min"
-            else -> "${status.label} • ${order.etaMinutes} min"
+            OrderStatus.PICKED_UP -> if (hasRealEta) "On the way • ${order.etaMinutes} min" else "On the way"
+            else -> if (hasRealEta) "${status.label} • ${order.etaMinutes} min" else status.label
         }
-        val stepperLabels = listOf("Placed", "Preparing", "Out for\nDelivery", "Delivered")
+        val stepperLabels = listOf(
+            "Placed",
+            if (isGrocery) "Packing" else "Preparing",
+            "Out for\nDelivery",
+            "Delivered"
+        )
         val stepperActiveIdx = when (status) {
             OrderStatus.PLACED, OrderStatus.ACCEPTED -> 0
             OrderStatus.PREPARING -> 1
@@ -524,30 +888,34 @@ fun OrderTrackingScreen(
             OrderStatus.DELIVERED -> 3
             OrderStatus.CANCELLED -> -1
         }
+        val realRiderName = order.riderName?.trim()?.takeIf { it.isNotBlank() }
         val riderStatusText = when (status) {
-            OrderStatus.PLACED -> "Assigning delivery partner"
-            OrderStatus.ACCEPTED -> "Headed to ${order.storeName}"
-            OrderStatus.PREPARING -> "Waiting at kitchen"
-            OrderStatus.PICKED_UP -> "On the way"
+            OrderStatus.PLACED -> if (realRiderName != null) "Partner assigned" else "Waiting for store confirmation"
+            OrderStatus.ACCEPTED -> if (realRiderName != null) "Headed to ${order.storeName}" else "Assigning delivery partner"
+            OrderStatus.PREPARING -> if (realRiderName != null) "Waiting at store" else "Preparing your order"
+            OrderStatus.PICKED_UP -> "On the way to your doorstep"
             OrderStatus.DELIVERED -> "Delivered successfully"
-            OrderStatus.CANCELLED -> "Cancelled"
+            OrderStatus.CANCELLED -> "Order cancelled"
         }
+        val paymentMethodLabel = safeEnum(order.paymentMethod, PaymentMethod.CASH_ON_DELIVERY).label
+        val paymentPaid = order.paymentStatus.equals("PAID", ignoreCase = true) ||
+            order.paymentStatus.equals("CAPTURED", ignoreCase = true) ||
+            order.paymentStatus.equals("SUCCESS", ignoreCase = true)
 
         LazyColumn(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = QuickiSpacing.screenHorizontal, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Live open-source map with active route, pins, and moving rider
+            // 1. Large full-bleed Hero Live Map (410.dp tall, auto-zooms to Store ↔ Delivery Address and live Rider)
             item(key = "track_map") {
-                val resolvedRiderName = order.riderName?.takeIf { it.isNotBlank() } ?: "Quiki Delivery Partner"
                 LiveTrackingMapCard(
                     seedKey = "${order.storeId}_${order.id}",
-                    originLabel = order.storeName,
-                    destinationLabel = order.addressText.substringBefore(",").ifBlank { "Home" },
-                    riderTitle = if (status == OrderStatus.PICKED_UP) resolvedRiderName else order.storeName,
+                    originLabel = order.storeName.ifBlank { "Store" },
+                    destinationLabel = order.addressText.substringBefore(",").ifBlank { "Delivery address" },
+                    riderTitle = realRiderName ?: "Delivery partner",
                     progress = mapProgress,
                     etaLabel = etaBadgeText,
                     isCompleted = status == OrderStatus.DELIVERED,
@@ -559,111 +927,27 @@ fun OrderTrackingScreen(
                     destLat = order.dropLat,
                     destLng = order.dropLng,
                     liveRiderLat = order.riderLat,
-                    liveRiderLng = order.riderLng
+                    liveRiderLng = order.riderLng,
+                    mapHeight = 410.dp,
+                    cornerRadius = 0.dp,
+                    showFooterBar = false,
+                    originTag = "STORE",
+                    destinationTag = "HOME"
                 )
             }
 
-            // 2. Rider Card with avatar, online status dot, and Call button
-            item(key = "track_rider_card") {
-                val resolvedRiderName = order.riderName?.takeIf { it.isNotBlank() } ?: "Quiki Delivery Partner"
-                val riderPhone = order.riderPhone?.trim().orEmpty()
+            // 2. Hero Status, ETA, Store -> Address Route & Horizontal Stepper Card
+            item(key = "track_eta_and_stepper") {
                 Surface(
-                    shape = RoundedCornerShape(QuickiRadius.card),
-                    color = Color.White,
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (status == OrderStatus.CANCELLED) Color(0xFFFEF2F2) else Color.White,
+                    border = BorderStroke(
+                        1.dp,
+                        if (status == OrderStatus.CANCELLED) accent.danger.copy(alpha = 0.28f) else Color(0xFFE7E9EE)
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .shadow(
-                            elevation = 8.dp,
-                            shape = RoundedCornerShape(QuickiRadius.card),
-                            ambientColor = accent.shadowColor,
-                            spotColor = accent.shadowColor
-                        )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = accent.tint,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.Person,
-                                    contentDescription = "Delivery partner",
-                                    tint = accent.primary,
-                                    modifier = Modifier.size(26.dp)
-                                )
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = resolvedRiderName,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = accent.textPrimary
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(if (status == OrderStatus.CANCELLED) accent.danger else accent.success)
-                                )
-                                Text(
-                                    text = riderStatusText,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                    color = if (status == OrderStatus.CANCELLED) accent.danger else accent.success
-                                )
-                            }
-                        }
-                        if (riderPhone.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        runCatching {
-                                            val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$riderPhone"))
-                                            context.startActivity(dial)
-                                        }
-                                    }
-                                    .testTag("track_call_rider"),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = accent.surfaceSoft,
-                                    modifier = Modifier.size(42.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Call,
-                                            contentDescription = "Call rider",
-                                            tint = accent.textPrimary,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. "Arriving in X min" hero strip + Delivery OTP
-            item(key = "track_eta_and_otp") {
-                Surface(
-                    shape = RoundedCornerShape(QuickiRadius.card),
-                    color = if (status == OrderStatus.CANCELLED) accent.danger.copy(alpha = 0.08f) else accent.tint,
-                    modifier = Modifier.fillMaxWidth()
+                        .padding(horizontal = QuickiSpacing.screenHorizontal)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -679,41 +963,105 @@ fun OrderTrackingScreen(
                                     text = when (status) {
                                         OrderStatus.DELIVERED -> "Order Delivered"
                                         OrderStatus.CANCELLED -> "Order Cancelled"
-                                        else -> "Arriving in"
+                                        OrderStatus.PICKED_UP -> if (hasRealEta) "Arriving in ${order.etaMinutes} min" else "Rider is on the way"
+                                        else -> if (hasRealEta) "Estimated arrival" else "Live Order Status"
                                     },
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                     color = if (status == OrderStatus.CANCELLED) accent.danger else accent.textMuted
                                 )
                                 Text(
                                     text = when (status) {
-                                        OrderStatus.DELIVERED -> "Enjoy your meal!"
-                                        OrderStatus.CANCELLED -> "Stock restored"
-                                        else -> "${order.etaMinutes} min"
+                                        OrderStatus.DELIVERED -> if (isGrocery) "Delivered safely!" else "Enjoy your meal!"
+                                        OrderStatus.CANCELLED -> "Order cancelled"
+                                        else -> if (hasRealEta) "${order.etaMinutes} min" else status.label
                                     },
-                                    style = MaterialTheme.typography.headlineMedium.copy(
+                                    style = MaterialTheme.typography.headlineSmall.copy(
                                         fontWeight = FontWeight.ExtraBold,
-                                        fontSize = 26.sp
+                                        fontSize = 24.sp
                                     ),
                                     color = if (status == OrderStatus.CANCELLED) accent.danger else accent.textPrimary
                                 )
                             }
                             Surface(
-                                shape = CircleShape,
-                                color = Color.White,
-                                modifier = Modifier.size(52.dp)
+                                shape = RoundedCornerShape(50),
+                                color = if (paymentPaid) accent.success.copy(alpha = 0.12f) else Color(0xFFFFF4E5)
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = if (status == OrderStatus.CANCELLED) Icons.Filled.Cancel else Icons.Filled.DeliveryDining,
-                                        contentDescription = null,
-                                        tint = if (status == OrderStatus.CANCELLED) accent.danger else accent.primary,
-                                        modifier = Modifier.size(28.dp)
-                                    )
+                                Text(
+                                    text = if (paymentPaid) "PAID • $paymentMethodLabel" else "${order.paymentStatus.ifBlank { "PENDING" }} • $paymentMethodLabel",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (paymentPaid) accent.success else Color(0xFFB45309),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        // Store -> Delivery Address route strip
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFF8FAFC),
+                            border = BorderStroke(1.dp, Color(0xFFE8ECF2)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = accent.primary.copy(alpha = 0.14f),
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Filled.Storefront, contentDescription = null, tint = accent.primary, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("PICKUP STORE", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold), color = accent.textMuted)
+                                        Text(
+                                            text = order.storeName.ifBlank { "Quiki Store" },
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = accent.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                HorizontalDivider(color = Color(0xFFE8ECF2), modifier = Modifier.padding(start = 34.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(0xFF181A1F).copy(alpha = 0.10f),
+                                        modifier = Modifier.size(26.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Filled.LocationOn, contentDescription = null, tint = Color(0xFF181A1F), modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("DELIVERY ADDRESS", style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, fontWeight = FontWeight.Bold), color = accent.textMuted)
+                                        Text(
+                                            text = order.addressText.ifBlank { "Delivery address" },
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                            color = accent.textPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        if (status.active && (order.distanceKm != null || order.speedKmh != null)) {
+                        if (status.active && (order.distanceKm != null || order.speedKmh != null || hasRealEta)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -721,7 +1069,7 @@ fun OrderTrackingScreen(
                                 order.distanceKm?.takeIf { it.isFinite() && it >= 0.0 }?.let { dist ->
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = Color.White.copy(alpha = 0.92f),
+                                        color = Color(0xFFF6F7F9),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Row(
@@ -744,7 +1092,7 @@ fun OrderTrackingScreen(
                                 order.speedKmh?.takeIf { it.isFinite() && it >= 0.0 }?.let { spd ->
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = Color.White.copy(alpha = 0.92f),
+                                        color = Color(0xFFF6F7F9),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Row(
@@ -754,7 +1102,7 @@ fun OrderTrackingScreen(
                                         ) {
                                             Icon(Icons.Filled.Speed, contentDescription = null, tint = accent.success, modifier = Modifier.size(15.dp))
                                             Column {
-                                                Text("Rider Speed", style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
+                                                Text("Speed", style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
                                                 Text(
                                                     text = String.format(java.util.Locale.US, "%.0f km/h", spd),
                                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
@@ -764,23 +1112,139 @@ fun OrderTrackingScreen(
                                         }
                                     }
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = Color.White.copy(alpha = 0.92f),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                if (hasRealEta) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = Color(0xFFF6F7F9),
+                                        modifier = Modifier.weight(1f)
                                     ) {
-                                        Icon(Icons.Filled.Schedule, contentDescription = null, tint = accent.primary, modifier = Modifier.size(15.dp))
-                                        Column {
-                                            Text("Live ETA", style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
-                                            Text(
-                                                text = "${order.etaMinutes} min",
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                color = accent.textPrimary
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Filled.Schedule, contentDescription = null, tint = accent.primary, modifier = Modifier.size(15.dp))
+                                            Column {
+                                                Text("ETA", style = MaterialTheme.typography.labelSmall, color = accent.textMuted)
+                                                Text(
+                                                    text = "${order.etaMinutes} min",
+                                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                    color = accent.textPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (status != OrderStatus.CANCELLED) {
+                            StatusStepper(
+                                steps = stepperLabels,
+                                activeIndex = stepperActiveIdx,
+                                modifier = Modifier.padding(top = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Delivery Partner + Delivery Handover OTP Card
+            item(key = "track_rider_and_otp_card") {
+                val riderPhone = order.riderPhone?.trim().orEmpty()
+                val hasValidOtp = order.deliveryOtp.isNotBlank() && order.deliveryOtp != "0000"
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, Color(0xFFE7E9EE)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = QuickiSpacing.screenHorizontal)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (realRiderName != null) accent.tint else Color(0xFFF1F3F6),
+                                modifier = Modifier.size(46.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (realRiderName != null) Icons.Filled.Person else Icons.Filled.DeliveryDining,
+                                        contentDescription = "Delivery partner",
+                                        tint = if (realRiderName != null) accent.primary else accent.textMuted,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = realRiderName ?: when (status) {
+                                        OrderStatus.DELIVERED -> "Delivery completed"
+                                        OrderStatus.CANCELLED -> "No partner needed"
+                                        else -> "Assigning delivery partner"
+                                    },
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.textPrimary
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    status == OrderStatus.CANCELLED -> accent.danger
+                                                    realRiderName != null || status == OrderStatus.DELIVERED -> accent.success
+                                                    else -> Color(0xFFF59E0B)
+                                                }
+                                            )
+                                    )
+                                    Text(
+                                        text = riderStatusText,
+                                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                        color = if (status == OrderStatus.CANCELLED) accent.danger else accent.textMuted
+                                    )
+                                }
+                            }
+                            if (riderPhone.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            runCatching {
+                                                val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$riderPhone"))
+                                                context.startActivity(dial)
+                                            }
+                                        }
+                                        .testTag("track_call_rider"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = accent.tint,
+                                        modifier = Modifier.size(42.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Call,
+                                                contentDescription = "Call rider",
+                                                tint = accent.primary,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
                                     }
@@ -789,20 +1253,21 @@ fun OrderTrackingScreen(
                         }
 
                         if (status.active) {
-                            val hasValidOtp = order.deliveryOtp.isNotBlank() && order.deliveryOtp != "0000"
                             Surface(
-                                shape = RoundedCornerShape(QuickiRadius.input),
-                                color = Color.White,
+                                shape = RoundedCornerShape(12.dp),
+                                color = accent.tint.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.22f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
                                     ) {
                                         Icon(Icons.Filled.Key, contentDescription = null, tint = accent.primary, modifier = Modifier.size(18.dp))
                                         Column {
@@ -816,7 +1281,8 @@ fun OrderTrackingScreen(
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
-                                        color = accent.tint
+                                        color = Color.White,
+                                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.28f))
                                     ) {
                                         Text(
                                             text = if (hasValidOtp) order.deliveryOtp.toCharArray().joinToString(" ") else "— — — —",
@@ -838,31 +1304,15 @@ fun OrderTrackingScreen(
                 }
             }
 
-            // 4. Horizontal StatusStepper matching IMAGE 2
-            if (status != OrderStatus.CANCELLED) {
-                item(key = "track_stepper") {
-                    Surface(
-                        color = Color.White,
-                        shape = RoundedCornerShape(QuickiRadius.card),
-                        border = BorderStroke(1.dp, accent.divider),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        StatusStepper(
-                            steps = stepperLabels,
-                            activeIndex = stepperActiveIdx,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 16.dp)
-                        )
-                    }
-                }
-            }
-
             // Notification permission quick prompt on Android 13+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted && status.active) {
                 item(key = "track_notif_prompt") {
                     Surface(
                         shape = RoundedCornerShape(QuickiRadius.input),
                         color = accent.surfaceSoft,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = QuickiSpacing.screenHorizontal)
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
@@ -905,7 +1355,9 @@ fun OrderTrackingScreen(
                         colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1)),
                         border = BorderStroke(1.dp, OfferGold.copy(alpha = 0.5f)),
                         elevation = CardDefaults.cardElevation(0.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = QuickiSpacing.screenHorizontal)
                     ) {
                         Column(
                             modifier = Modifier.padding(14.dp),
@@ -947,9 +1399,12 @@ fun OrderTrackingScreen(
             // 5. Items & Bill summary
             item(key = "track_bill") {
                 Surface(
-                    shape = RoundedCornerShape(QuickiRadius.card),
-                    color = accent.surfaceSoft,
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, Color(0xFFE7E9EE)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = QuickiSpacing.screenHorizontal)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),
@@ -992,7 +1447,9 @@ fun OrderTrackingScreen(
             if (onLoadInvoice != null || onLoadContacts != null || onRequestRefund != null) {
                 item(key = "track_utilities") {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = QuickiSpacing.screenHorizontal),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (onLoadInvoice != null) {
@@ -1023,7 +1480,12 @@ fun OrderTrackingScreen(
 
             // 6. Contextual Action Buttons
             item(key = "track_actions") {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = QuickiSpacing.screenHorizontal),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     if (status == OrderStatus.PLACED) {
                         SecondaryButton(
                             text = "Cancel Order",

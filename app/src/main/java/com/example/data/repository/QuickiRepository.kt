@@ -237,6 +237,7 @@ class QuickiRepository(
     suspend fun cancelOrderTransaction(order: Order): Result<Unit> = apiStore.cancelOrder(order)
     suspend fun getOrderInvoice(orderId: String): Result<OrderInvoiceDto> = apiStore.getOrderInvoice(orderId)
     suspend fun getOrderContacts(orderId: String): Result<OrderContactsDto> = apiStore.getOrderContacts(orderId)
+    suspend fun refreshOrderDetail(orderId: String): Result<Order?> = apiStore.refreshOrderDetail(orderId)
     suspend fun reorderOrder(orderId: String): Result<String?> = apiStore.reorderOrder(orderId)
 
     suspend fun respondOrderSubstitution(orderId: String, orderItemId: String, accept: Boolean): Result<Unit> =

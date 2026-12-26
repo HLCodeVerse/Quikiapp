@@ -58,11 +58,18 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -203,57 +210,68 @@ internal fun AnimatedHomeHeroHeader(
     val headlineStroke by animateColorAsState(targetPalette.headlineStroke, tween(320), label = "hero_stroke")
     val tabAccent by animateColorAsState(targetPalette.tabAccent, tween(300), label = "hero_tab_accent")
 
-    // Ambient continuous animation (disabled when system reduced motion is active)
-    val driftPhase: Float
-    val twinklePhase: Float
-    val swayPhase: Float
-    val snowPhase: Float
-    val badgePulse: Float
-    if (animationsEnabled) {
-        val infinite = rememberInfiniteTransition(label = "quiki_hero_ambient")
-        driftPhase = infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse),
-            label = "drift"
-        ).value
-        twinklePhase = infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(1900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "twinkle"
-        ).value
-        swayPhase = infinite.animateFloat(
-            initialValue = -1f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(3600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "sway"
-        ).value
-        snowPhase = infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(tween(11000, easing = LinearEasing), RepeatMode.Restart),
-            label = "snow"
-        ).value
-        badgePulse = infinite.animateFloat(
-            initialValue = 1f,
-            targetValue = 1.14f,
-            animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-            label = "badge_pulse"
-        ).value
-    } else {
-        driftPhase = 0.5f
-        twinklePhase = 0.5f
-        swayPhase = 0f
-        snowPhase = 0.25f
-        badgePulse = 1f
-    }
-
     val totalCollapsible = (topCollapsibleHeightPx + bannerCollapsibleHeightPx).coerceAtLeast(1f)
     val topCollapsedPx = collapseOffsetPx.coerceIn(0f, topCollapsibleHeightPx)
     val bannerCollapsedPx = (collapseOffsetPx - topCollapsibleHeightPx).coerceIn(0f, bannerCollapsibleHeightPx)
     val isCompact = collapseOffsetPx > totalCollapsible * 0.65f
     val collapseFraction = (collapseOffsetPx / totalCollapsible).coerceIn(0f, 1f)
+
+    // Lifecycle-aware ambient animations paused when header is collapsed off-screen.
+    // Values remain State<Float> and are read ONLY in Canvas/graphicsLayer to avoid per-frame recomposition!
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isResumed by remember { mutableStateOf(true) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            isResumed = event == Lifecycle.Event.ON_RESUME || event == Lifecycle.Event.ON_START
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val runAmbient = animationsEnabled && isResumed && collapseFraction < 0.85f
+    val driftState: State<Float>
+    val twinkleState: State<Float>
+    val swayState: State<Float>
+    val snowState: State<Float>
+    val badgePulseState: State<Float>
+    if (runAmbient) {
+        val infinite = rememberInfiniteTransition(label = "quiki_hero_ambient")
+        driftState = infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(9000, easing = LinearEasing), RepeatMode.Reverse),
+            label = "drift"
+        )
+        twinkleState = infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "twinkle"
+        )
+        swayState = infinite.animateFloat(
+            initialValue = -1f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(3600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "sway"
+        )
+        snowState = infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(11000, easing = LinearEasing), RepeatMode.Restart),
+            label = "snow"
+        )
+        badgePulseState = infinite.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.12f,
+            animationSpec = infiniteRepeatable(tween(1400, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+            label = "badge_pulse"
+        )
+    } else {
+        driftState = remember { mutableFloatStateOf(0.5f) }
+        twinkleState = remember { mutableFloatStateOf(0.5f) }
+        swayState = remember { mutableFloatStateOf(0f) }
+        snowState = remember { mutableFloatStateOf(0.25f) }
+        badgePulseState = remember { mutableFloatStateOf(1f) }
+    }
 
     // Rotating generic search hints
     val searchHints = remember(activeVertical) {
@@ -305,13 +323,17 @@ internal fun AnimatedHomeHeroHeader(
                     )
                 )
         ) {
-            // Illustrated & animated atmosphere canvas
+            // Illustrated & animated atmosphere canvas (state read strictly inside draw phase!)
             Canvas(modifier = Modifier.matchParentSize()) {
                 val w = size.width
                 val h = size.height
+                val driftVal = driftState.value
+                val twinkleVal = twinkleState.value
+                val swayVal = swayState.value
+                val snowVal = snowState.value
 
                 // Soft moving radial shimmer behind headline
-                val glowX = w * (0.26f + 0.48f * driftPhase)
+                val glowX = w * (0.26f + 0.48f * driftVal)
                 val glowY = h * 0.45f
                 drawCircle(
                     brush = Brush.radialGradient(
@@ -324,7 +346,7 @@ internal fun AnimatedHomeHeroHeader(
                 )
 
                 // Soft drifting upper clouds
-                val cloudOffset = (driftPhase - 0.5f) * w * 0.08f
+                val cloudOffset = (driftVal - 0.5f) * w * 0.08f
                 drawCloudCluster(Offset(w * 0.14f + cloudOffset, h * 0.14f), w * 0.09f)
                 drawCloudCluster(Offset(w * 0.78f - cloudOffset * 0.7f, h * 0.16f), w * 0.11f)
 
@@ -333,21 +355,21 @@ internal fun AnimatedHomeHeroHeader(
                     start = Offset(-w * 0.02f, h * 0.08f),
                     control = Offset(w * 0.18f, h * 0.16f),
                     end = Offset(w * 0.40f, -h * 0.02f),
-                    twinkle = twinklePhase,
+                    twinkle = twinkleVal,
                     offsetSeed = 0
                 )
                 drawFairyLightArc(
                     start = Offset(w * 0.58f, -h * 0.02f),
                     control = Offset(w * 0.80f, h * 0.17f),
                     end = Offset(w * 1.03f, h * 0.06f),
-                    twinkle = twinklePhase,
+                    twinkle = twinkleVal,
                     offsetSeed = 3
                 )
 
                 // Stylized swaying decorative pines / accents along bottom corners (fade nicely on collapse)
                 val decorAlpha = (1f - collapseFraction * 1.3f).coerceIn(0f, 1f)
                 if (decorAlpha > 0.04f) {
-                    val sway = swayPhase * 6f
+                    val sway = swayVal * 6f
                     drawStylizedPine(
                         baseX = w * 0.07f,
                         baseY = h * 0.96f,
@@ -387,7 +409,7 @@ internal fun AnimatedHomeHeroHeader(
                 }
 
                 // Soft falling sparkle / snowfall dots
-                drawFallingSparkles(snowPhase = snowPhase, driftPhase = driftPhase)
+                drawFallingSparkles(snowPhase = snowVal, driftPhase = driftVal)
 
                 // Soft curved white wave along the bottom edge transitioning cleanly into the feed
                 val waveHeight = h * 0.045f * (1f - collapseFraction * 0.7f)
@@ -456,8 +478,9 @@ internal fun AnimatedHomeHeroHeader(
                                     modifier = Modifier
                                         .size(22.dp)
                                         .graphicsLayer {
-                                            scaleX = if (animationsEnabled) 0.96f + 0.08f * twinklePhase else 1f
-                                            scaleY = if (animationsEnabled) 0.96f + 0.08f * twinklePhase else 1f
+                                            val t = twinkleState.value
+                                            scaleX = if (runAmbient) 0.96f + 0.08f * t else 1f
+                                            scaleY = if (runAmbient) 0.96f + 0.08f * t else 1f
                                         }
                                 )
                             }
@@ -525,8 +548,9 @@ internal fun AnimatedHomeHeroHeader(
                                     modifier = Modifier
                                         .size(14.dp)
                                         .graphicsLayer {
-                                            scaleX = badgePulse
-                                            scaleY = badgePulse
+                                            val p = badgePulseState.value
+                                            scaleX = p
+                                            scaleY = p
                                         }
                                 )
                                 Text(
@@ -592,8 +616,9 @@ internal fun AnimatedHomeHeroHeader(
                                         .padding(top = 6.dp, end = 6.dp)
                                         .size(9.dp)
                                         .graphicsLayer {
-                                            scaleX = badgePulse
-                                            scaleY = badgePulse
+                                            val p = badgePulseState.value
+                                            scaleX = p
+                                            scaleY = p
                                         }
                                         .clip(CircleShape)
                                         .background(Color.White)
@@ -746,7 +771,7 @@ internal fun AnimatedHomeHeroHeader(
                         activeVertical = activeVertical,
                         bannersState = bannersState,
                         strokeColor = headlineStroke,
-                        bobPhase = swayPhase,
+                        bobPhase = { swayState.value },
                         onBannerClick = onBannerClick,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -937,7 +962,7 @@ private fun HeroBannerStage(
     activeVertical: Vertical,
     bannersState: UiState<List<Banner>>,
     strokeColor: Color,
-    bobPhase: Float,
+    bobPhase: () -> Float,
     onBannerClick: (Banner) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -979,7 +1004,7 @@ private fun HeroBannerStage(
                     modifier = modifier
                         .fillMaxWidth()
                         .padding(horizontal = 24.dp, vertical = 14.dp)
-                        .graphicsLayer { translationY = bobPhase * 3f },
+                        .graphicsLayer { translationY = bobPhase() * 3f },
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     OutlinedHeroDisplayTitle(
@@ -1024,7 +1049,7 @@ private fun HeroBannerStage(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .graphicsLayer { translationY = bobPhase * 2.5f },
+                                    .graphicsLayer { translationY = bobPhase() * 2.5f },
                                 horizontalAlignment = if (hasImg) Alignment.Start else Alignment.CenterHorizontally
                             ) {
                                 OutlinedHeroDisplayTitle(
@@ -1088,7 +1113,7 @@ private fun HeroBannerStage(
                                     border = BorderStroke(2.dp, Color.White),
                                     modifier = Modifier
                                         .size(92.dp)
-                                        .graphicsLayer { translationY = -bobPhase * 3f }
+                                        .graphicsLayer { translationY = -bobPhase() * 3f }
                                 ) {
                                     QuickiShowcaseImage(
                                         drawableRes = 0,

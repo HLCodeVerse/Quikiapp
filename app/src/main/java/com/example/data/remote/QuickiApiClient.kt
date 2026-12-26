@@ -805,13 +805,32 @@ class QuickiApiClient(
         val data = requestObject("GET", "/v1/orders/$orderId", requireAuth = true)
         val rawOrder = data.optJSONObject("order") ?: data
         val merged = JSONObject(rawOrder.toString())
-        val outerOtp = data.optStringOrNull("delivery_otp", "delivery_otp_owner_only", "otp")
-        if (!outerOtp.isNullOrBlank() && merged.optStringOrNull("delivery_otp", "deliveryOtp").isNullOrBlank()) {
+        val outerOtp = data.optStringOrNull(
+            "delivery_otp",
+            "delivery_otp_owner_only",
+            "deliveryOtp",
+            "handover_otp",
+            "handoverOtp",
+            "otp",
+            "delivery_code"
+        )
+        if (!outerOtp.isNullOrBlank() && merged.optStringOrNull("delivery_otp", "deliveryOtp", "handover_otp", "otp").isNullOrBlank()) {
             merged.put("delivery_otp", outerOtp)
         }
-        val outerItems = data.optJSONArray("items")
-        if (outerItems != null && merged.optJSONArray("items") == null) {
+        val outerItems = data.optJSONArray("items") ?: data.optJSONArray("order_items")
+        if (outerItems != null && (merged.optJSONArray("items") == null || merged.optJSONArray("items")?.length() == 0)) {
             merged.put("items", outerItems)
+        }
+        listOf("store", "rider", "delivery_partner", "pickup_location", "drop_location", "rider_location", "store_location", "delivery_location")
+            .forEach { key ->
+                val outerObj = data.optJSONObject(key)
+                if (outerObj != null && merged.optJSONObject(key) == null) {
+                    merged.put(key, outerObj)
+                }
+            }
+        val outerEta = data.optLongCompat("eta_minutes", "etaMinutes", "estimated_minutes", default = -1L)
+        if (outerEta > 0L && merged.optLongCompat("eta_minutes", "etaMinutes", default = -1L) <= 0L) {
+            merged.put("eta_minutes", outerEta)
         }
         return ApiJsonMapper.parseOrder(merged)
     }
@@ -887,9 +906,21 @@ class QuickiApiClient(
         )
         val rawOrder = data.optJSONObject("order") ?: data
         val merged = JSONObject(rawOrder.toString())
-        val outerOtp = data.optStringOrNull("delivery_otp_owner_only", "delivery_otp", "otp")
-        if (!outerOtp.isNullOrBlank() && merged.optStringOrNull("delivery_otp", "deliveryOtp").isNullOrBlank()) {
+        val outerOtp = data.optStringOrNull(
+            "delivery_otp_owner_only",
+            "delivery_otp",
+            "deliveryOtp",
+            "handover_otp",
+            "handoverOtp",
+            "otp",
+            "delivery_code"
+        )
+        if (!outerOtp.isNullOrBlank() && merged.optStringOrNull("delivery_otp", "deliveryOtp", "handover_otp", "otp").isNullOrBlank()) {
             merged.put("delivery_otp", outerOtp)
+        }
+        val outerItems = data.optJSONArray("items") ?: data.optJSONArray("order_items")
+        if (outerItems != null && (merged.optJSONArray("items") == null || merged.optJSONArray("items")?.length() == 0)) {
+            merged.put("items", outerItems)
         }
         val parsed = ApiJsonMapper.parseOrder(merged)
         val totalPaise = merged.optLongCompat("total_paise", "totalPaise", default = ApiJsonMapper.rupeesToPaise(parsed.total))
@@ -1446,27 +1477,51 @@ class QuickiApiClient(
 
     private fun parseTrackingSnapshot(entityId: String, data: JSONObject): TrackingSnapshotDto {
         val rider = data.optJSONObject("rider")
-        val riderLoc = data.optJSONObject("rider_location") ?: data.optJSONObject("live_rider_location")
+            ?: data.optJSONObject("delivery_partner")
+            ?: data.optJSONObject("driver")
+        val riderLoc = data.optJSONObject("rider_location")
+            ?: data.optJSONObject("live_rider_location")
+            ?: data.optJSONObject("riderLocation")
         val pickup = data.optJSONObject("pickup_location")
+            ?: data.optJSONObject("pickupLocation")
+            ?: data.optJSONObject("store_location")
+            ?: data.optJSONObject("store")
+            ?: data.optJSONObject("pickup")
         val drop = data.optJSONObject("drop_location")
+            ?: data.optJSONObject("dropLocation")
+            ?: data.optJSONObject("delivery_location")
+            ?: data.optJSONObject("delivery_address")
+            ?: data.optJSONObject("address_snapshot")
+            ?: data.optJSONObject("drop")
+            ?: data.optJSONObject("destination")
         val ws = data.optJSONObject("websocket") ?: data.optJSONObject("channels")
+        val otp = data.optStringOrNull(
+            "delivery_otp",
+            "delivery_otp_owner_only",
+            "deliveryOtp",
+            "handover_otp",
+            "handoverOtp",
+            "otp",
+            "delivery_code"
+        )?.trim()?.takeIf { it.isNotBlank() && it != "0000" }
         return TrackingSnapshotDto(
             entityId = entityId,
             status = data.optStringOrNull("status").orEmpty(),
-            etaMinutes = (data.optLongCompat("eta_minutes", default = -1L).takeIf { it > 0L })
-                ?: (riderLoc?.optLongCompat("eta_minutes", default = -1L)?.takeIf { it > 0L }),
-            distanceKm = data.optDoubleOrNull("distance_km") ?: riderLoc?.optDoubleOrNull("distance_km"),
-            speedKmh = data.optDoubleOrNull("speed_kmh") ?: riderLoc?.optDoubleOrNull("speed_kmh"),
-            riderName = rider?.optStringOrNull("full_name", "name") ?: data.optStringOrNull("rider_name"),
-            riderPhone = rider?.optStringOrNull("phone") ?: data.optStringOrNull("rider_phone"),
-            riderLat = riderLoc?.optDoubleOrNull("lat", "latitude") ?: data.optDoubleOrNull("rider_lat"),
-            riderLng = riderLoc?.optDoubleOrNull("lng", "longitude") ?: data.optDoubleOrNull("rider_lng"),
-            pickupLat = pickup?.optDoubleOrNull("lat", "latitude") ?: data.optDoubleOrNull("pickup_lat"),
-            pickupLng = pickup?.optDoubleOrNull("lng", "longitude") ?: data.optDoubleOrNull("pickup_lng"),
-            dropLat = drop?.optDoubleOrNull("lat", "latitude") ?: data.optDoubleOrNull("drop_lat"),
-            dropLng = drop?.optDoubleOrNull("lng", "longitude") ?: data.optDoubleOrNull("drop_lng"),
-            trackingChannel = ws?.optStringOrNull("order_channel", "booking_channel") ?: data.optStringOrNull("tracking_channel"),
-            riderChannel = ws?.optStringOrNull("rider_channel") ?: data.optStringOrNull("rider_channel")
+            etaMinutes = (data.optLongCompat("eta_minutes", "etaMinutes", "estimated_minutes", default = -1L).takeIf { it > 0L })
+                ?: (riderLoc?.optLongCompat("eta_minutes", "etaMinutes", default = -1L)?.takeIf { it > 0L }),
+            distanceKm = data.optDoubleOrNull("distance_km", "distanceKm") ?: riderLoc?.optDoubleOrNull("distance_km", "distanceKm"),
+            speedKmh = data.optDoubleOrNull("speed_kmh", "speedKmh") ?: riderLoc?.optDoubleOrNull("speed_kmh", "speedKmh"),
+            riderName = rider?.optStringOrNull("full_name", "fullName", "name") ?: data.optStringOrNull("rider_name", "riderName"),
+            riderPhone = rider?.optStringOrNull("phone") ?: data.optStringOrNull("rider_phone", "riderPhone"),
+            riderLat = riderLoc?.optDoubleOrNull("lat", "latitude") ?: data.optDoubleOrNull("rider_lat", "riderLat"),
+            riderLng = riderLoc?.optDoubleOrNull("lng", "longitude") ?: data.optDoubleOrNull("rider_lng", "riderLng"),
+            pickupLat = pickup?.optDoubleOrNull("lat", "latitude") ?: data.optDoubleOrNull("pickup_lat", "pickupLat"),
+            pickupLng = pickup?.optDoubleOrNull("lng", "longitude") ?: data.optDoubleOrNull("pickup_lng", "pickupLng"),
+            dropLat = drop?.optDoubleOrNull("lat", "latitude") ?: data.optDoubleOrNull("drop_lat", "dropLat"),
+            dropLng = drop?.optDoubleOrNull("lng", "longitude") ?: data.optDoubleOrNull("drop_lng", "dropLng"),
+            trackingChannel = ws?.optStringOrNull("order_channel", "booking_channel") ?: data.optStringOrNull("tracking_channel", "trackingChannel"),
+            riderChannel = ws?.optStringOrNull("rider_channel") ?: data.optStringOrNull("rider_channel", "riderChannel"),
+            deliveryOtp = otp
         )
     }
 

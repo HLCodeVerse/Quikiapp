@@ -1,16 +1,10 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,17 +22,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LocalOffer
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Payments
@@ -78,15 +77,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -97,15 +94,20 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.core.formatRupees
+import com.example.core.safeEnum
 import com.example.data.model.Address
 import com.example.data.model.AppConfig
 import com.example.data.model.CartItem
 import com.example.data.model.CartState
 import com.example.data.model.Coupon
+import com.example.data.model.OnlinePaymentCategory
+import com.example.data.model.Order
 import com.example.data.model.PaymentMethod
 import com.example.data.remote.QuoteResult
 import com.example.data.model.UiState
 import com.example.data.model.Vertical
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.example.ui.components.BillSummary
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.PrimaryButton
@@ -716,7 +718,8 @@ fun CheckoutScreen(
     onPlaceOrderWithTip: ((addressText: String, paymentMethod: PaymentMethod, tipRupees: Int) -> Unit)? = null,
     onEditAddressWithMap: ((Address?) -> Unit)? = null,
     onIncrementItem: ((String) -> Unit)? = null,
-    onDecrementItem: ((String) -> Unit)? = null
+    onDecrementItem: ((String) -> Unit)? = null,
+    onPlaceOrderWithOnlineCategory: ((addressText: String, paymentMethod: PaymentMethod, tipRupees: Int, onlineCategory: OnlinePaymentCategory?) -> Unit)? = null
 ) {
     val accent = LocalQuickiAccent.current
     val addresses = (addressesState as? UiState.Success)?.data.orEmpty()
@@ -782,13 +785,17 @@ fun CheckoutScreen(
     val coinsToEarn = serverQuote?.coinEarnEstimate?.takeIf { it > 0L } ?: localCoinsToEarn
     val walletEnough = walletBalance >= grandTotal
 
-    var paymentMethod by remember {
-        mutableStateOf(
-            if (walletBalance >= grandTotal && grandTotal > 0) PaymentMethod.WALLET
-            else PaymentMethod.CASH_ON_DELIVERY
-        )
+    var paymentMethod by remember { mutableStateOf<PaymentMethod?>(null) }
+    var onlineCategory by remember { mutableStateOf<OnlinePaymentCategory?>(null) }
+    var highlightPaymentPrompt by remember { mutableStateOf(false) }
+    var checkoutEntryReady by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(420L)
+        checkoutEntryReady = true
     }
     var showAddressSheet by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    val uiScope = rememberCoroutineScope()
 
     val cardBorder = Color(0xFFEBEDF0)
     val pageBg = Color(0xFFF6F7F9)
@@ -806,6 +813,7 @@ fun CheckoutScreen(
                 .fillMaxWidth()
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
                     start = QuickiSpacing.screenHorizontal,
@@ -1139,26 +1147,209 @@ fun CheckoutScreen(
                     }
                 }
 
-                // 3. Payment Card (direct inline selection — no extra popup!)
+                // 3. Categorized Payment Card (Pay Online: UPI / Cards / Netbanking + Wallet + Pay on Delivery)
                 item(key = "checkout_payment_card") {
                     Surface(
                         color = Color.White,
                         shape = RoundedCornerShape(16.dp),
-                        border = BorderStroke(1.dp, cardBorder),
+                        border = BorderStroke(
+                            width = if (highlightPaymentPrompt && paymentMethod == null) 1.75.dp else 1.dp,
+                            color = if (highlightPaymentPrompt && paymentMethod == null) accent.primary else cardBorder
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 12.dp, horizontal = 14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(vertical = 14.dp, horizontal = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Choose payment method",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.textPrimary
+                                )
+                                if (paymentMethod == null) {
+                                    Surface(
+                                        color = if (highlightPaymentPrompt) accent.primary.copy(alpha = 0.14f) else Color(0xFFFFF4E5),
+                                        shape = RoundedCornerShape(50)
+                                    ) {
+                                        Text(
+                                            text = "Required",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (highlightPaymentPrompt) accent.primary else Color(0xFFB45309),
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Category 1: PAY ONLINE (UPI / Credit & Debit Cards / Netbanking)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFFFAFBFC),
+                                border = BorderStroke(
+                                    width = if (paymentMethod == PaymentMethod.RAZORPAY) 1.25.dp else 1.dp,
+                                    color = if (paymentMethod == PaymentMethod.RAZORPAY) accent.primary.copy(alpha = 0.45f) else cardBorder
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("payment_RAZORPAY")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 4.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "PAY ONLINE",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontWeight = FontWeight.ExtraBold,
+                                                letterSpacing = 0.6.sp
+                                            ),
+                                            color = accent.textMuted
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = accent.success.copy(alpha = 0.12f)
+                                        ) {
+                                            Text(
+                                                text = "100% Secure",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = accent.success,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+
+                                    OnlinePaymentCategory.entries.forEach { category ->
+                                        val isSelected = paymentMethod == PaymentMethod.RAZORPAY &&
+                                            (onlineCategory == category || (onlineCategory == null && category == OnlinePaymentCategory.UPI))
+                                        val catIcon = when (category) {
+                                            OnlinePaymentCategory.UPI -> Icons.Filled.QrCode2
+                                            OnlinePaymentCategory.CARD -> Icons.Filled.CreditCard
+                                            OnlinePaymentCategory.OTHER -> Icons.Filled.AccountBalance
+                                        }
+                                        val catTag = when (category) {
+                                            OnlinePaymentCategory.UPI -> "payment_online_upi"
+                                            OnlinePaymentCategory.CARD -> "payment_online_card"
+                                            OnlinePaymentCategory.OTHER -> "payment_online_other"
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                paymentMethod = PaymentMethod.RAZORPAY
+                                                onlineCategory = category
+                                                highlightPaymentPrompt = false
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (isSelected) accent.tint.copy(alpha = 0.85f) else Color.White,
+                                            border = BorderStroke(
+                                                width = if (isSelected) 1.3.dp else 1.dp,
+                                                color = if (isSelected) accent.primary else cardBorder
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .minimumInteractiveComponentSize()
+                                                .testTag(catTag)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = if (isSelected) accent.primary.copy(alpha = 0.14f) else Color(0xFFF3F4F6),
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            imageVector = catIcon,
+                                                            contentDescription = category.label,
+                                                            tint = if (isSelected) accent.primary else accent.textPrimary,
+                                                            modifier = Modifier.size(19.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = category.label,
+                                                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                            color = accent.textPrimary
+                                                        )
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = if (isSelected) accent.primary.copy(alpha = 0.12f) else Color(0xFFECFDF5)
+                                                        ) {
+                                                            Text(
+                                                                text = category.badge,
+                                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    fontSize = 10.sp
+                                                                ),
+                                                                color = if (isSelected) accent.primary else Color(0xFF047857),
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = category.subtitle,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = accent.textMuted,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                RadioButton(
+                                                    selected = isSelected,
+                                                    onClick = {
+                                                        paymentMethod = PaymentMethod.RAZORPAY
+                                                        onlineCategory = category
+                                                        highlightPaymentPrompt = false
+                                                    },
+                                                    colors = RadioButtonDefaults.colors(selectedColor = accent.primary)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Category 2: WALLET & PAY ON DELIVERY
                             Text(
-                                text = "Pay with",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = accent.textPrimary
+                                text = "WALLET & PAY ON DELIVERY",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.6.sp
+                                ),
+                                color = accent.textMuted,
+                                modifier = Modifier.padding(start = 4.dp, top = 2.dp)
                             )
-                            PaymentMethod.entries.forEach { method ->
+
+                            listOf(
+                                PaymentMethod.WALLET,
+                                PaymentMethod.UPI_ON_DELIVERY,
+                                PaymentMethod.CASH_ON_DELIVERY
+                            ).forEach { method ->
                                 val isSelected = paymentMethod == method
                                 val isWallet = method == PaymentMethod.WALLET
                                 val icon = when (method) {
@@ -1171,12 +1362,14 @@ fun CheckoutScreen(
                                     isWallet && walletEnough -> "Balance ${formatRupees(walletBalance)} • Instant pay"
                                     isWallet -> "Balance ${formatRupees(walletBalance)} • Low balance"
                                     method == PaymentMethod.UPI_ON_DELIVERY -> "Scan rider QR at doorstep"
-                                    method == PaymentMethod.CASH_ON_DELIVERY -> "Pay cash when delivered"
-                                    else -> "UPI, cards & netbanking"
+                                    else -> "Pay cash when delivered"
                                 }
-                                val canTap = true
                                 Surface(
-                                    onClick = { if (canTap) paymentMethod = method },
+                                    onClick = {
+                                        paymentMethod = method
+                                        onlineCategory = null
+                                        highlightPaymentPrompt = false
+                                    },
                                     shape = RoundedCornerShape(12.dp),
                                     color = if (isSelected) accent.tint.copy(alpha = 0.7f) else pageBg,
                                     border = BorderStroke(
@@ -1215,7 +1408,11 @@ fun CheckoutScreen(
                                         }
                                         RadioButton(
                                             selected = isSelected,
-                                            onClick = { paymentMethod = method },
+                                            onClick = {
+                                                paymentMethod = method
+                                                onlineCategory = null
+                                                highlightPaymentPrompt = false
+                                            },
                                             colors = RadioButtonDefaults.colors(selectedColor = accent.primary)
                                         )
                                     }
@@ -1536,33 +1733,63 @@ fun CheckoutScreen(
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                             color = accent.textPrimary
                         )
+                        val selectedMethodCaption = when (paymentMethod) {
+                            null -> "Select payment method"
+                            PaymentMethod.RAZORPAY -> "Pay Online • ${onlineCategory?.label ?: "UPI"}"
+                            else -> paymentMethod?.label ?: ""
+                        }
                         Text(
-                            text = paymentMethod.label,
+                            text = selectedMethodCaption,
                             style = MaterialTheme.typography.labelSmall,
-                            color = accent.textMuted,
+                            color = if (paymentMethod == null) accent.primary else accent.textMuted,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    val walletBlocked = paymentMethod == PaymentMethod.WALLET && !walletEnough
+                    val chosenMethod = paymentMethod
+                    val walletBlocked = chosenMethod == PaymentMethod.WALLET && !walletEnough
                     Box(modifier = Modifier.weight(1.35f)) {
                         PrimaryButton(
                             text = when {
+                                !isDeliveryComplete -> "Complete Address"
+                                chosenMethod == null -> "Choose Payment"
                                 walletBlocked -> "Low Wallet Balance"
-                                !isDeliveryComplete -> "Complete Delivery Details"
-                                paymentMethod == PaymentMethod.RAZORPAY -> "Pay ${formatRupees(grandTotal)}"
-                                else -> "Place Order"
+                                chosenMethod == PaymentMethod.RAZORPAY -> when (onlineCategory) {
+                                    OnlinePaymentCategory.UPI -> "Pay ${formatRupees(grandTotal)} via UPI"
+                                    OnlinePaymentCategory.CARD -> "Pay ${formatRupees(grandTotal)} via Card"
+                                    else -> "Pay Online ${formatRupees(grandTotal)}"
+                                }
+                                chosenMethod == PaymentMethod.WALLET -> "Pay ${formatRupees(grandTotal)}"
+                                else -> "Confirm Order"
                             },
-                            enabled = !cart.empty && !walletBlocked,
+                            enabled = !cart.empty && !walletBlocked && checkoutEntryReady,
                             loading = isPlacingOrder,
                             onClick = {
+                                if (!checkoutEntryReady) return@PrimaryButton
                                 if (!isDeliveryComplete) {
                                     if (onEditAddressWithMap != null) onEditAddressWithMap(selectedAddressObj)
                                     else onAddAddress()
+                                } else if (chosenMethod == null) {
+                                    highlightPaymentPrompt = true
+                                    val paymentIndex = listState.layoutInfo.visibleItemsInfo
+                                        .firstOrNull { it.key == "checkout_payment_card" }?.index
+                                    uiScope.launch {
+                                        if (paymentIndex != null) {
+                                            listState.animateScrollToItem(paymentIndex)
+                                        } else {
+                                            val targetIdx = (if (cart.storeName.isNotBlank()) 1 else 0) +
+                                                1 +
+                                                (if (cart.items.isNotEmpty() && onIncrementItem != null && onDecrementItem != null) 1 else 0) +
+                                                1
+                                            listState.animateScrollToItem(targetIdx)
+                                        }
+                                    }
+                                } else if (onPlaceOrderWithOnlineCategory != null) {
+                                    onPlaceOrderWithOnlineCategory(selectedAddr, chosenMethod, tipRupees, onlineCategory)
                                 } else if (onPlaceOrderWithTip != null) {
-                                    onPlaceOrderWithTip(selectedAddr, paymentMethod, tipRupees)
+                                    onPlaceOrderWithTip(selectedAddr, chosenMethod, tipRupees)
                                 } else {
-                                    onPlaceOrder(selectedAddr, paymentMethod)
+                                    onPlaceOrder(selectedAddr, chosenMethod)
                                 }
                             },
                             testTag = "place_order_button"
@@ -1671,16 +1898,6 @@ private fun CheckoutBillRow(
     }
 }
 
-private data class ConfettiPiece(
-    val xFrac: Float,
-    val startOffset: Float,
-    val speed: Float,
-    val sizeDp: Float,
-    val swayAmp: Float,
-    val color: Color,
-    val rotationSeed: Float
-)
-
 @Composable
 fun OrderSuccessScreen(
     title: String,
@@ -1688,168 +1905,386 @@ fun OrderSuccessScreen(
     primaryLabel: String,
     onPrimary: () -> Unit,
     onSecondary: () -> Unit,
-    metaLines: List<Pair<String, String>> = emptyList()
+    metaLines: List<Pair<String, String>> = emptyList(),
+    order: Order? = null,
+    secondaryLabel: String = "Back to Home",
+    isLoadingOrder: Boolean = false
 ) {
     val accent = LocalQuickiAccent.current
     var popped by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { popped = true }
     val checkScale by animateFloatAsState(
-        targetValue = if (popped) 1f else 0.4f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        targetValue = if (popped) 1f else 0.55f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "success_check_pop"
     )
 
-    val confettiColors = remember {
-        listOf(
-            Color(0xFFFF7A0F),
-            Color(0xFF22A747),
-            Color(0xFF4F46E5),
-            Color(0xFFFFC107),
-            Color(0xFFE5292E),
-            Color(0xFF00BCD4)
-        )
-    }
-    val confettiPieces = remember {
-        List(28) { idx ->
-            ConfettiPiece(
-                xFrac = ((idx * 37) % 100) / 100f,
-                startOffset = ((idx * 53) % 100) / 100f,
-                speed = 0.7f + ((idx * 17) % 6) * 0.14f,
-                sizeDp = 7f + (idx % 5) * 2.2f,
-                swayAmp = 14f + (idx % 4) * 6f,
-                color = confettiColors[idx % confettiColors.size],
-                rotationSeed = (idx * 41f) % 360f
-            )
-        }
-    }
-    val infinite = rememberInfiniteTransition(label = "confetti")
-    val fallProgress by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "confetti_fall"
-    )
+    val otpDigits = order?.deliveryOtp
+        ?.trim()
+        ?.takeIf { it.isNotBlank() && it != "0000" }
+        .orEmpty()
+    val orderNumber = order?.orderNo?.takeIf { it.isNotBlank() }
+        ?: order?.id?.takeIf { it.isNotBlank() }?.take(10)?.uppercase()
+    val paymentMethodObj = order?.paymentMethod?.takeIf { it.isNotBlank() }
+        ?.let { safeEnum(it, PaymentMethod.CASH_ON_DELIVERY) }
+    val paymentPaid = order?.paymentStatus.equals("PAID", ignoreCase = true) ||
+        order?.paymentStatus.equals("CAPTURED", ignoreCase = true) ||
+        order?.paymentStatus.equals("SUCCESS", ignoreCase = true)
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(Color(0xFFF6F7F9))
     ) {
-        // Lightweight falling confetti background
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            confettiPieces.forEach { piece ->
-                val yNorm = (piece.startOffset + fallProgress * piece.speed) % 1f
-                val y = yNorm * size.height * 0.78f
-                val sway = sin((fallProgress * 2f * PI + piece.rotationSeed).toDouble()).toFloat() * piece.swayAmp
-                val x = piece.xFrac * size.width + sway
-                val angle = piece.rotationSeed + fallProgress * 360f
-                val s = piece.sizeDp * density
-                rotate(degrees = angle, pivot = Offset(x, y)) {
-                    drawRect(
-                        color = piece.color.copy(alpha = (1f - yNorm * 0.65f).coerceIn(0.25f, 0.9f)),
-                        topLeft = Offset(x - s / 2f, y - s / 3f),
-                        size = Size(s, s * 0.6f)
-                    )
-                }
-            }
-        }
-
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 28.dp),
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            // Clean Hero Badge
+            Box(contentAlignment = Alignment.Center) {
+                Surface(
+                    shape = CircleShape,
+                    color = accent.success.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .size(92.dp)
+                        .scale(checkScale)
+                ) {}
                 Surface(
                     shape = CircleShape,
                     color = accent.success,
-                    shadowElevation = 6.dp,
+                    shadowElevation = 4.dp,
                     modifier = Modifier
-                        .size(88.dp)
+                        .size(64.dp)
                         .scale(checkScale)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Filled.Check,
-                            contentDescription = "Order placed",
+                            contentDescription = "Confirmed",
                             tint = Color.White,
-                            modifier = Modifier.size(46.dp)
+                            modifier = Modifier.size(36.dp)
                         )
                     }
                 }
-                Spacer(Modifier.height(22.dp))
+            }
+
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (!orderNumber.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = accent.success.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            text = "ORDER #$orderNumber",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.8.sp
+                            ),
+                            color = accent.success,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                }
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.headlineMedium.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 26.sp
-                    ),
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
                     color = accent.textPrimary,
                     textAlign = TextAlign.Center
                 )
-                Spacer(Modifier.height(8.dp))
                 Text(
-                    text = subtitle,
+                    text = if (order != null && order.etaMinutes > 0L) {
+                        "Est. arrival in ${order.etaMinutes} min • $subtitle"
+                    } else {
+                        subtitle
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = accent.textMuted,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(horizontal = 12.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp)
                 )
-                if (metaLines.isNotEmpty()) {
-                    Spacer(Modifier.height(14.dp))
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = accent.surfaceSoft,
-                        border = BorderStroke(1.dp, accent.divider),
+            }
+
+            // Dedicated Delivery OTP Card (real backend OTP only!)
+            if (order != null) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, if (otpDigits.isNotBlank()) accent.primary.copy(alpha = 0.28f) else Color(0xFFE5E7EB)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("order_success_otp_card")
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("order_success_meta_card")
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            metaLines.forEach { (label, value) ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = accent.textMuted
-                                    )
-                                    Text(
-                                        text = value,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = accent.textPrimary
+                            Icon(
+                                imageVector = Icons.Filled.Key,
+                                contentDescription = "Delivery OTP",
+                                tint = accent.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "DELIVERY HANDOVER OTP",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.6.sp
+                                ),
+                                color = accent.textPrimary
+                            )
+                        }
+                        if (otpDigits.isNotBlank()) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                otpDigits.forEach { ch ->
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = accent.tint,
+                                        border = BorderStroke(1.dp, accent.primary.copy(alpha = 0.35f)),
+                                        modifier = Modifier.size(width = 44.dp, height = 50.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = ch.toString(),
+                                                style = MaterialTheme.typography.headlineSmall.copy(
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    fontFeatureSettings = "tnum"
+                                                ),
+                                                color = accent.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Share this code with your delivery partner at doorstep",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accent.textMuted,
+                                textAlign = TextAlign.Center
+                            )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (isLoadingOrder) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp,
+                                        color = accent.primary
                                     )
                                 }
+                                Text(
+                                    text = "Fetching your secure handover code from server...",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accent.textMuted
+                                )
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(20.dp))
-                QuickiShowcaseImage(
-                    drawableRes = R.drawable.img_order_success_bag,
-                    contentDescription = "Delivery bag illustration",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.size(190.dp)
-                )
-            }
 
+                // Real Order Receipt Card
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("order_success_meta_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Storefront,
+                                    contentDescription = null,
+                                    tint = accent.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = order.storeName.ifBlank { "Order Summary" },
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (paymentPaid) accent.success.copy(alpha = 0.12f) else Color(0xFFFFF4E5)
+                            ) {
+                                Text(
+                                    text = if (paymentPaid) "PAID" else order.paymentStatus.ifBlank { "PENDING" },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = if (paymentPaid) accent.success else Color(0xFFB45309),
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        if (order.items.isNotEmpty()) {
+                            HorizontalDivider(color = accent.divider)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                order.items.forEach { line ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Text(
+                                            text = "${line.quantity}× ${line.name}",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                            color = accent.textPrimary,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = formatRupees((line.unitPrice + line.addOnTotal) * line.quantity),
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = accent.textPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = accent.divider)
+
+                        if (paymentMethodObj != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Payment method", style = MaterialTheme.typography.bodySmall, color = accent.textMuted)
+                                Text(paymentMethodObj.label, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = accent.textPrimary)
+                            }
+                        }
+
+                        if (order.addressText.isNotBlank()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.LocationOn,
+                                    contentDescription = null,
+                                    tint = accent.textMuted,
+                                    modifier = Modifier.size(16.dp).padding(top = 1.dp)
+                                )
+                                Text(
+                                    text = order.addressText,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accent.textMuted,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (order.total > 0L) {
+                            HorizontalDivider(color = accent.divider)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (paymentPaid) "Total Paid" else "Amount Payable",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.textPrimary
+                                )
+                                Text(
+                                    text = formatRupees(order.total),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = accent.textPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (metaLines.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("order_success_meta_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        metaLines.forEach { (label, value) ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = accent.textMuted
+                                )
+                                Text(
+                                    text = value,
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = accent.textPrimary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pinned action footer
+        Surface(
+            color = Color.White,
+            shadowElevation = 8.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 PrimaryButton(
                     text = primaryLabel,
@@ -1857,7 +2292,7 @@ fun OrderSuccessScreen(
                     testTag = "success_track_button"
                 )
                 SecondaryButton(
-                    text = "Order More",
+                    text = secondaryLabel,
                     onClick = onSecondary,
                     testTag = "success_order_more_button"
                 )

@@ -110,7 +110,7 @@ fun HelpAndSupportScreen(
             "How do I cancel an order?" to "Food and grocery orders can be cancelled while status is Placed. Cancelling restores item stock immediately.",
             "What is the delivery OTP?" to "Every order and service booking generates a unique OTP. Share it with your rider or service pro at arrival.",
             "How do Quiki Coins & Referrals work?" to "Earn ${config.coinEarnPct}% Coins on orders, +25 Coins on bookings, +20 daily check-in, and +50 per referral. Redeem up to ₹${config.maxCoinRedeemPerOrder} per order.",
-            "Payment methods & refunds" to "Quiki supports Wallet, COD, UPI on Delivery, and Razorpay online payments. Refund requests appear below with live status."
+            "Payment methods & refunds" to "Quiki supports Wallet, COD, UPI on Delivery, and Pay Online (UPI, Cards & Netbanking). Refund requests appear below with live status."
         )
     }
 

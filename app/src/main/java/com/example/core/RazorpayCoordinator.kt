@@ -25,6 +25,53 @@ object RazorpayCoordinator {
         return key.isNotBlank() && key != "YOUR_RAZORPAY_KEY_ID"
     }
 
+    fun buildCheckoutOptionsJson(
+        amountRupees: Int,
+        customerName: String,
+        customerEmail: String,
+        customerPhone: String,
+        description: String,
+        razorpayOrderId: String? = null,
+        amountPaiseOverride: Long? = null,
+        preferredMethod: String? = null
+    ): JSONObject {
+        val paise = amountPaiseOverride?.takeIf { it > 0L } ?: ((amountRupees.coerceAtLeast(1)) * 100L)
+        val normalizedMethod = preferredMethod?.trim()?.lowercase()?.takeIf { it == "upi" || it == "card" }
+        return JSONObject().apply {
+            put("name", "Quiki")
+            put("description", description.take(120))
+            put("currency", "INR")
+            put("amount", paise)
+            if (!razorpayOrderId.isNullOrBlank()) {
+                put("order_id", razorpayOrderId)
+            }
+            put("theme", JSONObject().put("color", "#FF7A0F"))
+            val prefill = JSONObject()
+            if (customerName.isNotBlank()) prefill.put("name", customerName)
+            if (customerEmail.isNotBlank()) prefill.put("email", customerEmail)
+            val cleanPhone = customerPhone.filter { it.isDigit() }.takeLast(10)
+            if (cleanPhone.length == 10) prefill.put("contact", cleanPhone)
+            if (normalizedMethod != null) {
+                prefill.put("method", normalizedMethod)
+            }
+            put("prefill", prefill)
+
+            if (normalizedMethod != null) {
+                val blockTitle = if (normalizedMethod == "upi") "Pay via UPI" else "Credit & Debit Cards"
+                val instrument = JSONObject().put("method", normalizedMethod)
+                val preferredBlock = JSONObject()
+                    .put("name", blockTitle)
+                    .put("instruments", org.json.JSONArray().put(instrument))
+                val blocks = JSONObject().put("preferred", preferredBlock)
+                val display = JSONObject()
+                    .put("blocks", blocks)
+                    .put("sequence", org.json.JSONArray().put("block.preferred"))
+                    .put("preferences", JSONObject().put("show_default_blocks", true))
+                put("config", JSONObject().put("display", display))
+            }
+        }
+    }
+
     fun startCheckout(
         activity: Activity,
         amountRupees: Int,
@@ -34,7 +81,8 @@ object RazorpayCoordinator {
         description: String,
         keyIdOverride: String? = null,
         razorpayOrderId: String? = null,
-        amountPaiseOverride: Long? = null
+        amountPaiseOverride: Long? = null,
+        preferredMethod: String? = null
     ) {
         val keyId = keyIdOverride?.trim()?.takeIf { it.isNotBlank() }
             ?: BuildConfig.RAZORPAY_KEY_ID.trim()
@@ -42,39 +90,32 @@ object RazorpayCoordinator {
             _results.tryEmit(
                 RazorpayPaymentResult(
                     success = false,
-                    errorMessage = "Razorpay Key ID is missing. Configure RAZORPAY_KEY_ID on backend/Secrets or choose another payment method."
+                    errorMessage = "Online payment gateway is not configured right now. Please choose another payment method."
                 )
             )
             return
         }
-        val paise = amountPaiseOverride?.takeIf { it > 0L } ?: ((amountRupees.coerceAtLeast(1)) * 100L)
         try {
             Checkout.preload(activity.applicationContext)
             val checkout = Checkout().apply {
                 setKeyID(keyId)
             }
-            val options = JSONObject().apply {
-                put("name", "Quiki")
-                put("description", description.take(120))
-                put("currency", "INR")
-                put("amount", paise)
-                if (!razorpayOrderId.isNullOrBlank()) {
-                    put("order_id", razorpayOrderId)
-                }
-                put("theme", JSONObject().put("color", "#FF7A0F"))
-                val prefill = JSONObject()
-                if (customerName.isNotBlank()) prefill.put("name", customerName)
-                if (customerEmail.isNotBlank()) prefill.put("email", customerEmail)
-                val cleanPhone = customerPhone.filter { it.isDigit() }.takeLast(10)
-                if (cleanPhone.length == 10) prefill.put("contact", cleanPhone)
-                put("prefill", prefill)
-            }
+            val options = buildCheckoutOptionsJson(
+                amountRupees = amountRupees,
+                customerName = customerName,
+                customerEmail = customerEmail,
+                customerPhone = customerPhone,
+                description = description,
+                razorpayOrderId = razorpayOrderId,
+                amountPaiseOverride = amountPaiseOverride,
+                preferredMethod = preferredMethod
+            )
             checkout.open(activity, options)
         } catch (t: Throwable) {
             _results.tryEmit(
                 RazorpayPaymentResult(
                     success = false,
-                    errorMessage = t.localizedMessage ?: "Unable to open Razorpay checkout."
+                    errorMessage = t.localizedMessage ?: "Unable to open online payment checkout."
                 )
             )
         }

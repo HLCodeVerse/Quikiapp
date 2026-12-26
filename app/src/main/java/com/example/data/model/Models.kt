@@ -50,7 +50,33 @@ enum class PaymentMethod(val label: String, val subtitle: String) {
     WALLET("Quiki Wallet", "Instant 1-tap payment from balance"),
     CASH_ON_DELIVERY("Cash on Delivery", "Pay with cash at your doorstep"),
     UPI_ON_DELIVERY("UPI on Delivery", "Scan rider QR code on arrival"),
-    RAZORPAY("Pay Online (Razorpay)", "UPI, Cards, Wallets & NetBanking")
+    RAZORPAY("Pay Online", "UPI, Credit & Debit Cards, Netbanking")
+}
+
+enum class OnlinePaymentCategory(
+    val rzpMethod: String,
+    val label: String,
+    val subtitle: String,
+    val badge: String
+) {
+    UPI(
+        rzpMethod = "upi",
+        label = "UPI",
+        subtitle = "Google Pay, PhonePe, Paytm, BHIM & UPI ID",
+        badge = "Instant"
+    ),
+    CARD(
+        rzpMethod = "card",
+        label = "Credit & Debit Cards",
+        subtitle = "Visa, Mastercard, RuPay & Maestro",
+        badge = "Secured"
+    ),
+    OTHER(
+        rzpMethod = "",
+        label = "Netbanking & More",
+        subtitle = "All major banks, wallets & pay later",
+        badge = "Online"
+    )
 }
 
 enum class ServiceType(val label: String, val subtitle: String, val accentHex: String) {
@@ -339,8 +365,8 @@ data class Order(
     val addressText: String = "",
     val paymentMethod: String = PaymentMethod.CASH_ON_DELIVERY.name,
     val status: String = OrderStatus.PLACED.name,
-    val deliveryOtp: String = "0000",
-    val etaMinutes: Long = 25L,
+    val deliveryOtp: String = "",
+    val etaMinutes: Long = 0L,
     val distanceKm: Double? = null,
     val speedKmh: Double? = null,
     val statusChangedAtMs: Long = 0L,
@@ -754,3 +780,57 @@ data class WalletTransaction(
     val referenceId: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+data class ResolvedOrderCoordinates(
+    val pickupLat: Double?,
+    val pickupLng: Double?,
+    val dropLat: Double?,
+    val dropLng: Double?,
+    val riderLat: Double?,
+    val riderLng: Double?
+)
+
+private fun isValidCoordinatePair(lat: Double?, lng: Double?): Boolean =
+    lat != null && lng != null &&
+        lat.isFinite() && lng.isFinite() &&
+        lat in -85.0..85.0 && lng in -180.0..180.0 &&
+        !(lat == 0.0 && lng == 0.0)
+
+fun resolveOrderMapCoordinates(
+    order: Order,
+    stores: List<Store>,
+    addresses: List<Address>
+): ResolvedOrderCoordinates {
+    val hasOrderPickup = isValidCoordinatePair(order.pickupLat, order.pickupLng)
+    val matchedStore = if (!hasOrderPickup) {
+        stores.firstOrNull {
+            (order.storeId.isNotBlank() && it.id == order.storeId) ||
+                (order.storeName.isNotBlank() && it.name.equals(order.storeName, ignoreCase = true))
+        }?.takeIf { isValidCoordinatePair(it.lat, it.lng) }
+    } else null
+
+    val hasOrderDrop = isValidCoordinatePair(order.dropLat, order.dropLng)
+    val normalizedOrderAddr = order.addressText.trim().lowercase()
+    val matchedAddress = if (!hasOrderDrop) {
+        addresses.firstOrNull { addr ->
+            isValidCoordinatePair(addr.lat, addr.lng) && (
+                (normalizedOrderAddr.isNotBlank() && (
+                    addr.formattedLine.equals(order.addressText, ignoreCase = true) ||
+                        (addr.fullAddress.isNotBlank() && normalizedOrderAddr.contains(addr.fullAddress.trim().lowercase()))
+                    ))
+                )
+        } ?: addresses.firstOrNull { it.defaultAddress && isValidCoordinatePair(it.lat, it.lng) }
+            ?: addresses.firstOrNull { isValidCoordinatePair(it.lat, it.lng) }
+    } else null
+
+    val riderValid = isValidCoordinatePair(order.riderLat, order.riderLng)
+    return ResolvedOrderCoordinates(
+        pickupLat = if (hasOrderPickup) order.pickupLat else matchedStore?.lat,
+        pickupLng = if (hasOrderPickup) order.pickupLng else matchedStore?.lng,
+        dropLat = if (hasOrderDrop) order.dropLat else matchedAddress?.lat,
+        dropLng = if (hasOrderDrop) order.dropLng else matchedAddress?.lng,
+        riderLat = if (riderValid) order.riderLat else null,
+        riderLng = if (riderValid) order.riderLng else null
+    )
+}
+

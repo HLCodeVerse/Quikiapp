@@ -890,6 +890,31 @@ class ApiQuickiStore(
         api.getOrderContacts(orderId)
     }
 
+    suspend fun refreshOrderDetail(orderId: String): Result<Order?> = runApiCall {
+        val detail = coroutineScope {
+            val detailDeferred = async {
+                runCatching { api.getOrderDetail(orderId) }.getOrNull()
+            }
+            val snapDeferred = async {
+                runCatching { api.getOrderTracking(orderId) }.getOrNull()
+            }
+            val d = detailDeferred.await()
+            val s = snapDeferred.await()
+            if (d != null) {
+                _orders.update { list ->
+                    val existing = list.find { it.id == orderId }
+                    val merged = if (existing != null) mergeOrderWithTracking(d, existing) else d
+                    listOf(merged) + list.filterNot { it.id == orderId }
+                }
+            }
+            if (s != null) {
+                applyOrderTrackingSnapshot(orderId, s)
+            }
+            _orders.value.find { it.id == orderId } ?: d
+        }
+        detail
+    }
+
     suspend fun reorderOrder(orderId: String): Result<String?> = runApiCall {
         val cartId = api.reorderOrder(orderId)
         if (!cartId.isNullOrBlank()) activeCartId = cartId
@@ -1221,21 +1246,27 @@ class ApiQuickiStore(
         orderTrackingJob?.cancel()
         orderTrackingJob = scope.launch {
             val token = prefs.getAuthSessionSnapshot().accessToken
-            val snapshot = runCatching { api.getOrderTracking(orderId) }
-                .onFailure { reportError("Could not load live tracking", it) }
-                .getOrNull()
-            if (snapshot != null) {
-                applyOrderTrackingSnapshot(orderId, snapshot)
+            val snapshotDeferred = async {
+                runCatching { api.getOrderTracking(orderId) }
+                    .onFailure { reportError("Could not load live tracking", it) }
+                    .getOrNull()
             }
-            val detail = runCatching { api.getOrderDetail(orderId) }
-                .onFailure { reportError("Could not load order details", it) }
-                .getOrNull()
+            val detailDeferred = async {
+                runCatching { api.getOrderDetail(orderId) }
+                    .onFailure { reportError("Could not load order details", it) }
+                    .getOrNull()
+            }
+            val detail = detailDeferred.await()
             if (detail != null) {
                 _orders.update { list ->
                     val existing = list.find { it.id == orderId }
                     val merged = if (existing != null) mergeOrderWithTracking(detail, existing) else detail
                     listOf(merged) + list.filterNot { it.id == orderId }
                 }
+            }
+            val snapshot = snapshotDeferred.await()
+            if (snapshot != null) {
+                applyOrderTrackingSnapshot(orderId, snapshot)
             }
 
             if (token.isNotBlank()) {
@@ -1245,9 +1276,12 @@ class ApiQuickiStore(
                         .catch { }
                         .collect { ev ->
                             val statusRaw = ev.payload.optStringOrNull("status")
-                            val eta = ev.payload.optLongCompat("eta_minutes", default = -1L).takeIf { it > 0L }
-                            val riderName = ev.payload.optStringOrNull("rider_name")
-                            val riderPhone = ev.payload.optStringOrNull("rider_phone")
+                            val eta = ev.payload.optLongCompat("eta_minutes", "etaMinutes", default = -1L).takeIf { it > 0L }
+                            val riderName = ev.payload.optStringOrNull("rider_name", "riderName")
+                            val riderPhone = ev.payload.optStringOrNull("rider_phone", "riderPhone")
+                            val otp = ev.payload.optStringOrNull("delivery_otp", "delivery_otp_owner_only", "handover_otp", "otp")
+                                ?.trim()
+                                ?.takeIf { it.isNotBlank() && it != "0000" }
                             _orders.update { list ->
                                 list.map { o ->
                                     if (o.id != orderId) o
@@ -1255,7 +1289,8 @@ class ApiQuickiStore(
                                         status = statusRaw?.let { ApiJsonMapper.mapOrderStatus(it).name } ?: o.status,
                                         etaMinutes = eta ?: o.etaMinutes,
                                         riderName = riderName ?: o.riderName,
-                                        riderPhone = riderPhone ?: o.riderPhone
+                                        riderPhone = riderPhone ?: o.riderPhone,
+                                        deliveryOtp = otp ?: o.deliveryOtp
                                     )
                                 }
                             }
@@ -1396,11 +1431,11 @@ class ApiQuickiStore(
                 if (o.id != orderId) o
                 else o.copy(
                     status = snap.status.takeIf { it.isNotBlank() }?.let { ApiJsonMapper.mapOrderStatus(it).name } ?: o.status,
-                    etaMinutes = snap.etaMinutes ?: o.etaMinutes,
+                    etaMinutes = snap.etaMinutes?.takeIf { it > 0L } ?: o.etaMinutes,
                     distanceKm = snap.distanceKm ?: o.distanceKm,
                     speedKmh = snap.speedKmh ?: o.speedKmh,
-                    riderName = snap.riderName ?: o.riderName,
-                    riderPhone = snap.riderPhone ?: o.riderPhone,
+                    riderName = snap.riderName?.takeIf { it.isNotBlank() } ?: o.riderName,
+                    riderPhone = snap.riderPhone?.takeIf { it.isNotBlank() } ?: o.riderPhone,
                     riderLat = snap.riderLat ?: o.riderLat,
                     riderLng = snap.riderLng ?: o.riderLng,
                     pickupLat = snap.pickupLat ?: o.pickupLat,
@@ -1408,7 +1443,8 @@ class ApiQuickiStore(
                     dropLat = snap.dropLat ?: o.dropLat,
                     dropLng = snap.dropLng ?: o.dropLng,
                     trackingChannel = snap.trackingChannel ?: o.trackingChannel,
-                    riderChannel = snap.riderChannel ?: o.riderChannel
+                    riderChannel = snap.riderChannel ?: o.riderChannel,
+                    deliveryOtp = snap.deliveryOtp?.takeIf { it.isNotBlank() && it != "0000" } ?: o.deliveryOtp
                 )
             }
         }
@@ -1431,18 +1467,22 @@ class ApiQuickiStore(
     }
 
     private fun mergeOrderWithTracking(fresh: Order, old: Order): Order = fresh.copy(
-        deliveryOtp = fresh.deliveryOtp.ifBlank { old.deliveryOtp },
+        deliveryOtp = fresh.deliveryOtp.takeIf { it.isNotBlank() && it != "0000" }
+            ?: old.deliveryOtp.takeIf { it.isNotBlank() && it != "0000" }.orEmpty(),
         etaMinutes = if (fresh.etaMinutes > 0L) fresh.etaMinutes else old.etaMinutes,
         distanceKm = fresh.distanceKm ?: old.distanceKm,
         speedKmh = fresh.speedKmh ?: old.speedKmh,
-        riderName = fresh.riderName ?: old.riderName,
-        riderPhone = fresh.riderPhone ?: old.riderPhone,
+        riderName = fresh.riderName?.takeIf { it.isNotBlank() } ?: old.riderName,
+        riderPhone = fresh.riderPhone?.takeIf { it.isNotBlank() } ?: old.riderPhone,
         riderLat = fresh.riderLat ?: old.riderLat,
         riderLng = fresh.riderLng ?: old.riderLng,
         pickupLat = fresh.pickupLat ?: old.pickupLat,
         pickupLng = fresh.pickupLng ?: old.pickupLng,
         dropLat = fresh.dropLat ?: old.dropLat,
-        dropLng = fresh.dropLng ?: old.dropLng
+        dropLng = fresh.dropLng ?: old.dropLng,
+        items = fresh.items.ifEmpty { old.items },
+        addressText = fresh.addressText.ifBlank { old.addressText },
+        storeName = fresh.storeName.takeIf { it.isNotBlank() && it != "Quiki Store" } ?: old.storeName.ifBlank { fresh.storeName }
     )
 
     private fun resolveActiveAddress(addressText: String): Address? {

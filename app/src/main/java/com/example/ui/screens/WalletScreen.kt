@@ -85,7 +85,7 @@ import com.example.ui.theme.SuccessGreen
 
 private enum class WalletTopUpMethod(val code: String, val title: String, val subtitle: String) {
     TEST_PAY("TEST_PAY", "Test Pay (Instant)", "Testing mode • Adds money immediately"),
-    RAZORPAY("RAZORPAY", "Razorpay Online", "UPI, Cards & NetBanking")
+    RAZORPAY("RAZORPAY", "Pay Online", "UPI, Cards & NetBanking")
 }
 
 @Composable
@@ -390,7 +390,7 @@ fun WalletScreen(
                             .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 14.dp)
                     ) {
                         Text(
-                            text = "Online wallet top-ups require Razorpay capture. Configure RAZORPAY_KEY_ID on the server to enable instant wallet top-ups.",
+                            text = "Online wallet top-ups are temporarily unavailable. Please configure the payment gateway on the server to enable instant top-ups.",
                             style = MaterialTheme.typography.labelSmall,
                             color = accent.textPrimary,
                             modifier = Modifier.padding(12.dp)

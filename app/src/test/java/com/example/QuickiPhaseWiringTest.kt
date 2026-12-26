@@ -2,9 +2,16 @@ package com.example
 
 import com.example.core.PendingPaymentPref
 import com.example.core.QuickiPrefsDataStore
+import com.example.core.RazorpayCoordinator
+import com.example.data.model.Address
 import com.example.data.model.CartItem
 import com.example.data.model.CartState
+import com.example.data.model.OnlinePaymentCategory
+import com.example.data.model.Order
+import com.example.data.model.PaymentMethod
+import com.example.data.model.Store
 import com.example.data.model.Vertical
+import com.example.data.model.resolveOrderMapCoordinates
 import com.example.data.remote.ApiJsonMapper
 import com.example.data.remote.QuickiApiException
 import com.example.data.remote.QuoteResult
@@ -414,4 +421,130 @@ class QuickiPhaseWiringTest {
         assertEquals("ERASURE", privacyReq.requestType.uppercase())
         assertEquals("PENDING", privacyReq.status.uppercase())
     }
+
+    @Test
+    fun `parseOrder never fabricates fake 0000 OTP or 25 min ETA when fields are absent`() {
+        val bareOrder = ApiJsonMapper.parseOrder(
+            JSONObject()
+                .put("id", "ord_bare_1")
+                .put("status", "placed")
+                .put("total_paise", 25000)
+        )
+        assertEquals("", bareOrder.deliveryOtp)
+        assertEquals(0L, bareOrder.etaMinutes)
+        assertNull(bareOrder.riderName)
+        assertNull(bareOrder.riderLat)
+        assertNull(bareOrder.pickupLat)
+        assertNull(bareOrder.dropLat)
+
+        val sentinelOtpOrder = ApiJsonMapper.parseOrder(
+            JSONObject()
+                .put("id", "ord_sentinel_1")
+                .put("delivery_otp", "0000")
+                .put("eta_minutes", 0)
+        )
+        assertEquals("", sentinelOtpOrder.deliveryOtp)
+        assertEquals(0L, sentinelOtpOrder.etaMinutes)
+    }
+
+    @Test
+    fun `parseOrder extracts real owner OTP, orderNo, ETA, partner, and location objects`() {
+        val rich = ApiJsonMapper.parseOrder(
+            JSONObject()
+                .put("id", "ord_real_42")
+                .put("order_no", "QK-2026-42")
+                .put("store", JSONObject().put("store_name", "Fresh Basket"))
+                .put("vertical", "grocery")
+                .put("delivery_otp_owner_only", "4829")
+                .put("estimated_delivery_minutes", 18)
+                .put("delivery_partner", JSONObject().put("full_name", "Suresh K").put("phone", "+919876543210"))
+                .put("store_location", JSONObject().put("lat", 12.9716).put("lng", 77.5946))
+                .put("delivery_location", JSONObject().put("lat", 12.9810).put("lng", 77.6050))
+                .put("live_rider_location", JSONObject().put("lat", 12.9755).put("lng", 77.5990))
+        )
+        assertEquals("QK-2026-42", rich.orderNo)
+        assertEquals("Fresh Basket", rich.storeName)
+        assertEquals("4829", rich.deliveryOtp)
+        assertEquals(18L, rich.etaMinutes)
+        assertEquals("Suresh K", rich.riderName)
+        assertEquals("+919876543210", rich.riderPhone)
+        assertEquals(12.9716, rich.pickupLat!!, 0.0001)
+        assertEquals(12.9810, rich.dropLat!!, 0.0001)
+        assertEquals(12.9755, rich.riderLat!!, 0.0001)
+    }
+
+    @Test
+    fun `Pay Online labels hide Razorpay branding and configure UPI vs Cards checkout options`() {
+        assertEquals("Pay Online", PaymentMethod.RAZORPAY.label)
+        assertFalse(PaymentMethod.RAZORPAY.label.contains("Razorpay", ignoreCase = true))
+        assertFalse(PaymentMethod.RAZORPAY.subtitle.contains("Razorpay", ignoreCase = true))
+
+        assertEquals("upi", OnlinePaymentCategory.UPI.rzpMethod)
+        assertEquals("card", OnlinePaymentCategory.CARD.rzpMethod)
+
+        val upiOptions = RazorpayCoordinator.buildCheckoutOptionsJson(
+            amountRupees = 349,
+            customerName = "Aarav",
+            customerEmail = "aarav@example.com",
+            customerPhone = "9876543210",
+            description = "Quiki Order",
+            preferredMethod = OnlinePaymentCategory.UPI.rzpMethod
+        )
+        assertEquals("Quiki", upiOptions.getString("name"))
+        assertEquals("upi", upiOptions.getJSONObject("prefill").getString("method"))
+        val upiDisplay = upiOptions.getJSONObject("config").getJSONObject("display")
+        assertEquals(
+            "upi",
+            upiDisplay.getJSONObject("blocks").getJSONObject("preferred")
+                .getJSONArray("instruments").getJSONObject(0).getString("method")
+        )
+
+        val cardOptions = RazorpayCoordinator.buildCheckoutOptionsJson(
+            amountRupees = 499,
+            customerName = "Aarav",
+            customerEmail = "aarav@example.com",
+            customerPhone = "9876543210",
+            description = "Quiki Order",
+            preferredMethod = OnlinePaymentCategory.CARD.rzpMethod
+        )
+        assertEquals("card", cardOptions.getJSONObject("prefill").getString("method"))
+        val cardDisplay = cardOptions.getJSONObject("config").getJSONObject("display")
+        assertEquals(
+            "card",
+            cardDisplay.getJSONObject("blocks").getJSONObject("preferred")
+                .getJSONArray("instruments").getJSONObject(0).getString("method")
+        )
+    }
+
+    @Test
+    fun `resolveOrderMapCoordinates fills missing order pickup and drop coords from Store and Address records`() {
+        val bareOrder = Order(
+            id = "ord_track_99",
+            storeId = "store_7",
+            storeName = "Spice Route",
+            addressText = "42 MG Road, Near Metro, Bengaluru - 560001"
+        )
+        val stores = listOf(
+            Store(id = "store_7", name = "Spice Route", lat = 12.9716, lng = 77.5946)
+        )
+        val addresses = listOf(
+            Address(
+                id = "addr_1",
+                label = "Home",
+                fullAddress = "42 MG Road",
+                city = "Bengaluru",
+                pincode = "560001",
+                lat = 12.9789,
+                lng = 77.6042
+            )
+        )
+
+        val resolved = resolveOrderMapCoordinates(bareOrder, stores, addresses)
+        assertEquals(12.9716, resolved.pickupLat!!, 0.0001)
+        assertEquals(77.5946, resolved.pickupLng!!, 0.0001)
+        assertEquals(12.9789, resolved.dropLat!!, 0.0001)
+        assertEquals(77.6042, resolved.dropLng!!, 0.0001)
+        assertNull(resolved.riderLat)
+    }
 }
+

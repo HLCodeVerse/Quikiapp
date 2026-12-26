@@ -98,11 +98,13 @@ import com.example.core.QuickiPrefsDataStore
 import com.example.core.RazorpayCoordinator
 import com.example.core.safeEnum
 import com.example.data.model.Address
+import com.example.data.model.OnlinePaymentCategory
 import com.example.data.model.PaymentMethod
 import com.example.data.model.ServiceProvider
 import com.example.data.model.ServiceType
 import com.example.data.model.UiState
 import com.example.data.model.Vertical
+import com.example.data.model.resolveOrderMapCoordinates
 import com.example.data.remote.QuickiApiClient
 import com.example.data.remote.QuickiWebSocketClient
 import com.example.data.repository.ApiQuickiStore
@@ -795,48 +797,40 @@ private fun AuthenticatedQuickiApp(
                         val fromTab = tabOrder[initialState.destination.route]
                         val toTab = tabOrder[targetState.destination.route]
                         if (fromTab != null && toTab != null && fromTab != toTab) {
-                            val dir = if (toTab > fromTab) 1 else -1
-                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 5 * dir } +
-                                fadeIn(tween(240, easing = FastOutSlowInEasing))
+                            fadeIn(tween(130, easing = FastOutSlowInEasing))
                         } else {
-                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 6 } +
-                                fadeIn(tween(220))
+                            slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { it / 12 } +
+                                fadeIn(tween(160))
                         }
                     },
                     exitTransition = {
                         val fromTab = tabOrder[initialState.destination.route]
                         val toTab = tabOrder[targetState.destination.route]
                         if (fromTab != null && toTab != null && fromTab != toTab) {
-                            val dir = if (toTab > fromTab) -1 else 1
-                            slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 6 * dir } +
-                                fadeOut(tween(180))
+                            fadeOut(tween(90))
                         } else {
-                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { -it / 8 } +
-                                fadeOut(tween(160))
+                            slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { -it / 14 } +
+                                fadeOut(tween(120))
                         }
                     },
                     popEnterTransition = {
                         val fromTab = tabOrder[initialState.destination.route]
                         val toTab = tabOrder[targetState.destination.route]
                         if (fromTab != null && toTab != null && fromTab != toTab) {
-                            val dir = if (toTab > fromTab) 1 else -1
-                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 5 * dir } +
-                                fadeIn(tween(240, easing = FastOutSlowInEasing))
+                            fadeIn(tween(130, easing = FastOutSlowInEasing))
                         } else {
-                            slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { -it / 6 } +
-                                fadeIn(tween(220))
+                            slideInHorizontally(tween(180, easing = FastOutSlowInEasing)) { -it / 12 } +
+                                fadeIn(tween(160))
                         }
                     },
                     popExitTransition = {
                         val fromTab = tabOrder[initialState.destination.route]
                         val toTab = tabOrder[targetState.destination.route]
                         if (fromTab != null && toTab != null && fromTab != toTab) {
-                            val dir = if (toTab > fromTab) -1 else 1
-                            slideOutHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 6 * dir } +
-                                fadeOut(tween(180))
+                            fadeOut(tween(90))
                         } else {
-                            slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 6 } +
-                                fadeOut(tween(160))
+                            slideOutHorizontally(tween(150, easing = FastOutSlowInEasing)) { it / 12 } +
+                                fadeOut(tween(120))
                         }
                     }
                 ) {
@@ -1334,7 +1328,9 @@ private fun AuthenticatedQuickiApp(
                                         navigateToCheckoutOnSuccess = true
                                     )
                                 } else {
-                                    navController.navigate(Routes.CHECKOUT)
+                                    navController.navigate(Routes.CHECKOUT) {
+                                        launchSingleTop = true
+                                    }
                                 }
                             },
                             onBrowseHome = {
@@ -1354,7 +1350,7 @@ private fun AuthenticatedQuickiApp(
                                 confirmLabel = "Save & Continue"
                             )
                         }
-                        val handlePlaceOrder: (String, PaymentMethod, Int) -> Unit = { addr, payment, tipRupees ->
+                        val handlePlaceOrderWithCategory: (String, PaymentMethod, Int, OnlinePaymentCategory?) -> Unit = { addr, payment, tipRupees, onlineCat ->
                             val matched = addressesList.firstOrNull { it.formattedLine == addr } ?: defaultAddress
                             if (matched == null || !matched.isCheckoutComplete) {
                                 val missing = matched?.missingCheckoutFields?.joinToString(", ")
@@ -1364,7 +1360,7 @@ private fun AuthenticatedQuickiApp(
                             } else if (payment == PaymentMethod.RAZORPAY) {
                                 val activity = context.findActivity()
                                 if (activity == null) {
-                                    vm.emitMessage("Unable to open Razorpay checkout from this screen.")
+                                    vm.emitMessage("Unable to open online payment from this screen.")
                                 } else {
                                     vm.prepareOrderRazorpay(addr, tipRupees = tipRupees) { pending ->
                                         pendingRazorpay = PendingRazorpayAction.OrderAction(pending)
@@ -1378,7 +1374,8 @@ private fun AuthenticatedQuickiApp(
                                             description = "Quiki Order • ${cart.storeName}",
                                             keyIdOverride = pending.paymentCreate.razorpayKeyId,
                                             razorpayOrderId = pending.paymentCreate.razorpayOrderId,
-                                            amountPaiseOverride = pending.paymentCreate.amountPaise
+                                            amountPaiseOverride = pending.paymentCreate.amountPaise,
+                                            preferredMethod = onlineCat?.rzpMethod
                                         )
                                     }
                                 }
@@ -1401,14 +1398,15 @@ private fun AuthenticatedQuickiApp(
                             onBack = { navController.popBackStack() },
                             onAddAddress = { navController.navigate(Routes.ADDRESSES) },
                             onToggleRedeemCoins = { vm.toggleRedeemCoins() },
-                            onPlaceOrder = { addr, payment -> handlePlaceOrder(addr, payment, 0) },
+                            onPlaceOrder = { addr, payment -> handlePlaceOrderWithCategory(addr, payment, 0, null) },
                             serverQuote = activeQuoteState,
                             quoteLoading = quoteLoading,
                             onRefreshQuote = { addr, tip -> vm.fetchOrderQuote(addr, tip) },
-                            onPlaceOrderWithTip = handlePlaceOrder,
+                            onPlaceOrderWithTip = { addr, payment, tip -> handlePlaceOrderWithCategory(addr, payment, tip, null) },
                             onEditAddressWithMap = openCheckoutLocationSheet,
                             onIncrementItem = { vm.incrementCartItem(it) },
-                            onDecrementItem = { vm.decrementCartItem(it) }
+                            onDecrementItem = { vm.decrementCartItem(it) },
+                            onPlaceOrderWithOnlineCategory = handlePlaceOrderWithCategory
                         )
                     }
 
@@ -1418,35 +1416,29 @@ private fun AuthenticatedQuickiApp(
                     ) { backStack ->
                         val orderId = backStack.arguments?.getString("orderId").orEmpty()
                         val createdOrder = (ordersState as? UiState.Success)?.data?.firstOrNull { it.id == orderId }
-                        val isGrocery = createdOrder?.vertical.equals(Vertical.GROCERY.name, ignoreCase = true)
-                        val meta = buildList {
-                            add("Order ID" to (createdOrder?.id?.take(10)?.uppercase() ?: orderId.take(10).uppercase()))
-                            if (!createdOrder?.storeName.isNullOrBlank()) {
-                                add("Store" to createdOrder.storeName)
-                            }
-                            if (createdOrder != null && createdOrder.etaMinutes > 0L) {
-                                add("Est. Arrival" to "${createdOrder.etaMinutes} min")
-                            }
-                            if (createdOrder != null && createdOrder.paymentMethod.isNotBlank()) {
-                                val method = com.example.core.safeEnum(createdOrder.paymentMethod, PaymentMethod.CASH_ON_DELIVERY)
-                                add("Payment" to "${method.label} (${createdOrder.paymentStatus.ifBlank { "Pending" }})")
-                            }
-                            if (createdOrder != null && createdOrder.deliveryOtp.isNotBlank()) {
-                                add("Delivery OTP" to createdOrder.deliveryOtp)
+                        var fetchedOnce by remember(orderId) { mutableStateOf(false) }
+                        LaunchedEffect(orderId) {
+                            if (orderId.isNotBlank()) {
+                                vm.refreshOrderDetail(orderId)
+                                fetchedOnce = true
                             }
                         }
+                        val isGrocery = createdOrder?.vertical.equals(Vertical.GROCERY.name, ignoreCase = true)
                         OrderSuccessScreen(
-                            title = "Order Placed Successfully!",
+                            title = "Order Confirmed!",
                             subtitle = if (isGrocery) {
                                 "Your grocery order is confirmed and being packed."
                             } else {
-                                "Your order is confirmed. Follow live updates on the map."
+                                "Your order has been sent to the store."
                             },
-                            primaryLabel = "Track Order",
-                            metaLines = meta,
+                            primaryLabel = "Track Order Live",
+                            secondaryLabel = "Back to Home",
+                            order = createdOrder,
+                            isLoadingOrder = !fetchedOnce || createdOrder == null || createdOrder.deliveryOtp.isBlank(),
                             onPrimary = {
                                 navController.navigate("order_track/$orderId") {
                                     popUpTo(Routes.HOME) { inclusive = false }
+                                    launchSingleTop = true
                                 }
                             },
                             onSecondary = {
@@ -1495,7 +1487,20 @@ private fun AuthenticatedQuickiApp(
                         arguments = listOf(navArgument("orderId") { type = NavType.StringType })
                     ) { backStack ->
                         val orderId = backStack.arguments?.getString("orderId").orEmpty()
-                        val order = (ordersState as? UiState.Success)?.data?.find { it.id == orderId }
+                        val rawOrder = (ordersState as? UiState.Success)?.data?.find { it.id == orderId }
+                        val order = remember(rawOrder, storesList, addressesList) {
+                            rawOrder?.let { base ->
+                                val coords = resolveOrderMapCoordinates(base, storesList, addressesList)
+                                base.copy(
+                                    pickupLat = coords.pickupLat,
+                                    pickupLng = coords.pickupLng,
+                                    dropLat = coords.dropLat,
+                                    dropLng = coords.dropLng,
+                                    riderLat = coords.riderLat,
+                                    riderLng = coords.riderLng
+                                )
+                            }
+                        }
                         val nowMs by vm.nowMs.collectAsStateWithLifecycle()
                         DisposableEffect(orderId) {
                             if (orderId.isNotBlank()) vm.connectOrderTracking(orderId)
@@ -1656,7 +1661,7 @@ private fun AuthenticatedQuickiApp(
                                     if (payment == PaymentMethod.RAZORPAY) {
                                         val activity = context.findActivity()
                                         if (activity == null) {
-                                            vm.emitMessage("Unable to open Razorpay checkout from this screen.")
+                                            vm.emitMessage("Unable to open online payment from this screen.")
                                         } else {
                                             vm.prepareBookingRazorpay(provider, dateKey, slot, serviceAddr, notes, packageId) { pending ->
                                                 pendingRazorpay = PendingRazorpayAction.BookingAction(pending)

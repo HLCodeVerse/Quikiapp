@@ -144,7 +144,8 @@ data class TrackingSnapshotDto(
     val dropLat: Double?,
     val dropLng: Double?,
     val trackingChannel: String?,
-    val riderChannel: String?
+    val riderChannel: String?,
+    val deliveryOtp: String? = null
 )
 
 data class WsEvent(
@@ -943,17 +944,56 @@ object ApiJsonMapper {
             return if (p >= 0L) paiseToRupees(p) else obj.optLongCompat(rupeesKey, default = 0L)
         }
 
-        val (pickupLat, pickupLng) = extractGeoPair(obj.optJSONObject("pickup_location") ?: obj.optJSONObject("pickupLocation"))
-        val (dropLat, dropLng) = extractGeoPair(obj.optJSONObject("drop_location") ?: obj.optJSONObject("dropLocation"))
-        val (riderLat, riderLng) = extractGeoPair(obj.optJSONObject("rider_location") ?: obj.optJSONObject("riderLocation"))
+        val storeObj = obj.optJSONObject("store")
+        val (pickupLat, pickupLng) = extractGeoPair(
+            obj.optJSONObject("pickup_location")
+                ?: obj.optJSONObject("pickupLocation")
+                ?: obj.optJSONObject("store_location")
+                ?: obj.optJSONObject("storeLocation")
+                ?: storeObj
+                ?: storeObj?.optJSONObject("location")
+        )
+        val (dropLat, dropLng) = extractGeoPair(
+            obj.optJSONObject("drop_location")
+                ?: obj.optJSONObject("dropLocation")
+                ?: obj.optJSONObject("delivery_location")
+                ?: obj.optJSONObject("deliveryLocation")
+                ?: obj.optJSONObject("delivery_address")
+                ?: obj.optJSONObject("shipping_address")
+                ?: addrSnap
+                ?: addrSnap?.optJSONObject("location")
+        )
+        val (riderLat, riderLng) = extractGeoPair(
+            obj.optJSONObject("rider_location")
+                ?: obj.optJSONObject("riderLocation")
+                ?: obj.optJSONObject("live_rider_location")
+        )
         val riderObj = obj.optJSONObject("rider")
+            ?: obj.optJSONObject("delivery_partner")
+            ?: obj.optJSONObject("driver")
+        val rawOtp = obj.optStringOrNull(
+            "delivery_otp",
+            "deliveryOtp",
+            "delivery_otp_owner_only",
+            "handover_otp",
+            "handoverOtp",
+            "otp",
+            "delivery_code"
+        )?.trim().orEmpty().takeIf { it.isNotBlank() && it != "0000" }.orEmpty()
+        val parsedEta = obj.optLongCompat(
+            "eta_minutes",
+            "etaMinutes",
+            "estimated_minutes",
+            "estimated_delivery_minutes",
+            default = 0L
+        ).coerceAtLeast(0L)
 
         return Order(
             id = obj.optStringOrNull("id").orEmpty(),
             userId = obj.optStringOrNull("user_id", "userId").orEmpty(),
             storeId = obj.optStringOrNull("store_id", "storeId").orEmpty(),
             storeName = obj.optStringOrNull("store_name", "storeName")
-                ?: obj.optJSONObject("store")?.optStringOrNull("name")
+                ?: obj.optJSONObject("store")?.optStringOrNull("name", "store_name")
                 ?: "Quiki Store",
             vertical = mapVertical(obj.optStringOrNull("vertical")).name,
             items = lineItems,
@@ -974,8 +1014,8 @@ object ApiJsonMapper {
             addressText = addrText,
             paymentMethod = mapPaymentMethod(obj.optStringOrNull("payment_method", "paymentMethod")).name,
             status = mapOrderStatus(obj.optStringOrNull("status")).name,
-            deliveryOtp = obj.optStringOrNull("delivery_otp", "deliveryOtp", "delivery_otp_owner_only", "otp", "handover_otp", "handoverOtp") ?: "0000",
-            etaMinutes = obj.optLongCompat("eta_minutes", "etaMinutes", default = 25L),
+            deliveryOtp = rawOtp,
+            etaMinutes = parsedEta,
             distanceKm = obj.optDoubleOrNull("distance_km", "distanceKm"),
             speedKmh = obj.optDoubleOrNull("speed_kmh", "speedKmh"),
             statusChangedAtMs = System.currentTimeMillis(),

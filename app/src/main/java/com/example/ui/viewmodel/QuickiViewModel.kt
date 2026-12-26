@@ -1321,6 +1321,13 @@ class QuickiViewModel(
         }
     }
 
+    fun refreshOrderDetail(orderId: String) {
+        if (orderId.isBlank()) return
+        viewModelScope.launch {
+            repository.refreshOrderDetail(orderId)
+        }
+    }
+
     fun connectOrderTracking(orderId: String) {
         repository.startOrderTracking(orderId)
     }
