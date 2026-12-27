@@ -1985,14 +1985,18 @@ private fun AuthenticatedQuickiApp(
                         LaunchedEffect(tid) {
                             if (tid.isNotBlank()) vm.loadTicketDetail(tid)
                         }
+                        val isAiTyping by vm.isAiTyping.collectAsStateWithLifecycle()
                         LiveSupportChatScreen(
                             ticket = selectedTicketDetail,
+                            recentOrders = (ordersState as? UiState.Success)?.data?.take(2).orEmpty(),
+                            isAiTyping = isAiTyping,
                             onBack = {
                                 vm.clearSelectedTicket()
                                 navController.popBackStack()
                             },
                             onRefreshTicket = { vm.loadTicketDetail(it) },
                             onSendMessage = { id, msg, onSent -> vm.sendTicketMessage(id, msg, onSent) },
+                            onEscalateToExecutive = { id, reason -> vm.escalateTicket(id, reason) },
                             onToggleStatus = { id, st -> vm.updateTicketStatus(id, st) }
                         )
                     }

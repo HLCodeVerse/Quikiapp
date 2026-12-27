@@ -1,7 +1,25 @@
 package com.example.ui.screens
 
+import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.DisposableEffect
+import java.util.Locale
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -470,7 +488,7 @@ fun HelpAndSupportScreen(
                         Text("Select order to chat about", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = accent.textMuted)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             items(orders.take(8), key = { "sup_ord_${it.id}" }) { ord ->
-                                val label = ord.orderNo?.takeIf { it.isNotBlank() } ?: ord.storeName.ifBlank { ord.id.take(8) }
+                                val label = (ord.orderNo ?: ord.id.take(8))?.takeIf { it.isNotBlank() } ?: ord.storeName.ifBlank { ord.id.take(8) }
                                 FilterChip(
                                     selected = refId == ord.id,
                                     onClick = { refId = if (refId == ord.id) "" else ord.id },
@@ -870,21 +888,78 @@ private fun PreferenceSwitchRow(
 
 
 /**
- * Dedicated full-screen Live Chat with Support Executive window.
- * Connects directly to GET /v1/tickets/:id and POST /v1/tickets/:id/messages with live 3s polling.
+ * Dedicated full-screen Live Chat with Quiki AI Support & Support Executive handoff.
+ * Supports latest-2 order picker, predefined quick suggestions, voice input (Mic),
+ * Text-to-Speech (TTS), typing dots animation, and seamless in-window executive escalation.
  */
 @Composable
 fun LiveSupportChatScreen(
     ticket: SupportTicket?,
+    recentOrders: List<Order> = emptyList(),
+    isAiTyping: Boolean = false,
     onBack: () -> Unit,
     onRefreshTicket: (String) -> Unit,
     onSendMessage: (ticketId: String, message: String, onSent: () -> Unit) -> Unit,
+    onEscalateToExecutive: (ticketId: String, reason: String?) -> Unit = { _, _ -> },
     onToggleStatus: (ticketId: String, nextStatus: String) -> Unit
 ) {
     val accent = LocalQuickiAccent.current
+    val context = LocalContext.current
     var draft by remember { mutableStateOf("") }
+    var selectedOrderId by remember(ticket?.id) { mutableStateOf(ticket?.orderId) }
+    var autoSpeak by remember { mutableStateOf(false) }
+    var ttsReady by remember { mutableStateOf(false) }
     val chatListState = rememberLazyListState()
     val isClosed = ticket?.status?.equals("CLOSED", true) == true || ticket?.status?.equals("RESOLVED", true) == true
+    val isExecutiveMode = ticket?.status?.equals("ESCALATED", true) == true
+
+    val tts = remember(context) {
+        var engine: TextToSpeech? = null
+        engine = TextToSpeech(context.applicationContext) { status ->
+            if (status == TextToSpeech.SUCCESS) {
+                engine?.language = Locale("en", "IN")
+                ttsReady = true
+            }
+        }
+        engine
+    }
+    DisposableEffect(tts) {
+        onDispose {
+            runCatching {
+                tts.stop()
+                tts.shutdown()
+            }
+        }
+    }
+    fun speakText(text: String) {
+        if (ttsReady && text.isNotBlank()) {
+            val clean = text.replace("*", "").replace("_", "")
+            tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "quiki_msg_${System.currentTimeMillis()}")
+        }
+    }
+
+    val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            if (!spoken.isNullOrBlank()) {
+                draft = if (draft.isBlank()) spoken else "${draft.trim()} $spoken"
+            }
+        }
+    }
+
+    var lastSpokenMsgId by remember(ticket?.id) { mutableStateOf<String?>(null) }
+    LaunchedEffect(ticket?.messages?.size, autoSpeak) {
+        val msgs = ticket?.messages.orEmpty()
+        if (msgs.isNotEmpty()) {
+            chatListState.animateScrollToItem(msgs.size - 1)
+            val last = msgs.last()
+            val isMine = last.senderRole.equals("customer", true) || last.senderRole.equals("user", true)
+            if (autoSpeak && !isMine && last.id != lastSpokenMsgId) {
+                lastSpokenMsgId = last.id
+                speakText(last.message)
+            }
+        }
+    }
 
     LaunchedEffect(ticket?.id, isClosed) {
         val tid = ticket?.id ?: return@LaunchedEffect
@@ -895,11 +970,18 @@ fun LiveSupportChatScreen(
             }
         }
     }
-    LaunchedEffect(ticket?.messages?.size) {
-        val count = ticket?.messages?.size ?: 0
-        if (count > 0) {
-            chatListState.animateScrollToItem(count - 1)
+
+    fun sendWithContext(rawText: String, clearDraft: Boolean = false) {
+        val tid = ticket?.id ?: return
+        val clean = rawText.trim()
+        if (clean.isBlank()) return
+        val pickedOrder = recentOrders.firstOrNull { it.id == selectedOrderId }
+        val payload = if (pickedOrder != null && ticket.orderId == null && !clean.contains((pickedOrder.orderNo ?: pickedOrder.id.take(8)), ignoreCase = true)) {
+            "[Order #${(pickedOrder.orderNo ?: pickedOrder.id.take(8))} ? ${pickedOrder.storeName}] $clean"
+        } else {
+            clean
         }
+        onSendMessage(tid, payload) { if (clearDraft) draft = "" }
     }
 
     Column(
@@ -909,7 +991,7 @@ fun LiveSupportChatScreen(
             .navigationBarsPadding()
             .imePadding()
     ) {
-        // Live Executive Chat Header
+        // Live AI / Executive Chat Header
         Surface(
             color = Color.White,
             shadowElevation = 2.dp,
@@ -920,48 +1002,69 @@ fun LiveSupportChatScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = accent.textPrimary)
                 }
                 Surface(
                     shape = CircleShape,
-                    color = Color(0xFF10B981).copy(alpha = 0.14f),
-                    modifier = Modifier.size(40.dp)
+                    color = if (isExecutiveMode) Color(0xFF10B981).copy(alpha = 0.14f) else Color(0xFF6366F1).copy(alpha = 0.14f),
+                    modifier = Modifier.size(38.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.SupportAgent, contentDescription = null, tint = Color(0xFF059669), modifier = Modifier.size(22.dp))
+                        Icon(
+                            imageVector = if (isExecutiveMode) Icons.Filled.SupportAgent else Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            tint = if (isExecutiveMode) Color(0xFF059669) else Color(0xFF4F46E5),
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "Support Executive",
+                            text = if (isExecutiveMode) "Support Executive" else "Quiki AI Support",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = accent.textPrimary
+                            color = accent.textPrimary,
+                            maxLines = 1
                         )
                         if (!isClosed) {
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(Color(0xFF10B981))
+                                    .background(if (isExecutiveMode) Color(0xFF10B981) else Color(0xFF6366F1))
                             )
                         }
                     }
                     Text(
-                        text = ticket?.subject?.ifBlank { "Live Support Chat" } ?: "Connecting to executive...",
+                        text = if (isAiTyping) "Typing..." else (ticket?.subject?.ifBlank { "Live Support Chat" } ?: "Connecting..."),
                         style = MaterialTheme.typography.labelSmall,
                         color = accent.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                if (ticket != null) {
+                IconButton(onClick = { autoSpeak = !autoSpeak; if (!autoSpeak) tts.stop() }) {
+                    Icon(
+                        imageVector = if (autoSpeak) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
+                        contentDescription = if (autoSpeak) "Disable voice reply" else "Enable voice reply",
+                        tint = if (autoSpeak) accent.primary else accent.textMuted
+                    )
+                }
+                if (ticket != null && !isClosed && !isExecutiveMode) {
+                    TextButton(onClick = { onEscalateToExecutive(ticket.id, "Customer requested human executive") }) {
+                        Text(
+                            text = "Executive",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = Color(0xFF059669)
+                        )
+                    }
+                } else if (ticket != null) {
                     TextButton(onClick = { onToggleStatus(ticket.id, if (isClosed) "OPEN" else "CLOSED") }) {
                         Text(
-                            text = if (isClosed) "Reopen" else "End Chat",
+                            text = if (isClosed) "Reopen" else "End",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = if (isClosed) accent.primary else accent.danger
                         )
@@ -975,6 +1078,62 @@ fun LiveSupportChatScreen(
                 Text("Loading live chat...", style = MaterialTheme.typography.bodyMedium, color = accent.textMuted)
             }
         } else {
+            // Latest 2 orders picker so customer can select which order they are asking/complaining about
+            if (recentOrders.isNotEmpty() && !isClosed) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color.White)
+                        .padding(vertical = 6.dp)
+                ) {
+                    Text(
+                        text = "Select order for this issue (latest 2):",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = accent.textMuted,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp)
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(recentOrders.take(2), key = { it.id }) { ord ->
+                            val picked = selectedOrderId == ord.id
+                            Surface(
+                                onClick = {
+                                    selectedOrderId = if (picked) null else ord.id
+                                    if (!picked) {
+                                        draft = "Need help with Order #${(ord.orderNo ?: ord.id.take(8))} (${ord.storeName}): "
+                                    }
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (picked) accent.primary.copy(alpha = 0.12f) else Color(0xFFF3F4F6),
+                                border = BorderStroke(1.dp, if (picked) accent.primary else accent.border)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.ReceiptLong,
+                                        contentDescription = null,
+                                        tint = if (picked) accent.primary else accent.textMuted,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "#${(ord.orderNo ?: ord.id.take(8))} ? ${ord.storeName} ? ?${ord.total}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (picked) accent.primary else accent.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             LazyColumn(
                 state = chatListState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -984,19 +1143,24 @@ fun LiveSupportChatScreen(
                 item(key = "chat_intro") {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFE0F2FE),
+                        color = if (isExecutiveMode) Color(0xFFECFDF5) else Color(0xFFEEF2FF),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Ticket #${ticket.ticketNo ?: ticket.id.take(8)} • ${ticket.category.uppercase()} • Live Support",
+                            text = if (isExecutiveMode) {
+                                "Ticket #${ticket.ticketNo ?: ticket.id.take(8)} ? Connected to Live Support Executive"
+                            } else {
+                                "Ticket #${ticket.ticketNo ?: ticket.id.take(8)} ? Quiki AI Assistant can check your orders, wallet & policies ? or tap Executive anytime."
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = Color(0xFF0369A1),
+                            color = if (isExecutiveMode) Color(0xFF047857) else Color(0xFF3730A3),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         )
                     }
                 }
                 items(ticket.messages, key = { it.id }) { msg ->
                     val isMine = msg.senderRole.equals("customer", true) || msg.senderRole.equals("user", true)
+                    val isAi = msg.senderRole.equals("ai_assistant", true)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
@@ -1010,16 +1174,30 @@ fun LiveSupportChatScreen(
                                 bottomStart = if (isMine) 16.dp else 4.dp,
                                 bottomEnd = if (isMine) 4.dp else 16.dp
                             ),
-                            modifier = Modifier.widthIn(max = 285.dp)
+                            modifier = Modifier.widthIn(max = 295.dp)
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
                                 if (!isMine) {
-                                    Text(
-                                        text = "Support Executive",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                        color = Color(0xFF059669)
-                                    )
-                                    Spacer(Modifier.height(2.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = if (isAi) "Quiki AI Assistant" else "Support Executive",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = if (isAi) Color(0xFF4F46E5) else Color(0xFF059669)
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Filled.VolumeUp,
+                                            contentDescription = "Read aloud",
+                                            tint = accent.textMuted,
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clickable { speakText(msg.message) }
+                                        )
+                                    }
+                                    Spacer(Modifier.height(3.dp))
                                 }
                                 Text(
                                     text = msg.message,
@@ -1036,25 +1214,44 @@ fun LiveSupportChatScreen(
                         }
                     }
                 }
+                if (isAiTyping) {
+                    item(key = "typing_indicator") {
+                        TypingDotsBubble(isExecutive = isExecutiveMode)
+                    }
+                }
             }
 
             if (!isClosed) {
-                val quickReplies = listOf("Where is my order?", "Refund status?", "Item issue")
+                val quickReplies = listOf(
+                    "Where is my order?",
+                    "Missing or wrong item",
+                    "Refund / Wallet status",
+                    "Delivery delay",
+                    "Talk to Executive"
+                )
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(quickReplies) { qr ->
+                        val isEscalateChip = qr == "Talk to Executive"
+                        if (isEscalateChip && isExecutiveMode) return@items
                         Surface(
-                            onClick = { onSendMessage(ticket.id, qr) {} },
+                            onClick = {
+                                if (isEscalateChip) {
+                                    onEscalateToExecutive(ticket.id, "Customer requested human executive")
+                                } else {
+                                    sendWithContext(qr, clearDraft = false)
+                                }
+                            },
                             shape = RoundedCornerShape(QuickiRadius.pill),
-                            color = Color.White,
-                            border = BorderStroke(1.dp, accent.border)
+                            color = if (isEscalateChip) Color(0xFFECFDF5) else Color.White,
+                            border = BorderStroke(1.dp, if (isEscalateChip) Color(0xFF10B981) else accent.border)
                         ) {
                             Text(
                                 text = qr,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = accent.textPrimary,
+                                color = if (isEscalateChip) Color(0xFF047857) else accent.textPrimary,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
                         }
@@ -1069,29 +1266,37 @@ fun LiveSupportChatScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        IconButton(
+                            onClick = {
+                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+                                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your support question")
+                                }
+                                runCatching { voiceLauncher.launch(intent) }
+                            },
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Icon(Icons.Filled.Mic, contentDescription = "Voice input", tint = accent.primary)
+                        }
                         OutlinedTextField(
                             value = draft,
                             onValueChange = { draft = it },
-                            placeholder = { Text("Type a message to executive...") },
+                            placeholder = { Text(if (isExecutiveMode) "Message executive..." else "Ask Quiki AI or speak...") },
                             singleLine = true,
                             shape = RoundedCornerShape(24.dp),
                             modifier = Modifier.weight(1f)
                         )
                         Button(
-                            onClick = {
-                                val text = draft.trim()
-                                if (text.isNotEmpty()) {
-                                    onSendMessage(ticket.id, text) { draft = "" }
-                                }
-                            },
-                            enabled = draft.isNotBlank(),
+                            onClick = { sendWithContext(draft, clearDraft = true) },
+                            enabled = draft.isNotBlank() && !isAiTyping,
                             shape = CircleShape,
                             contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier.size(46.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
                         }
@@ -1106,6 +1311,47 @@ fun LiveSupportChatScreen(
                         modifier = Modifier.padding(14.dp)
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TypingDotsBubble(isExecutive: Boolean) {
+    val accent = LocalQuickiAccent.current
+    val transition = rememberInfiniteTransition(label = "typing_dots")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "dot_phase"
+    )
+    Surface(
+        color = Color.White,
+        border = BorderStroke(1.dp, accent.border),
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                text = if (isExecutive) "Executive" else "Quiki AI",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = if (isExecutive) Color(0xFF059669) else Color(0xFF4F46E5)
+            )
+            repeat(3) { idx ->
+                val active = (phase.toInt() % 3) == idx
+                Box(
+                    modifier = Modifier
+                        .size(if (active) 7.dp else 5.dp)
+                        .clip(CircleShape)
+                        .background((if (isExecutive) Color(0xFF059669) else Color(0xFF4F46E5)).copy(alpha = if (active) 1f else 0.35f))
+                )
             }
         }
     }

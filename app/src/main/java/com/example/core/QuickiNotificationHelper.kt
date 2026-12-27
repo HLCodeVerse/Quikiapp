@@ -8,6 +8,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -16,6 +18,8 @@ import com.example.MainActivity
 import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.messaging.messaging
+import java.net.HttpURLConnection
+import java.net.URL
 
 object QuickiNotificationHelper {
     const val CHANNEL_ORDERS = "quicki_orders"
@@ -77,6 +81,19 @@ object QuickiNotificationHelper {
         }
     }
 
+    fun fetchBitmapSync(imageUrl: String?): Bitmap? {
+        val url = imageUrl?.trim().orEmpty()
+        if (!url.startsWith("http")) return null
+        return runCatching {
+            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 4_000
+                readTimeout = 4_000
+                instanceFollowRedirects = true
+            }
+            conn.inputStream.use { BitmapFactory.decodeStream(it) }
+        }.getOrNull()
+    }
+
     @SuppressLint("MissingPermission")
     fun showOrderOrBookingNotification(
         context: Context,
@@ -84,7 +101,9 @@ object QuickiNotificationHelper {
         body: String,
         notificationId: Int,
         deepLinkRoute: String? = null,
-        channelId: String = CHANNEL_ORDERS
+        channelId: String = CHANNEL_ORDERS,
+        imageBitmap: Bitmap? = null,
+        trackActionLabel: String? = null
     ) {
         ensureChannels(context)
         if (!hasNotificationPermission(context)) return
@@ -109,13 +128,33 @@ object QuickiNotificationHelper {
             .setColor(ContextCompat.getColor(context, R.color.quicki_brand_red))
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(
                 if (channelId == CHANNEL_ORDERS) NotificationCompat.PRIORITY_HIGH
                 else NotificationCompat.PRIORITY_DEFAULT
             )
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
+
+        if (imageBitmap != null) {
+            builder.setLargeIcon(imageBitmap)
+            builder.setStyle(
+                NotificationCompat.BigPictureStyle()
+                    .bigPicture(imageBitmap)
+                    .bigLargeIcon(null as Bitmap?)
+                    .setSummaryText(body)
+            )
+        } else {
+            builder.setStyle(NotificationCompat.BigTextStyle().bigText(body))
+        }
+
+        val isOrderTrack = !deepLinkRoute.isNullOrBlank() && deepLinkRoute.startsWith("order_track/")
+        if (isOrderTrack || !trackActionLabel.isNullOrBlank()) {
+            builder.addAction(
+                R.drawable.ic_notif_bolt,
+                trackActionLabel ?: "Track Live",
+                pendingIntent
+            )
+        }
 
         try {
             notifManager.notify(notificationId, builder.build())

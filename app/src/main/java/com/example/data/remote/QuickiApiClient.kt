@@ -1473,6 +1473,15 @@ class QuickiApiClient(
         return ApiJsonMapper.parseSupportTicket(obj)
     }
 
+    suspend fun escalateTicket(ticketId: String, reason: String? = null): SupportTicket {
+        val body = JSONObject().apply {
+            if (!reason.isNullOrBlank()) put("reason", reason.trim())
+        }
+        val data = requestObject("POST", "/v1/tickets/$ticketId/escalate", body = body, requireAuth = true)
+        val obj = data.optJSONObject("ticket") ?: data
+        return ApiJsonMapper.parseSupportTicket(obj)
+    }
+
     suspend fun bindTicketAttachment(
         ticketId: String,
         objectKey: String,

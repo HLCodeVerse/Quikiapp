@@ -1141,6 +1141,13 @@ class ApiQuickiStore(
         updated
     }
 
+    suspend fun escalateTicket(ticketId: String, reason: String? = null): Result<SupportTicket> = runApiCall {
+        api.escalateTicket(ticketId, reason)
+        val detail = api.getTicketDetail(ticketId)
+        _tickets.update { list -> list.map { if (it.id == ticketId) detail else it } }
+        detail
+    }
+
     suspend fun requestAccountErasure(): Result<Unit> = runApiCall {
         api.createPrivacyRequest("erasure", "Customer requested account deletion in the Android app.")
         Unit

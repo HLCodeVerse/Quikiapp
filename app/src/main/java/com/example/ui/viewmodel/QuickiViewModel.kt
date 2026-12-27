@@ -1400,14 +1400,39 @@ class QuickiViewModel(
         _selectedTicketDetail.value = null
     }
 
+    private val _isAiTyping = MutableStateFlow(false)
+    val isAiTyping: StateFlow<Boolean> = _isAiTyping.asStateFlow()
+
     fun sendTicketMessage(ticketId: String, message: String, onSent: () -> Unit = {}) {
         viewModelScope.launch {
-            repository.postTicketMessage(ticketId, message)
-                .onSuccess {
-                    loadTicketDetail(ticketId)
-                    onSent()
-                }
-                .onFailure { emitError(friendlyError(it, "Could not send message.")) }
+            val isEscalated = _selectedTicketDetail.value?.status?.equals("escalated", true) == true
+            if (!isEscalated) _isAiTyping.value = true
+            try {
+                repository.postTicketMessage(ticketId, message)
+                    .onSuccess {
+                        loadTicketDetail(ticketId)
+                        onSent()
+                    }
+                    .onFailure { emitError(friendlyError(it, "Could not send message.")) }
+            } finally {
+                _isAiTyping.value = false
+            }
+        }
+    }
+
+    fun escalateTicket(ticketId: String, reason: String? = null) {
+        viewModelScope.launch {
+            _isAiTyping.value = true
+            try {
+                repository.escalateTicket(ticketId, reason)
+                    .onSuccess {
+                        _selectedTicketDetail.value = it
+                        emitMessage("Connected to a live Support Executive.")
+                    }
+                    .onFailure { emitError(friendlyError(it, "Could not connect to an executive.")) }
+            } finally {
+                _isAiTyping.value = false
+            }
         }
     }
 

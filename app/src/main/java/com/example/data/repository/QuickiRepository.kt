@@ -351,6 +351,9 @@ class QuickiRepository(
     suspend fun updateTicketStatus(ticketId: String, status: String): Result<SupportTicket> =
         apiStore.updateTicketStatus(ticketId, status)
 
+    suspend fun escalateTicket(ticketId: String, reason: String? = null): Result<SupportTicket> =
+        apiStore.escalateTicket(ticketId, reason)
+
     suspend fun createSupportUploadIntent(
         fileName: String,
         mimeType: String,
