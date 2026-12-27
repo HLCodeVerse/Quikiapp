@@ -753,7 +753,7 @@ fun ProfileScreen(
                             iconTint = Color(0xFF0284C7),
                             iconBg = Color(0xFFE0F2FE),
                             title = "Help & Live Support",
-                            subtitle = "Live chat with executive, tickets & refunds",
+                            subtitle = "Chat with Quiki AI, live executive & refunds",
                             onClick = onOpenHelp
                         )
                         ProfileGroupDivider()

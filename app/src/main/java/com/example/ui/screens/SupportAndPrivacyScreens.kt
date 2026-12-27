@@ -132,13 +132,35 @@ fun HelpAndSupportScreen(
     val context = LocalContext.current
     var showCreateDialog by remember { mutableStateOf(false) }
     var replyText by remember { mutableStateOf("") }
+    var startingAiChat by remember { mutableStateOf(false) }
+    val activeChat = remember(tickets) {
+        tickets.firstOrNull {
+            !it.status.equals("closed", ignoreCase = true) &&
+                !it.status.equals("resolved", ignoreCase = true)
+        }
+    }
+    fun startOrOpenAiChat() {
+        if (activeChat != null) {
+            onOpenTicket(activeChat.id)
+        } else if (!startingAiChat) {
+            startingAiChat = true
+            onCreateTicket(
+                "other",
+                "Quiki AI Live Support",
+                "Started live AI support chat",
+                null,
+                null
+            ) { tid ->
+                startingAiChat = false
+                onOpenTicket(tid)
+            }
+        }
+    }
 
     LaunchedEffect(Unit) { onRefresh() }
     LaunchedEffect(autoOpenLiveChat, tickets.size) {
         if (autoOpenLiveChat && selectedTicket == null) {
-            val active = tickets.firstOrNull { !it.status.equals("closed", ignoreCase = true) && !it.status.equals("resolved", ignoreCase = true) }
-            if (active != null) onOpenTicket(active.id)
-            else showCreateDialog = true
+            startOrOpenAiChat()
         }
     }
 
@@ -243,18 +265,13 @@ fun HelpAndSupportScreen(
                                 }
                             }
                         }
-                        val activeChat = remember(tickets) {
-                            tickets.firstOrNull {
-                                !it.status.equals("closed", ignoreCase = true) &&
-                                    !it.status.equals("resolved", ignoreCase = true)
-                            }
-                        }
                         PrimaryButton(
-                            text = if (activeChat != null) "Resume Live Chat with Executive" else "Chat Live with Executive",
-                            onClick = {
-                                if (activeChat != null) onOpenTicket(activeChat.id)
-                                else showCreateDialog = true
+                            text = when {
+                                startingAiChat -> "Opening Quiki AI Chat..."
+                                activeChat != null -> "Resume Quiki AI / Live Chat"
+                                else -> "Chat with Quiki AI"
                             },
+                            onClick = { startOrOpenAiChat() },
                             testTag = "support_live_chat_btn"
                         )
                         androidx.compose.material3.OutlinedButton(
