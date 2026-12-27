@@ -1456,10 +1456,11 @@ class QuickiApiClient(
         return ApiJsonMapper.parseSupportTicket(obj)
     }
 
-    suspend fun postTicketMessage(ticketId: String, message: String): TicketMessage {
+    suspend fun postTicketMessage(ticketId: String, message: String, language: String = "english"): TicketMessage {
         val body = JSONObject().apply {
             put("message", message.trim())
             put("body", message.trim())
+            put("language", language)
         }
         val data = requestObject("POST", "/v1/tickets/$ticketId/messages", body = body, requireAuth = true)
         val obj = data.optJSONObject("message") ?: data

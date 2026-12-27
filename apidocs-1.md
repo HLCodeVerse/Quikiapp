@@ -62,6 +62,9 @@
   - **Zero Packaging Fee**: `packing_fee_paise` is strictly `0` across quotes, orders, and all live Supabase stores.
   - **Strict Postgres Startup**: In `DB_MODE=postgres`, startup hydrates `public.customer_state_details` and fails fast if migration `20261226124109_customer_state_details.sql` is missing.
   - **Rider Onboarding & Supabase Persistence (Dec 27, 2026):** `POST /v1/rider/apply` now persists directly to live Supabase `public.riders` (with `id = authUser.id` referencing `public.profiles(id)`) and `public.rider_private` (`license_no`, `documents` JSONB), and `POST /v1/admin/approvals/rider/:entityId`, `POST /v1/rider/shift/open`, `POST /v1/rider/shift/close`, `POST /v1/rider/location`, and `POST /v1/rider/sos` sync live to `public.riders`, `public.user_roles`, `public.rider_shifts`, and `public.rider_locations`, with full startup hydration via `hydrateRidersFromSupabase`.
+  - **Gemini AI Support & Executive Handoff (Dec 27, 2026):** `POST /v1/tickets` posts an automatic `ai_assistant` welcome message asking for language (`English` / `ଓଡ଼ିଆ`); `POST /v1/tickets/:ticketId/messages` accepts optional `language: "english" | "odia"` and returns `{ ...msg, ai_reply }` in minimal format grounded in the customer's orders, wallet/coins & Quiki policies; `POST /v1/tickets/:ticketId/escalate` hands off the same chat window to a live Support Executive (`status = "escalated"`). Admins can view/edit `ai_model` (default `gemini-2.5-flash`) and `ai_support_enabled` in `public.app_config` via `GET/PATCH /v1/admin/config/ai`.
+  - **Stage-Wise Rich FCM Push Notifications & Token Hygiene (Dec 27, 2026):** `POST /v1/devices` deactivates stale tokens for the same `(userId, device_fingerprint)`. Immediate rich FCM pushes (`image_url`, `channel_id: "quicki_orders"`, `route: "order_track/<orderId>"`, `action: "track_order"`) are dispatched on `placed`, `accepted`, `preparing`, `ready_for_pickup`, `rider_assigned`, `picked_up`, `delivered`, `cancelled`, `rejected`, plus rider `delivery_offer`.
+  - **Canonical OTP Matching:** `POST /v1/auth/otp/verify` normalizes `10-digit`, `0-prefixed`, `91-prefixed`, and `+91` phone numbers and trims OTP whitespace across all OTP purposes.
 
 ---
 
@@ -496,7 +499,8 @@ Allowed channels (strictly authorized):
 | `POST` | `/v1/tickets` | Open support ticket (food_safety/safety auto-escalated) |
 | `GET` | `/v1/tickets/{ticketId}` | Get ticket detail & messages |
 | `POST` | `/v1/tickets/{ticketId}/attachments` | Bind uploaded support attachment to ticket |
-| `POST` | `/v1/tickets/{ticketId}/messages` | Append message to open ticket (closed tickets rejected) |
+| `POST` | `/v1/tickets/{ticketId}/messages` | Append message to open ticket (accepts optional `language: "english" \| "odia"`; returns `ai_reply` while handled by AI) |
+| `POST` | `/v1/tickets/{ticketId}/escalate` | Escalate an active AI support chat ticket to a live human Support Executive in the same window |
 | `POST` | `/v1/tickets/{ticketId}/status` | Transition ticket status (explicit reopen required from closed) |
 
 ### ImageKit Media (4)

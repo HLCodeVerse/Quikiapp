@@ -1127,8 +1127,8 @@ class ApiQuickiStore(
         created
     }
 
-    suspend fun postTicketMessage(ticketId: String, message: String): Result<TicketMessage> = runApiCall {
-        val sent = api.postTicketMessage(ticketId, message)
+    suspend fun postTicketMessage(ticketId: String, message: String, language: String = "english"): Result<TicketMessage> = runApiCall {
+        val sent = api.postTicketMessage(ticketId, message, language)
         runCatching { api.getTicketDetail(ticketId) }.getOrNull()?.let { detail ->
             _tickets.update { list -> list.map { if (it.id == ticketId) detail else it } }
         }

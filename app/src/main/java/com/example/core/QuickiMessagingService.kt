@@ -35,11 +35,11 @@ class QuickiMessagingService : FirebaseMessagingService() {
         }
         val orderId = message.data["order_id"]?.takeIf { it.isNotBlank() }
         val route = message.data["route"]?.takeIf { it.isNotBlank() }
-            ?: orderId?.let { "order_track/$it" }
         val imageUrl = message.notification?.imageUrl?.toString()
             ?: message.data["image_url"]
         val trackActionLabel = if (route?.startsWith("order_track/") == true) "Track Live" else null
-        val notifId = (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
+        val notifId = orderId?.hashCode()?.let { it and 0x7FFFFFFF }
+            ?: (System.currentTimeMillis() and 0x7FFFFFFF).toInt()
 
         CoroutineScope(Dispatchers.IO).launch {
             val bitmap = QuickiNotificationHelper.fetchBitmapSync(imageUrl)

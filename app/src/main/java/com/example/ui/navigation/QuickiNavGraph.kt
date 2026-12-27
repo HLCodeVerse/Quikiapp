@@ -1970,7 +1970,7 @@ private fun AuthenticatedQuickiApp(
                                 navController.navigate("support_chat/$tid") { launchSingleTop = true }
                             },
                             onCloseTicketSheet = { vm.clearSelectedTicket() },
-                            onSendTicketMessage = { tid, msg, onSent -> vm.sendTicketMessage(tid, msg, onSent) },
+                            onSendTicketMessage = { tid, msg, onSent -> vm.sendTicketMessage(tid, msg, onSent = onSent) },
                             onUpdateTicketStatus = { tid, st -> vm.updateTicketStatus(tid, st) },
                             onRefreshRefund = { refundId -> vm.refreshRefundDetail(refundId) },
                             orders = (ordersState as? UiState.Success)?.data.orEmpty(),
@@ -1997,7 +1997,7 @@ private fun AuthenticatedQuickiApp(
                                 navController.popBackStack()
                             },
                             onRefreshTicket = { vm.loadTicketDetail(it) },
-                            onSendMessage = { id, msg, onSent -> vm.sendTicketMessage(id, msg, onSent) },
+                            onSendMessage = { id, msg, lang, onSent -> vm.sendTicketMessage(id, msg, lang, onSent) },
                             onEscalateToExecutive = { id, reason -> vm.escalateTicket(id, reason) },
                             onToggleStatus = { id, st -> vm.updateTicketStatus(id, st) }
                         )

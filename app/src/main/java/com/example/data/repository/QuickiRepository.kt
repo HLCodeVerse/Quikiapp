@@ -345,8 +345,8 @@ class QuickiRepository(
         bookingId: String? = null
     ): Result<SupportTicket> = apiStore.createTicket(category, subject, description, orderId, bookingId)
 
-    suspend fun postTicketMessage(ticketId: String, message: String): Result<TicketMessage> =
-        apiStore.postTicketMessage(ticketId, message)
+    suspend fun postTicketMessage(ticketId: String, message: String, language: String = "english"): Result<TicketMessage> =
+        apiStore.postTicketMessage(ticketId, message, language)
 
     suspend fun updateTicketStatus(ticketId: String, status: String): Result<SupportTicket> =
         apiStore.updateTicketStatus(ticketId, status)

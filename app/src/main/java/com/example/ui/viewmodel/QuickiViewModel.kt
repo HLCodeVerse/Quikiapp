@@ -1403,12 +1403,12 @@ class QuickiViewModel(
     private val _isAiTyping = MutableStateFlow(false)
     val isAiTyping: StateFlow<Boolean> = _isAiTyping.asStateFlow()
 
-    fun sendTicketMessage(ticketId: String, message: String, onSent: () -> Unit = {}) {
+    fun sendTicketMessage(ticketId: String, message: String, language: String = "english", onSent: () -> Unit = {}) {
         viewModelScope.launch {
             val isEscalated = _selectedTicketDetail.value?.status?.equals("escalated", true) == true
             if (!isEscalated) _isAiTyping.value = true
             try {
-                repository.postTicketMessage(ticketId, message)
+                repository.postTicketMessage(ticketId, message, language)
                     .onSuccess {
                         loadTicketDetail(ticketId)
                         onSent()
