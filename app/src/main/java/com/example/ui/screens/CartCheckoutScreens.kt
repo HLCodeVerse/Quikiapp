@@ -114,6 +114,8 @@ import kotlinx.coroutines.launch
 import com.example.ui.components.BillSummary
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.PrimaryButton
+import com.example.ui.components.QuickiShowcaseImage
+import com.example.ui.components.photoDrawableForKey
 import com.example.ui.components.QtyStepper
 import com.example.ui.components.QuickiShowcaseImage
 import com.example.ui.components.QuickiTopBar
@@ -366,9 +368,26 @@ fun CartScreen(
                                         modifier = Modifier.width(156.dp)
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(10.dp),
+                                            modifier = Modifier.padding(8.dp),
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(82.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                            ) {
+                                                QuickiShowcaseImage(
+                                                    drawableRes = photoDrawableForKey(sug.imageKey) ?: 0,
+                                                    imageUrl = sug.imageUrl,
+                                                    contentDescription = sug.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                                Box(modifier = Modifier.padding(6.dp)) {
+                                                    VegIndicator(veg = sug.veg, size = 12.dp)
+                                                }
+                                            }
                                             Text(
                                                 text = sug.name,
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -1751,9 +1770,26 @@ fun CheckoutScreen(
                                         modifier = Modifier.width(156.dp)
                                     ) {
                                         Column(
-                                            modifier = Modifier.padding(10.dp),
+                                            modifier = Modifier.padding(8.dp),
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(82.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                            ) {
+                                                QuickiShowcaseImage(
+                                                    drawableRes = photoDrawableForKey(sug.imageKey) ?: 0,
+                                                    imageUrl = sug.imageUrl,
+                                                    contentDescription = sug.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                                Box(modifier = Modifier.padding(6.dp)) {
+                                                    VegIndicator(veg = sug.veg, size = 12.dp)
+                                                }
+                                            }
                                             Text(
                                                 text = sug.name,
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),

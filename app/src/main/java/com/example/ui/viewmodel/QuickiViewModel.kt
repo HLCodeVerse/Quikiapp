@@ -105,8 +105,24 @@ class QuickiViewModel(
     private val _activeVertical = MutableStateFlow(Vertical.FOOD)
     val activeVertical: StateFlow<Vertical> = _activeVertical.asStateFlow()
 
-    private val _cart = MutableStateFlow(CartState())
-    val cart: StateFlow<CartState> = _cart.asStateFlow()
+    private val _foodCart = MutableStateFlow(CartState(vertical = Vertical.FOOD))
+    private val _groceryCart = MutableStateFlow(CartState(vertical = Vertical.GROCERY))
+
+    val cart: StateFlow<CartState> = combine(_activeVertical, _foodCart, _groceryCart) { v, f, g ->
+        when (v) {
+            Vertical.FOOD -> f
+            Vertical.GROCERY -> g
+            Vertical.SERVICES -> CartState(vertical = Vertical.SERVICES)
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, CartState())
+
+    private fun cartFlowFor(vertical: Vertical): MutableStateFlow<CartState>? = when (vertical) {
+        Vertical.FOOD -> _foodCart
+        Vertical.GROCERY -> _groceryCart
+        Vertical.SERVICES -> null
+    }
+
+    private fun activeCartFlow(): MutableStateFlow<CartState>? = cartFlowFor(_activeVertical.value)
 
     private val _pendingCartAdd = MutableStateFlow<PendingCartAdd?>(null)
     val pendingCartAdd: StateFlow<PendingCartAdd?> = _pendingCartAdd.asStateFlow()
@@ -391,8 +407,11 @@ class QuickiViewModel(
     init {
         viewModelScope.launch {
             val savedCart = runCatching { prefs.loadCartState(currentUserId) }.getOrNull()
-            if (savedCart != null && !savedCart.empty && _cart.value.empty) {
-                _cart.value = savedCart
+            if (savedCart != null && !savedCart.empty) {
+                val target = cartFlowFor(savedCart.vertical)
+                if (target != null && target.value.empty) {
+                    target.value = savedCart
+                }
             }
         }
         viewModelScope.launch {
@@ -410,7 +429,9 @@ class QuickiViewModel(
             }
         }
         viewModelScope.launch {
-            prefs.lastVertical.collect { _activeVertical.value = it }
+            prefs.lastVertical.collect { saved ->
+                _activeVertical.value = if (saved == Vertical.FOOD) Vertical.FOOD else Vertical.FOOD
+            }
         }
         checkForUpdates(manual = false)
     }
@@ -442,7 +463,7 @@ class QuickiViewModel(
     }
 
     private fun persistCartAsync() {
-        val snapshot = _cart.value
+        val snapshot = cart.value
         viewModelScope.launch {
             runCatching { prefs.saveCartState(currentUserId, snapshot) }
         }
@@ -469,6 +490,12 @@ class QuickiViewModel(
     }
 
     fun setVertical(vertical: Vertical) {
+        if (vertical == Vertical.GROCERY || vertical == Vertical.SERVICES) {
+            val msg = "${vertical.label} is coming soon in your region!"
+            _snackbar.tryEmit(msg)
+            _toastEvents.tryEmit(ToastEvent(message = msg, isError = false))
+            return
+        }
         _activeVertical.value = vertical
         viewModelScope.launch { prefs.setLastVertical(vertical) }
     }
@@ -608,11 +635,17 @@ class QuickiViewModel(
             emitMessage("${item.name} is currently out of stock.")
             return
         }
-        val current = _cart.value
+        val vert = safeEnum(store.vertical, Vertical.FOOD)
+        val flow = cartFlowFor(vert)
+        if (flow == null) {
+            emitMessage("Home services are booked directly without a cart.")
+            return
+        }
+        val current = flow.value
         val replacingStore = current.storeId != null && current.storeId != store.id && current.items.isNotEmpty()
         applyAddToCart(store, item, selectedAddOns, quantity, selectedVariant, clearFirst = replacingStore)
         if (replacingStore) {
-            emitMessage("Cart replaced with items from ${store.name}.")
+            emitMessage("${vert.name.lowercase().replaceFirstChar { it.uppercaseChar() }} cart replaced with ${store.name}.")
         }
     }
 
@@ -643,8 +676,9 @@ class QuickiViewModel(
         val addOnTotal = selectedAddOns.sumOf { it.price.toInt() }
         val cartKey = listOf(item.id, variantId.orEmpty(), addOnNames.joinToString(",")).joinToString("|")
         val vertical = safeEnum(store.vertical, Vertical.FOOD)
+        val targetFlow = cartFlowFor(vertical) ?: return
 
-        _cart.update { state ->
+        targetFlow.update { state ->
             val baseItems = if (clearFirst || state.storeId != store.id) emptyList() else state.items
             val existingTotalForItem = baseItems.filter { it.itemId == item.id && it.variantId == variantId }.sumOf { it.quantity }
             val allowedToAdd = (maxStock - existingTotalForItem).coerceAtLeast(0)
@@ -687,7 +721,8 @@ class QuickiViewModel(
     }
 
     fun decrementCartItem(cartKey: String) {
-        _cart.update { state ->
+        val targetFlow = activeCartFlow() ?: return
+        targetFlow.update { state ->
             val updated = state.items.mapNotNull {
                 if (it.key == cartKey) {
                     if (it.quantity <= 1) null else it.copy(quantity = it.quantity - 1)
@@ -699,7 +734,8 @@ class QuickiViewModel(
     }
 
     fun incrementCartItem(cartKey: String) {
-        _cart.update { state ->
+        val targetFlow = activeCartFlow() ?: return
+        targetFlow.update { state ->
             val target = state.items.find { it.key == cartKey } ?: return@update state
             val totalForItem = state.items.filter { it.itemId == target.itemId }.sumOf { it.quantity }
             if (totalForItem >= target.maxStock) {
@@ -716,21 +752,22 @@ class QuickiViewModel(
     }
 
     fun decrementItemById(itemId: String) {
-        val firstMatch = _cart.value.items.lastOrNull { it.itemId == itemId } ?: return
+        val firstMatch = cart.value.items.lastOrNull { it.itemId == itemId } ?: return
         decrementCartItem(firstMatch.key)
     }
 
     fun quantityInCartForItem(itemId: String): Int =
-        _cart.value.items.filter { it.itemId == itemId }.sumOf { it.quantity }
+        cart.value.items.filter { it.itemId == itemId }.sumOf { it.quantity }
 
     fun applyCoupon(coupon: Coupon) {
-        val state = _cart.value
+        val targetFlow = activeCartFlow() ?: return
+        val state = targetFlow.value
         val discount = coupon.computeDiscount(state.subtotal, state.vertical.name)
         if (discount <= 0) {
             emitMessage("Add items worth ₹${coupon.minOrder} to apply ${coupon.code}.")
             return
         }
-        _cart.update { it.copy(appliedCoupon = coupon) }
+        targetFlow.update { it.copy(appliedCoupon = coupon) }
         persistCartAsync()
     }
 
@@ -740,8 +777,9 @@ class QuickiViewModel(
             emitMessage("Enter a promo code.")
             return
         }
-        val state = _cart.value
-        if (state.empty) {
+        val targetFlow = activeCartFlow()
+        val state = targetFlow?.value ?: CartState()
+        if (state.empty || targetFlow == null) {
             emitMessage("Add items to your cart first.")
             return
         }
@@ -759,7 +797,7 @@ class QuickiViewModel(
         viewModelScope.launch {
             repository.validateCouponCode(clean, state.subtotal, state.storeId, state.vertical)
                 .onSuccess { coupon ->
-                    _cart.update { it.copy(appliedCoupon = coupon) }
+                    targetFlow.update { it.copy(appliedCoupon = coupon) }
                     persistCartAsync()
                     emitMessage("${coupon.code} applied!")
                     onSuccess()
@@ -771,12 +809,12 @@ class QuickiViewModel(
     }
 
     fun removeCoupon() {
-        _cart.update { it.copy(appliedCoupon = null) }
+        activeCartFlow()?.update { it.copy(appliedCoupon = null) }
         persistCartAsync()
     }
 
     fun toggleRedeemCoins() {
-        _cart.update { it.copy(redeemCoins = !it.redeemCoins) }
+        activeCartFlow()?.update { it.copy(redeemCoins = !it.redeemCoins) }
         persistCartAsync()
     }
 
@@ -800,7 +838,8 @@ class QuickiViewModel(
     }
 
     fun clearCart() {
-        _cart.value = CartState()
+        val flow = activeCartFlow() ?: return
+        flow.value = CartState(vertical = _activeVertical.value)
         persistCartAsync()
     }
 
@@ -823,10 +862,13 @@ class QuickiViewModel(
                             variantId = line.variantId
                         )
                     }
-                    _cart.value = CartState(
+                    val ordVert = safeEnum(order.vertical, Vertical.FOOD)
+                    val flow = cartFlowFor(ordVert) ?: _foodCart
+                    _activeVertical.value = ordVert
+                    flow.value = CartState(
                         storeId = order.storeId,
                         storeName = order.storeName,
-                        vertical = safeEnum(order.vertical, Vertical.FOOD),
+                        vertical = ordVert,
                         items = cartItems
                     )
                     persistCartAsync()
@@ -842,7 +884,7 @@ class QuickiViewModel(
     // --- Mutations ---
 
     fun fetchOrderQuote(addressText: String, tipRupees: Int = 0) {
-        val currentCart = _cart.value
+        val currentCart = cart.value
         if (!repository.isApiMode || currentCart.empty || currentCart.storeId.isNullOrBlank()) {
             _activeQuoteState.value = null
             _quoteError.value = null
@@ -876,7 +918,7 @@ class QuickiViewModel(
         onSuccess: (String) -> Unit
     ) {
         if (_isPlacingOrder.value) return
-        val currentCart = _cart.value
+        val currentCart = cart.value
         if (currentCart.empty) {
             emitMessage("Your cart is empty.")
             return
@@ -893,7 +935,7 @@ class QuickiViewModel(
                 tipRupees = tipRupees
             )
                 .onSuccess { orderId ->
-                    _cart.value = CartState()
+                    cartFlowFor(currentCart.vertical)?.value = CartState(vertical = currentCart.vertical)
                     _activeQuoteState.value = null
                     persistCartAsync()
                     _isPlacingOrder.value = false
@@ -918,7 +960,7 @@ class QuickiViewModel(
         onReady: (PendingOnlinePayment) -> Unit
     ) {
         if (_isPlacingOrder.value) return
-        val currentCart = _cart.value
+        val currentCart = cart.value
         if (currentCart.empty) {
             emitMessage("Your cart is empty.")
             return

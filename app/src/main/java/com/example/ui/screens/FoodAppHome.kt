@@ -2,6 +2,11 @@ package com.example.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -210,6 +215,7 @@ fun FoodAppHome(
             .firstOrNull {
                 val st = it.status.trim().uppercase()
                 st != "DELIVERED" && st != "CANCELLED" && st != "REJECTED" &&
+                    st != "PENDING_PAYMENT" && st != "PAYMENT_FAILED" &&
                     safeEnum(it.status, OrderStatus.PLACED).active
             }
     }
@@ -1302,74 +1308,141 @@ private fun ActiveOrderMiniBanner(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalQuickiAccent.current
     val status = safeEnum(order.status, OrderStatus.PLACED)
+    val transition = rememberInfiniteTransition(label = "active_order_anim")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 0.4f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(750), RepeatMode.Reverse),
+        label = "pulse"
+    )
+    val scooterGlide by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "glide"
+    )
+    val stepProgress = when (status) {
+        OrderStatus.PLACED -> 0.2f
+        OrderStatus.ACCEPTED -> 0.4f
+        OrderStatus.PREPARING -> 0.65f
+        OrderStatus.PICKED_UP -> 0.88f
+        else -> 0.25f
+    }
+
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0xFF161616),
-        shadowElevation = 3.dp,
+        shape = RoundedCornerShape(20.dp),
+        color = Color(0xFF0F172A),
+        shadowElevation = 6.dp,
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
         modifier = modifier
             .fillMaxWidth()
             .testTag("home_active_order_banner")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(Color(0xFF0F172A), Color(0xFF1E293B))
+                    )
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = FoodPrimary,
-                modifier = Modifier.size(36.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.DeliveryDining,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFFF6B00),
+                    modifier = Modifier.size(42.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.DeliveryDining,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF10B981).copy(alpha = pulseAlpha))
+                        )
+                        Text(
+                            text = "${status.label.uppercase()} • ${order.etaMinutes} MIN ETA",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.5.sp
+                            ),
+                            color = Color(0xFF34D399),
+                            maxLines = 1
+                        )
+                    }
+                    Text(
+                        text = "${order.storeName} • OTP ${order.deliveryOtp}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(QuickiRadius.pill),
+                    color = Color(0xFFFF6B00)
+                ) {
+                    Text(
+                        text = "Track →",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                     )
                 }
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+
+            // Animated moving progress bar representing live order movement
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(stepProgress)
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(Color(0xFFFF6B00), Color(0xFF10B981))
+                            )
+                        )
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth((stepProgress * scooterGlide).coerceIn(0.05f, 1f))
+                        .height(6.dp),
+                    contentAlignment = Alignment.CenterEnd
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(7.dp)
+                            .size(8.dp)
                             .clip(CircleShape)
-                            .background(SuccessGreen)
-                    )
-                    Text(
-                        text = "${status.label} · ${order.etaMinutes}m ETA",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
-                        color = Color.White,
-                        maxLines = 1
+                            .background(Color.White)
                     )
                 }
-                Text(
-                    text = "${order.storeName} · OTP ${order.deliveryOtp}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.78f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(QuickiRadius.pill),
-                color = accent.primary
-            ) {
-                Text(
-                    text = "Track",
-                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
             }
         }
     }

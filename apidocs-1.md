@@ -41,7 +41,7 @@
 ---
 
 - **Dev OTP Mode, Persistence & Enriched Cards (Dec 26, 2026):**
-  - **Dev OTP Flow**: Phone OTP uses `POST /v1/auth/otp/send` (returning `autofill_enabled`, `otp_autofill`, and `dev_otp` when `OTP_DEV_AUTOFILL=true`) and `POST /v1/auth/otp/verify`. External Firebase Phone Auth is disabled/removed.
+  - **WhatsApp OTP Flow (Global All-Purpose)**: Phone OTP uses `POST /v1/auth/otp/send` (accepts any `purpose` — `login`, `signup`, `verify_phone`, `step_up`, `reset_password`, `wallet`, `checkout`, `profile_update`, etc. — and dispatches a formatted message via the Evolution WhatsApp Gateway when `WHATSAPP_OTP_ENABLED=true`, returning `whatsapp_sent` and `delivery_channel`). Autofill is disabled when WhatsApp OTP is enabled.
   - **`PATCH /v1/me`**: `notification_prefs` now accepts optional `order_updates: boolean` alongside `push`, `sms`, `email`, `marketing`.
   - **`GET /v1/favorites`**: Item favorites now include `storeId` (`null` for non-item favorites).
   - **`DELETE /v1/carts/:cartId/items/:cartItemId`**: Verifies the cart item belongs to `:cartId` (`404` otherwise).
@@ -49,7 +49,7 @@
   - **Enriched Bookings**: `POST /v1/bookings`, `GET /v1/bookings`, `GET /v1/bookings/:bookingId`, and `POST /v1/bookings/:bookingId/reschedule` include `reviewed`, `provider_name`, `package_name`, and `service_type`.
   - **Provider Slot Validation**: `GET /v1/providers/:providerId/slots` verifies the requested `packageId` is actively offered by that provider (`404` otherwise).
   - **Refund Lookup & Metadata**: `POST /v1/refunds` accepts either `payment_id` or `{ reference_type: "order" | "booking", reference_id }`; refund responses include `entity_type` and `entity_id`.
-  - **Review Target Validation**: `POST /v1/reviews` enforces target ownership (`store`/`rider` on orders, `provider` on bookings).
+  - **Review Target Validation**: `POST /v1/reviews` & `GET /v1/reviews` support `target_type` values `'store'`, `'rider'`, `'provider'`, and `'item'` (`'product'`/`'order'`/`'booking'` aliases also normalized). Enforces ownership on delivered orders or completed bookings.
   - **Restart-Safe References**: Order, booking, and ticket numbers now use UUID suffixes (`QKO-YYYYMMDD-<UUID>`, `QKB-YYYYMMDD-<UUID>`, `QKT-YYYYMMDD-<UUID>`).
   - **Bookings-Only Cancellation Policy**: Customers can cancel **only home-service bookings** (`POST /v1/bookings/:bookingId/cancel`). `POST /v1/orders/:orderId/cancel` returns `403 ORDER_CANCELLATION_DISABLED`.
   - **Live Support Ticket Chat WebSocket**: `/v1/ws?channel=ticket:<ticketId>&token=<jwt>` (owner or support role only); `POST /v1/tickets/:ticketId/messages` broadcasts `ticket_message` events in real time for non-internal messages.
@@ -61,6 +61,7 @@
   - **Variants + Add-ons Together**: `serializeItemCard` now returns both `variants` (`has_variants`, `variant_count`) and `addons` (`has_addons`, `addon_count`) on all discovery/search/suggestion/home item cards.
   - **Zero Packaging Fee**: `packing_fee_paise` is strictly `0` across quotes, orders, and all live Supabase stores.
   - **Strict Postgres Startup**: In `DB_MODE=postgres`, startup hydrates `public.customer_state_details` and fails fast if migration `20261226124109_customer_state_details.sql` is missing.
+  - **Rider Onboarding & Supabase Persistence (Dec 27, 2026):** `POST /v1/rider/apply` now persists directly to live Supabase `public.riders` (with `id = authUser.id` referencing `public.profiles(id)`) and `public.rider_private` (`license_no`, `documents` JSONB), and `POST /v1/admin/approvals/rider/:entityId`, `POST /v1/rider/shift/open`, `POST /v1/rider/shift/close`, `POST /v1/rider/location`, and `POST /v1/rider/sos` sync live to `public.riders`, `public.user_roles`, `public.rider_shifts`, and `public.rider_locations`, with full startup hydration via `hydrateRidersFromSupabase`.
 
 ---
 
@@ -125,27 +126,28 @@ Supports **either `username` OR `email`** plus `password` (and optional 6-digit 
 ```
 > **Security reminder:** Change any default/dev admin credentials and enable `STAFF_REQUIRE_MFA=true` before exposing to the public internet.
 
-### OTP Sign-In, User Creation, Phone Verify, Step-Up & Password Reset (Auto-Fill Mode)
-Currently **no external SMS gateway is connected**; when `OTP_DEV_AUTOFILL=true`, the server generates a CSPRNG 6-digit OTP, stores ONLY its **salted HMAC-SHA256 hash**, and returns **`otp_autofill`** in the response so the Android app can read & auto-fill the OTP field automatically.
+### Global WhatsApp OTP (All Purposes: Sign-In, Sign-Up, Verify, Step-Up, Wallet, Checkout, Reset Password)
+When `WHATSAPP_OTP_ENABLED=true`, the server generates a CSPRNG 6-digit OTP, stores ONLY its **salted HMAC-SHA256 hash**, and delivers a formatted verification message directly to the user's WhatsApp via the Evolution API (`POST /otp/send` with `/message/sendText/{instance}` fallback). `otp_autofill` is omitted (`autofill_enabled: false`) so the user reads the code from WhatsApp.
 
 1. **Generate OTP:** `POST /v1/auth/otp/send`
    ```json
    {
      "phone": "+919876543210",
-     "purpose": "signup"
+     "purpose": "login"
    }
    ```
-   Supported `purpose` values: `"login"`, `"signup"`, `"verify_phone"`, `"step_up"`, `"reset_password"`.
-   Response (when `OTP_DEV_AUTOFILL=true`):
+   Global `purpose` accepts any 2–40 character purpose string (default `"login"`, e.g. `"login"`, `"signup"`, `"verify_phone"`, `"step_up"`, `"reset_password"`, `"wallet"`, `"checkout"`, `"profile_update"`).
+   Response:
    ```json
    {
      "data": {
        "otp_id": "uuid",
        "phone_masked": "+91****210",
-       "purpose": "signup",
+       "purpose": "login",
        "expires_in": 600,
-       "autofill_enabled": true,
-       "otp_autofill": "482910"
+       "autofill_enabled": false,
+       "whatsapp_sent": true,
+       "delivery_channel": "whatsapp"
      },
      "error": null,
      "request_id": "..."
@@ -418,10 +420,10 @@ Allowed channels (strictly authorized):
 
 | Method | Endpoint | Description |
 |---|---|---|
-| `POST` | `/v1/rider/apply` | Submit rider onboarding application |
+| `POST` | `/v1/rider/apply` | Submit rider onboarding application (requires auth; persists to `public.riders` & `public.rider_private` with `id = user.id`; body: `zone_id`, `vehicle_type`, optional `vehicle_number`, `dl_number_masked`, `emergency_contact_phone`) |
 | `GET` | `/v1/rider/cash` | Get cash-in-hand balance, cap & deposits |
 | `GET` | `/v1/rider/earnings` | Get rider earnings & payout statements |
-| `POST` | `/v1/rider/location` | Submit validated live GPS telemetry (online riders only) |
+| `POST` | `/v1/rider/location` | Submit validated live GPS telemetry (online riders only; auto-resolves active assigned order when `order_id` is omitted, derives `speed_kmh` from GPS delta if `speed_mps` is omitted, computes `distance_km` & `eta_minutes` against the order's store/drop address, and syncs `/live_riders/{orderId}` + `/live_orders/{orderId}` in Firebase RTDB) |
 | `GET` | `/v1/rider/me` | Get rider profile, shift, cash-in-hand & active order |
 | `GET` | `/v1/rider/offers` | List pending delivery offers (minimized PII) |
 | `POST` | `/v1/rider/offers/{assignmentId}/respond` | Accept or decline delivery offer (atomic claim) |
@@ -485,9 +487,10 @@ Allowed channels (strictly authorized):
 |---|---|---|
 | `GET` | `/v1/notifications` | List own notifications (cursor paginated) |
 | `POST` | `/v1/notifications/{notificationId}/read` | Mark notification read (only read_at mutated) |
+| `DELETE` | `/v1/notifications/{notificationId}` | Delete own notification after reading |
 | `POST` | `/v1/notifications/read-all` | Mark all own notifications read |
-| `GET` | `/v1/reviews` | List published reviews for a store, rider, or provider |
-| `POST` | `/v1/reviews` | Create review (completed order/booking only, once per target) |
+| `GET` | `/v1/reviews` | List published reviews for a `store`, `rider`, `provider`, or `item` |
+| `POST` | `/v1/reviews` | Create review (delivered order / completed booking only, once per target) |
 | `PATCH` | `/v1/reviews/{reviewId}/visibility` | Publish/hide review and recompute aggregate rating |
 | `GET` | `/v1/tickets` | List own tickets (or support queue for support role) |
 | `POST` | `/v1/tickets` | Open support ticket (food_safety/safety auto-escalated) |

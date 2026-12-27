@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stars
@@ -952,9 +953,14 @@ private fun ImageVerticalModeTabs(
     ) {
         items.forEach { (vertical, labelRes, drawableRes) ->
             val label = stringResource(labelRes)
-            val isSelected = selected == vertical
+            val isLocked = vertical == Vertical.GROCERY || vertical == Vertical.SERVICES
+            val isSelected = selected == vertical && !isLocked
             val bgColor by animateColorAsState(
-                targetValue = if (isSelected) Color.White else Color.White.copy(alpha = 0.24f),
+                targetValue = when {
+                    isSelected -> Color.White
+                    isLocked -> Color.White.copy(alpha = 0.16f)
+                    else -> Color.White.copy(alpha = 0.24f)
+                },
                 animationSpec = tween(240),
                 label = "img_tab_bg_${vertical.name}"
             )
@@ -1016,18 +1022,42 @@ private fun ImageVerticalModeTabs(
                     }
                     Spacer(Modifier.width(6.dp))
                     Column(horizontalAlignment = Alignment.Start) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
-                                fontSize = 12.sp,
-                                lineHeight = 13.sp
-                            ),
-                            color = fgColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (vertical == Vertical.GROCERY && fastestGroceryEta != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    lineHeight = 13.sp
+                                ),
+                                color = if (isLocked) fgColor.copy(alpha = 0.85f) else fgColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (isLocked) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = "Locked",
+                                    tint = fgColor.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(11.dp)
+                                )
+                            }
+                        }
+                        if (isLocked) {
+                            Text(
+                                text = "Soon",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    lineHeight = 10.sp
+                                ),
+                                color = Color.White.copy(alpha = 0.82f),
+                                maxLines = 1
+                            )
+                        } else if (vertical == Vertical.GROCERY && fastestGroceryEta != null) {
                             Text(
                                 text = "${fastestGroceryEta} mins",
                                 style = MaterialTheme.typography.labelSmall.copy(

@@ -911,12 +911,9 @@ private fun EditProfileSheet(
     ) { uri ->
         if (uri != null && onUploadAvatar != null) {
             runCatching {
-                val mime = context.contentResolver.getType(uri) ?: "image/jpeg"
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
-                if (bytes != null && bytes.isNotEmpty() && bytes.size <= 3_500_000) {
-                    val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-                    val ext = if (mime.contains("png", true)) "png" else "jpg"
-                    onUploadAvatar("data:$mime;base64,$b64", "avatar_${System.currentTimeMillis()}.$ext")
+                val dataUri = com.example.core.QuickiImageUploader.compressImageUriToDataUri(context, uri)
+                if (dataUri != null) {
+                    onUploadAvatar(dataUri, "avatar_${System.currentTimeMillis()}.jpg")
                 }
             }
         }

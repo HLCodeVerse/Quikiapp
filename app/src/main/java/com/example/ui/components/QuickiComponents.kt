@@ -280,7 +280,7 @@ fun StickyCartBar(
         Surface(
             onClick = onOpenCart,
             shape = RoundedCornerShape(22.dp),
-            color = accent.primary,
+            color = Color(0xFFFF6B00),
             shadowElevation = 12.dp,
             modifier = modifier
                 .fillMaxWidth()
@@ -292,6 +292,11 @@ fun StickyCartBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(Color(0xFFFF6B00), Color(0xFFFF8800))
+                        )
+                    )
                     .padding(start = 12.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)

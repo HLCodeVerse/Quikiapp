@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -21,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -238,17 +240,32 @@ private fun VerticalChoice(
     onSelect: (Vertical) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isLocked = vertical == Vertical.GROCERY || vertical == Vertical.SERVICES
+    val isSelected = selected == vertical && !isLocked
     Surface(
         onClick = { onSelect(vertical) },
         shape = RoundedCornerShape(50),
-        color = if (selected == vertical) color else Color(0xFFF2F3F5),
+        color = if (isSelected) color else Color(0xFFF2F3F5),
         modifier = modifier.minimumInteractiveComponentSize()
     ) {
-        Box(modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp), contentAlignment = Alignment.Center) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (isLocked) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = "Locked",
+                    tint = Color(0xFF8B95A5),
+                    modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+            }
             Text(
                 label,
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                color = if (selected == vertical) Color.White else Color(0xFF5C6470),
+                color = if (isSelected) Color.White else if (isLocked) Color(0xFF8B95A5) else Color(0xFF5C6470),
                 maxLines = 1
             )
         }

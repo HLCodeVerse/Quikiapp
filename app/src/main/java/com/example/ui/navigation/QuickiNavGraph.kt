@@ -916,31 +916,41 @@ private fun AuthenticatedQuickiApp(
                                 onOpenDeals = { navController.navigate(Routes.DEALS) },
                                 onOpenOrder = { orderId -> navController.navigate("order_track/$orderId") },
                                 onOpenSubcategory = { vert, sub ->
-                                    vm.setVertical(vert)
-                                    val category = categoriesState.firstOrNull {
-                                        it.name.equals(sub, ignoreCase = true) || it.slug.equals(sub, ignoreCase = true)
+                                    if (vert == Vertical.GROCERY || vert == Vertical.SERVICES) {
+                                        vm.setVertical(vert)
+                                    } else {
+                                        vm.setVertical(vert)
+                                        val category = categoriesState.firstOrNull {
+                                            it.name.equals(sub, ignoreCase = true) || it.slug.equals(sub, ignoreCase = true)
+                                        }
+                                        navController.navigate("subcategory/${vert.name}/${Uri.encode(category?.id ?: sub)}")
                                     }
-                                    navController.navigate("subcategory/${vert.name}/${Uri.encode(category?.id ?: sub)}")
                                 },
                                 onOpenCatalogMode = { vert, mode ->
-                                    vm.setVertical(vert)
-                                    navController.navigate("catalog/${vert.name}/$mode")
+                                    if (vert == Vertical.GROCERY || vert == Vertical.SERVICES) {
+                                        vm.setVertical(vert)
+                                    } else {
+                                        vm.setVertical(vert)
+                                        navController.navigate("catalog/${vert.name}/$mode")
+                                    }
                                 },
                                 onOpenAllServices = {
                                     vm.setVertical(Vertical.SERVICES)
-                                    navController.navigate(Routes.SERVICES)
                                 },
                                 onOpenStore = { store ->
-                                    vm.setVertical(safeEnum(store.vertical, Vertical.FOOD))
-                                    navController.navigate("store/${store.id}")
+                                    val storeVert = safeEnum(store.vertical, Vertical.FOOD)
+                                    if (storeVert == Vertical.GROCERY || storeVert == Vertical.SERVICES) {
+                                        vm.setVertical(storeVert)
+                                    } else {
+                                        vm.setVertical(storeVert)
+                                        navController.navigate("store/${store.id}")
+                                    }
                                 },
-                                onOpenServiceType = { type ->
+                                onOpenServiceType = { _ ->
                                     vm.setVertical(Vertical.SERVICES)
-                                    navController.navigate("service_packages/${type.name}")
                                 },
-                                onOpenProvider = { provider ->
+                                onOpenProvider = { _ ->
                                     vm.setVertical(Vertical.SERVICES)
-                                    navController.navigate("provider/${provider.id}")
                                 },
                                 onAddItem = { store, item, addOns, qty -> vm.addToCart(store, item, addOns, qty) },
                                 onDecrementItem = { vm.decrementItemById(it) },
@@ -958,13 +968,16 @@ private fun AuthenticatedQuickiApp(
                                         }
                                         action == "CATEGORY" && value.isNotBlank() -> {
                                             val vert = safeEnum(banner.vertical, activeVertical)
-                                            vm.setVertical(vert)
-                                            navController.navigate("subcategory/${vert.name}/${Uri.encode(value)}")
+                                            if (vert == Vertical.GROCERY || vert == Vertical.SERVICES) {
+                                                vm.setVertical(vert)
+                                            } else {
+                                                vm.setVertical(vert)
+                                                navController.navigate("subcategory/${vert.name}/${Uri.encode(value)}")
+                                            }
                                         }
                                         action == "VERTICAL" && value.isNotBlank() -> {
                                             val vert = safeEnum(value, activeVertical)
                                             vm.setVertical(vert)
-                                            if (vert == Vertical.SERVICES) navController.navigate(Routes.SERVICES)
                                         }
                                         action == "COUPON" || action == "DEALS" || !banner.couponCode.isNullOrBlank() -> {
                                             navController.navigate(Routes.DEALS)

@@ -985,11 +985,19 @@ private fun OtpVerificationScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Code sent to $formattedPhone on WhatsApp",
-                        style = AuthTokens.BodyStyle,
-                        color = AuthTokens.TextSecondary
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFECFDF5),
+                        border = BorderStroke(1.dp, Color(0xFFA7F3D0)),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Check your WhatsApp for the 6-digit OTP sent to $formattedPhone",
+                            style = AuthTokens.BodyStyle.copy(fontWeight = FontWeight.SemiBold),
+                            color = Color(0xFF065F46),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
                     Spacer(Modifier.width(4.dp))
                     Box(
                         modifier = Modifier
