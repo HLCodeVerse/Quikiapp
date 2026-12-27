@@ -65,6 +65,7 @@
   - **Gemini AI Support & Executive Handoff (Dec 27, 2026):** `POST /v1/tickets` posts an automatic `ai_assistant` welcome message asking for language (`English` / `ଓଡ଼ିଆ`); `POST /v1/tickets/:ticketId/messages` accepts optional `language: "english" | "odia"` and returns `{ ...msg, ai_reply }` in minimal format grounded in the customer's orders, wallet/coins & Quiki policies; `POST /v1/tickets/:ticketId/escalate` hands off the same chat window to a live Support Executive (`status = "escalated"`). Admins can view/edit `ai_model` (default `gemini-2.5-flash`) and `ai_support_enabled` in `public.app_config` via `GET/PATCH /v1/admin/config/ai`.
   - **Stage-Wise Rich FCM Push Notifications & Token Hygiene (Dec 27, 2026):** `POST /v1/devices` deactivates stale tokens for the same `(userId, device_fingerprint)`. Immediate rich FCM pushes (`image_url`, `channel_id: "quicki_orders"`, `route: "order_track/<orderId>"`, `action: "track_order"`) are dispatched on `placed`, `accepted`, `preparing`, `ready_for_pickup`, `rider_assigned`, `picked_up`, `delivered`, `cancelled`, `rejected`, plus rider `delivery_offer`.
   - **Canonical OTP Matching:** `POST /v1/auth/otp/verify` normalizes `10-digit`, `0-prefixed`, `91-prefixed`, and `+91` phone numbers and trims OTP whitespace across all OTP purposes.
+  - **Qounter Store Console Expansion (Dec 27, 2026):** Added `GET /v1/stores/mine` (`GET /v1/store` alias), `GET /v1/store/{storeId}`, `GET /v1/store/{storeId}/hours`, `GET/DELETE /v1/store/{storeId}/exceptions`, `GET/PATCH/DELETE /v1/store/{storeId}/staff` + `GET /v1/store/{storeId}/staff/lookup?phone=`, `GET/PUT /v1/store/{storeId}/bank-account`, `GET /v1/store/{storeId}/items`, `PATCH/DELETE` item variants & addons, `menu-sections`, `addon-groups`, `inventory/movements`, `substitutions`, `settlements/{payoutId}`, `analytics/insights`, `plan` & `plan/upgrade`, `POST /v1/reviews/{reviewId}/reply`, `orders.accept_expires_at` (5-min acceptance countdown), `POST /v1/devices` `app` (`customer|store|rider|provider`), `store:<storeId>` WebSocket channel, and store FCM pushes (`new_order`, `order_cancelled`, `substitution_responded`, `store_approved`).
 
 ---
 
@@ -269,6 +270,8 @@ ws://localhost:3000/v1/ws?token=<access_token>&channel=<channel>
 Allowed channels (strictly authorized):
 - `notifications:<ownUserId>`
 - `order:<orderId>` (customer, store staff with `orders`, assigned rider, ops)
+- `store:<storeId>` (store owner, store staff with `orders`, ops; broadcasts `new_order`, `order_status_changed`, `substitution_responded`, `store_approved`)
+- `ticket:<ticketId>` (ticket owner or support role)
 - `rider_location:<orderId>` (customer & ops while `ready_for_pickup`/`picked_up`)
 - `booking:<bookingId>` (customer, assigned provider, ops)
 - `ops:<anything>` (`ops` / `super_admin` only)
@@ -393,31 +396,62 @@ Allowed channels (strictly authorized):
 | `GET` | `/v1/orders/{orderId}/contacts` | Masked, audited contacts for live order only |
 | `GET` | `/v1/orders/{orderId}/invoice` | Get immutable order receipt/invoice breakdown |
 | `POST` | `/v1/orders/{orderId}/items/{orderItemId}/substitution` | Customer accept/reject proposed grocery substitution |
+| `GET` | `/v1/orders/{orderId}/substitutions` | List substitution requests for an order |
 | `POST` | `/v1/orders/{orderId}/reorder` | Copy items from past order into cart |
 | `GET` | `/v1/orders/{orderId}/tracking` | Canonical live order tracking + Firebase RTDB & WebSocket channels |
 | `POST` | `/v1/quotes` | Generate immutable server-computed quote snapshot |
 
-### Store Console (17)
+### Store Console (40)
 
 | Method | Endpoint | Description |
 |---|---|---|
+| `GET` | `/v1/stores/mine` | List owned or staffed stores (including `pending`, `rejected`, `suspended`) |
+| `GET` | `/v1/store` | Alias for `GET /v1/stores/mine` |
+| `POST` | `/v1/store/apply` | Submit merchant onboarding application |
+| `GET` | `/v1/store/{storeId}` | Get store console profile & private KYC/bank summary |
 | `PATCH` | `/v1/store/{storeId}` | Update store operational settings (commission & approval locked) |
-| `GET` | `/v1/store/{storeId}/analytics/summary` | Daily store sales & order summary |
-| `POST` | `/v1/store/{storeId}/exceptions` | Add holiday or one-off store calendar exception |
+| `GET` | `/v1/store/{storeId}/hours` | Get weekly store opening hours |
 | `PUT` | `/v1/store/{storeId}/hours` | Replace store opening hours (supports overnight & multi-interval) |
-| `POST` | `/v1/store/{storeId}/inventory/adjust` | Record audited stock adjustment movement |
-| `GET` | `/v1/store/{storeId}/inventory/low-stock` | List low-stock items |
-| `POST` | `/v1/store/{storeId}/items` | Create menu/catalog item |
-| `DELETE` | `/v1/store/{storeId}/items/{itemId}` | Soft-delete catalog item |
-| `PATCH` | `/v1/store/{storeId}/items/{itemId}` | Update catalog item |
-| `POST` | `/v1/store/{storeId}/items/{itemId}/addons` | Add add-on to item |
-| `POST` | `/v1/store/{storeId}/items/{itemId}/variants` | Add variant to item |
-| `GET` | `/v1/store/{storeId}/orders` | Get store order queue |
+| `GET` | `/v1/store/{storeId}/exceptions` | List store calendar exceptions |
+| `POST` | `/v1/store/{storeId}/exceptions` | Add holiday or one-off store calendar exception |
+| `DELETE` | `/v1/store/{storeId}/exceptions/{exceptionId}` | Delete store calendar exception |
+| `GET` | `/v1/store/{storeId}/staff/lookup` | Look up user by `?phone=` for staff invite (owner only) |
+| `GET` | `/v1/store/{storeId}/staff` | List active store staff & permissions |
+| `POST` | `/v1/store/{storeId}/staff` | Grant granular staff permissions by `user_id` or `phone` (owner only) |
+| `PATCH` | `/v1/store/{storeId}/staff/{staffId}` | Update staff permissions or active status (owner only) |
+| `DELETE` | `/v1/store/{storeId}/staff/{staffId}` | Revoke/remove store staff member (owner only) |
+| `GET` | `/v1/store/{storeId}/bank-account` | Get store payout bank account (masked) |
+| `PUT` | `/v1/store/{storeId}/bank-account` | Set/update bank account for a specific store (owner only) |
+| `GET` | `/v1/store/{storeId}/orders` | Get store order queue (includes `accept_expires_at` 5-min countdown) |
 | `POST` | `/v1/store/{storeId}/orders/{orderId}/action` | Accept, reject, start preparing, or mark order ready |
 | `POST` | `/v1/store/{storeId}/orders/{orderId}/items/{orderItemId}/substitute` | Propose grocery item substitution for customer approval |
+| `GET` | `/v1/store/{storeId}/substitutions` | List substitution requests for store orders |
+| `GET` | `/v1/store/{storeId}/items` | List all store items including inactive/out-of-hours items |
+| `POST` | `/v1/store/{storeId}/items` | Create menu/catalog item |
+| `PATCH` | `/v1/store/{storeId}/items/{itemId}` | Update catalog item |
+| `DELETE` | `/v1/store/{storeId}/items/{itemId}` | Soft-delete catalog item |
+| `POST` | `/v1/store/{storeId}/items/{itemId}/variants` | Add variant to item |
+| `PATCH` | `/v1/store/{storeId}/items/{itemId}/variants/{variantId}` | Update item variant |
+| `DELETE` | `/v1/store/{storeId}/items/{itemId}/variants/{variantId}` | Delete item variant |
+| `POST` | `/v1/store/{storeId}/items/{itemId}/addons` | Add add-on to item |
+| `PATCH` | `/v1/store/{storeId}/items/{itemId}/addons/{addonId}` | Update item add-on |
+| `DELETE` | `/v1/store/{storeId}/items/{itemId}/addons/{addonId}` | Delete item add-on |
+| `GET` | `/v1/store/{storeId}/menu-sections` | List store menu sections |
+| `POST` | `/v1/store/{storeId}/menu-sections` | Create store menu section |
+| `PATCH` | `/v1/store/{storeId}/menu-sections/{sectionId}` | Update store menu section |
+| `DELETE` | `/v1/store/{storeId}/menu-sections/{sectionId}` | Delete store menu section |
+| `GET` | `/v1/store/{storeId}/addon-groups` | List store add-on groups |
+| `POST` | `/v1/store/{storeId}/addon-groups` | Create store add-on group |
+| `DELETE` | `/v1/store/{storeId}/addon-groups/{groupId}` | Delete store add-on group |
+| `POST` | `/v1/store/{storeId}/inventory/adjust` | Record audited stock adjustment movement |
+| `GET` | `/v1/store/{storeId}/inventory/low-stock` | List low-stock items |
+| `GET` | `/v1/store/{storeId}/inventory/movements` | List audited stock adjustment movements |
+| `GET` | `/v1/store/{storeId}/analytics/summary` | Daily store sales & order summary |
+| `GET` | `/v1/store/{storeId}/analytics/insights` | Premium insights: peak hours, top items, trends, retention & lost sales |
 | `GET` | `/v1/store/{storeId}/settlements` | Store earnings & payout statements |
-| `POST` | `/v1/store/{storeId}/staff` | Grant granular staff permissions (owner only) |
-| `POST` | `/v1/store/apply` | Submit merchant onboarding application |
+| `GET` | `/v1/store/{storeId}/settlements/{payoutId}` | Single store settlement/payout statement detail |
+| `GET` | `/v1/store/{storeId}/plan` | Get store subscription plan tier & benefits |
+| `POST` | `/v1/store/{storeId}/plan/upgrade` | Upgrade or change store subscription plan tier (owner only) |
 
 ### Rider (14)
 
@@ -494,6 +528,7 @@ Allowed channels (strictly authorized):
 | `POST` | `/v1/notifications/read-all` | Mark all own notifications read |
 | `GET` | `/v1/reviews` | List published reviews for a `store`, `rider`, `provider`, or `item` |
 | `POST` | `/v1/reviews` | Create review (delivered order / completed booking only, once per target) |
+| `POST` | `/v1/reviews/{reviewId}/reply` | Store owner/staff or provider reply to a customer review |
 | `PATCH` | `/v1/reviews/{reviewId}/visibility` | Publish/hide review and recompute aggregate rating |
 | `GET` | `/v1/tickets` | List own tickets (or support queue for support role) |
 | `POST` | `/v1/tickets` | Open support ticket (food_safety/safety auto-escalated) |

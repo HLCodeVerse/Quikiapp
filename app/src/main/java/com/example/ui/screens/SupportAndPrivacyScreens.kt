@@ -907,7 +907,7 @@ private fun PreferenceSwitchRow(
 
 
 /**
- * Minimal, redesigned Live Chat with Quiki AI Support (English & Odia) + Executive handoff.
+ * Professional Live Chat with Quiki AI Support (English & Odia) + Executive handoff.
  */
 @Composable
 fun LiveSupportChatScreen(
@@ -924,7 +924,6 @@ fun LiveSupportChatScreen(
     val context = LocalContext.current
     var draft by remember { mutableStateOf("") }
     var selectedLang by remember(ticket?.id) { mutableStateOf("english") }
-    var langPicked by remember(ticket?.id) { mutableStateOf(false) }
     var selectedOrderId by remember(ticket?.id) { mutableStateOf(ticket?.orderId) }
     var autoSpeak by remember { mutableStateOf(false) }
     var ttsReady by remember { mutableStateOf(false) }
@@ -995,7 +994,6 @@ fun LiveSupportChatScreen(
         val tid = ticket?.id ?: return
         val clean = rawText.trim()
         if (clean.isBlank()) return
-        langPicked = true
         val pickedOrder = recentOrders.firstOrNull { it.id == selectedOrderId }
         val payload = if (pickedOrder != null && ticket.orderId == null && !clean.contains(pickedOrder.orderNo ?: pickedOrder.id.take(8), ignoreCase = true)) {
             "[Order #${pickedOrder.orderNo ?: pickedOrder.id.take(8)} • ${pickedOrder.storeName}] $clean"
@@ -1008,113 +1006,169 @@ fun LiveSupportChatScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF8FAFC))
+            .background(Color(0xFFF3F5F9))
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
     ) {
+        // Executive-grade Top Header
         Surface(
             color = Color.White,
-            shadowElevation = 1.dp,
+            shadowElevation = 2.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = accent.textPrimary)
-                }
-                Surface(
-                    shape = CircleShape,
-                    color = if (isExecutiveMode) Color(0xFFECFDF5) else Color(0xFFEEF2FF),
-                    modifier = Modifier.size(36.dp)
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isExecutiveMode) Icons.Filled.SupportAgent else Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = if (isExecutiveMode) Color(0xFF059669) else Color(0xFF4F46E5),
-                            modifier = Modifier.size(18.dp)
-                        )
+                    IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = accent.textPrimary)
                     }
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(
-                            text = if (isExecutiveMode) "Support Executive" else "Quiki AI",
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = accent.textPrimary,
-                            maxLines = 1
-                        )
-                        if (!isClosed) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isExecutiveMode) Color(0xFF10B981) else Color(0xFF6366F1))
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isExecutiveMode) Color(0xFFD1FAE5) else Color(0xFFE0E7FF),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isExecutiveMode) Icons.Filled.SupportAgent else Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = if (isExecutiveMode) Color(0xFF047857) else Color(0xFF4338CA),
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
-                    Text(
-                        text = when {
-                            isAiTyping -> if (isOdia) "ଲେଖୁଛନ୍ତି..." else "Typing..."
-                            isExecutiveMode -> if (isOdia) "ଲାଇଭ୍ ଏଜେଣ୍ଟ" else "Live Agent"
-                            else -> if (isOdia) "ଓଡ଼ିଆ • ତ୍ୱରିତ ସହାୟତା" else "English • Instant Help"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accent.textMuted,
-                        maxLines = 1
-                    )
-                }
-                Surface(
-                    onClick = {
-                        selectedLang = if (isOdia) "english" else "odia"
-                        langPicked = true
-                    },
-                    shape = RoundedCornerShape(QuickiRadius.pill),
-                    color = Color(0xFFF1F5F9),
-                    border = BorderStroke(1.dp, accent.border)
-                ) {
-                    Text(
-                        text = if (isOdia) "ଓଡ଼ିଆ" else "EN",
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = accent.textPrimary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
-                IconButton(onClick = { autoSpeak = !autoSpeak; if (!autoSpeak) tts.stop() }, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        imageVector = if (autoSpeak) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
-                        contentDescription = "Voice reply",
-                        tint = if (autoSpeak) accent.primary else accent.textMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                if (ticket != null && !isClosed && !isExecutiveMode) {
-                    Surface(
-                        onClick = { onEscalateToExecutive(ticket.id, "Customer requested human executive") },
-                        shape = RoundedCornerShape(QuickiRadius.pill),
-                        color = Color(0xFFECFDF5),
-                        border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.45f))
-                    ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (isExecutiveMode) "Support Executive" else "Quiki AI Support",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                color = accent.textPrimary,
+                                maxLines = 1
+                            )
+                            if (!isClosed) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isExecutiveMode) Color(0xFF10B981) else Color(0xFF4F46E5))
+                                )
+                            }
+                        }
                         Text(
-                            text = "Executive",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color(0xFF047857),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            text = when {
+                                isAiTyping -> if (isOdia) "ଉତ୍ତର ଲେଖୁଛନ୍ତି..." else "Replying..."
+                                isExecutiveMode -> if (isOdia) "ଲାଇଭ୍ ଏଜେଣ୍ଟ ଯୋଡ଼ିହୋଇଛନ୍ତି" else "Live Agent Connected"
+                                else -> if (isOdia) "ଓଡ଼ିଆ • ତ୍ୱରିତ ସହାୟତା" else "English • 24/7 Instant Help"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = accent.textMuted,
+                            maxLines = 1
                         )
                     }
-                } else if (ticket != null) {
-                    TextButton(onClick = { onToggleStatus(ticket.id, if (isClosed) "OPEN" else "CLOSED") }) {
-                        Text(
-                            text = if (isClosed) "Reopen" else "End",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (isClosed) accent.primary else accent.danger
+                    IconButton(onClick = { autoSpeak = !autoSpeak; if (!autoSpeak) tts.stop() }, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            imageVector = if (autoSpeak) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
+                            contentDescription = "Voice reply",
+                            tint = if (autoSpeak) accent.primary else accent.textMuted,
+                            modifier = Modifier.size(19.dp)
                         )
+                    }
+                    if (ticket != null && !isClosed && !isExecutiveMode) {
+                        Surface(
+                            onClick = { onEscalateToExecutive(ticket.id, "Customer requested human executive") },
+                            shape = RoundedCornerShape(QuickiRadius.pill),
+                            color = Color(0xFFECFDF5),
+                            border = BorderStroke(1.dp, Color(0xFF10B981).copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = "Executive",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color(0xFF047857),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                            )
+                        }
+                    } else if (ticket != null) {
+                        TextButton(onClick = { onToggleStatus(ticket.id, if (isClosed) "OPEN" else "CLOSED") }) {
+                            Text(
+                                text = if (isClosed) "Reopen" else "End",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (isClosed) accent.primary else accent.danger
+                            )
+                        }
+                    }
+                }
+                // Pinned Compact Language + Last 2 Orders Context Strip
+                if (!isClosed) {
+                    LazyRow(
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!isExecutiveMode) {
+                            item(key = "lang_en") {
+                                Surface(
+                                    onClick = { selectedLang = "english" },
+                                    shape = RoundedCornerShape(QuickiRadius.pill),
+                                    color = if (!isOdia) accent.primary else Color(0xFFF1F5F9),
+                                    border = if (!isOdia) null else BorderStroke(1.dp, Color(0xFFE2E8F0))
+                                ) {
+                                    Text(
+                                        text = "English",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (!isOdia) Color.White else accent.textPrimary,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                            item(key = "lang_or") {
+                                Surface(
+                                    onClick = { selectedLang = "odia" },
+                                    shape = RoundedCornerShape(QuickiRadius.pill),
+                                    color = if (isOdia) accent.primary else Color(0xFFF1F5F9),
+                                    border = if (isOdia) null else BorderStroke(1.dp, Color(0xFFE2E8F0))
+                                ) {
+                                    Text(
+                                        text = "ଓଡ଼ିଆ",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isOdia) Color.White else accent.textPrimary,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                        items(recentOrders.take(2), key = { it.id }) { ord ->
+                            val picked = selectedOrderId == ord.id
+                            Surface(
+                                onClick = { selectedOrderId = if (picked) null else ord.id },
+                                shape = RoundedCornerShape(QuickiRadius.pill),
+                                color = if (picked) accent.primary.copy(alpha = 0.12f) else Color.White,
+                                border = BorderStroke(1.dp, if (picked) accent.primary else Color(0xFFCBD5E1))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.ReceiptLong,
+                                        contentDescription = null,
+                                        tint = if (picked) accent.primary else accent.textMuted,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "#${ord.orderNo ?: ord.id.take(8)} • ₹${ord.total}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (picked) accent.primary else accent.textPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1128,102 +1182,9 @@ fun LiveSupportChatScreen(
             LazyColumn(
                 state = chatListState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (!langPicked && !isClosed && !isExecutiveMode) {
-                    item(key = "lang_picker") {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = Color.White,
-                            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "Choose language • ଭାଷା ବାଛନ୍ତୁ",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = accent.textPrimary
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    Surface(
-                                        onClick = { selectedLang = "english"; langPicked = true },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (!isOdia) accent.primary else Color(0xFFF1F5F9),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(
-                                            text = "English",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = if (!isOdia) Color.White else accent.textPrimary,
-                                            modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(),
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                        )
-                                    }
-                                    Surface(
-                                        onClick = { selectedLang = "odia"; langPicked = true },
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = if (isOdia) accent.primary else Color(0xFFF1F5F9),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Text(
-                                            text = "ଓଡ଼ିଆ (Odia)",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                            color = if (isOdia) Color.White else accent.textPrimary,
-                                            modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(),
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if (recentOrders.isNotEmpty() && !isClosed) {
-                    item(key = "last_2_orders") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = if (isOdia) "ଆପଣଙ୍କ ଶେଷ ୨ଟି ଅର୍ଡର:" else "Your last 2 orders:",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = accent.textMuted
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                recentOrders.take(2).forEach { ord ->
-                                    val picked = selectedOrderId == ord.id
-                                    Surface(
-                                        onClick = { selectedOrderId = if (picked) null else ord.id },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (picked) accent.primary.copy(alpha = 0.08f) else Color.White,
-                                        border = BorderStroke(1.dp, if (picked) accent.primary else Color(0xFFE2E8F0)),
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            Text(
-                                                text = "#${ord.orderNo ?: ord.id.take(8)}",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                color = if (picked) accent.primary else accent.textPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = "${ord.storeName} • ₹${ord.total}",
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                                                color = accent.textMuted,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
                 items(ticket.messages, key = { it.id }) { msg ->
                     val isMine = msg.senderRole.equals("customer", true) || msg.senderRole.equals("user", true)
                     val isAi = msg.senderRole.equals("ai_assistant", true)
@@ -1235,15 +1196,16 @@ fun LiveSupportChatScreen(
                         Surface(
                             color = if (isMine) accent.primary else Color.White,
                             border = if (isMine) null else BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                            shadowElevation = if (isMine) 1.dp else 0.5.dp,
                             shape = RoundedCornerShape(
-                                topStart = 16.dp,
-                                topEnd = 16.dp,
-                                bottomStart = if (isMine) 16.dp else 4.dp,
-                                bottomEnd = if (isMine) 4.dp else 16.dp
+                                topStart = 18.dp,
+                                topEnd = 18.dp,
+                                bottomStart = if (isMine) 18.dp else 4.dp,
+                                bottomEnd = if (isMine) 4.dp else 18.dp
                             ),
-                            modifier = Modifier.widthIn(max = 290.dp)
+                            modifier = Modifier.widthIn(max = 295.dp)
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                                 if (!isMine) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
@@ -1251,9 +1213,9 @@ fun LiveSupportChatScreen(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
-                                            text = if (isAi) "Quiki AI" else "Executive",
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = if (isAi) Color(0xFF4F46E5) else Color(0xFF059669)
+                                            text = if (isAi) "Quiki AI" else "Support Executive",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = if (isAi) Color(0xFF4338CA) else Color(0xFF047857)
                                         )
                                         Icon(
                                             imageVector = Icons.Filled.VolumeUp,
@@ -1262,14 +1224,14 @@ fun LiveSupportChatScreen(
                                             modifier = Modifier.size(15.dp).clickable { speakText(cleanBody) }
                                         )
                                     }
-                                    Spacer(Modifier.height(3.dp))
+                                    Spacer(Modifier.height(4.dp))
                                 }
                                 Text(
                                     text = cleanBody,
-                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
+                                    style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
                                     color = if (isMine) Color.White else accent.textPrimary
                                 )
-                                Spacer(Modifier.height(3.dp))
+                                Spacer(Modifier.height(4.dp))
                                 Text(
                                     text = formatTimestampShort(msg.createdAt),
                                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
@@ -1290,20 +1252,20 @@ fun LiveSupportChatScreen(
                 val quickReplies = if (isOdia) {
                     listOf(
                         "ମୋ ଅର୍ଡର କେଉଁଠି ଅଛି?",
-                        "ଆଇଟମ୍ ମିସ୍ ଅଛି",
-                        "ରିଫଣ୍ଡ / ୱାଲେଟ୍ ସ୍ଥିତି",
+                        "ଅର୍ଡର ଆଇଟମ୍ ଦେଖାନ୍ତୁ",
+                        "ୱାଲେଟ୍‌ରେ ଟଙ୍କା କେମିତି ଯୋଡ଼ିବି?",
                         "Talk to Executive"
                     )
                 } else {
                     listOf(
                         "Where is my order?",
-                        "Missing or wrong item",
-                        "Refund / Wallet status",
+                        "What items are in my order?",
+                        "How to add money in wallet?",
                         "Talk to Executive"
                     )
                 }
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(quickReplies) { qr ->
@@ -1325,37 +1287,7 @@ fun LiveSupportChatScreen(
                                 text = qr,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                 color = if (isEscalateChip) Color(0xFF047857) else accent.textPrimary,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-
-                val activeOrder = recentOrders.firstOrNull { it.id == selectedOrderId }
-                if (activeOrder != null) {
-                    Surface(
-                        color = accent.primary.copy(alpha = 0.08f),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 3.dp),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Order #${activeOrder.orderNo ?: activeOrder.id.take(8)} • ${activeOrder.storeName}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = accent.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "Clear",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = accent.textMuted,
-                                modifier = Modifier.clickable { selectedOrderId = null }.padding(start = 8.dp)
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                             )
                         }
                     }
@@ -1363,51 +1295,69 @@ fun LiveSupportChatScreen(
 
                 Surface(
                     color = Color.White,
-                    shadowElevation = 4.dp,
+                    shadowElevation = 6.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        IconButton(
-                            onClick = {
-                                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (isOdia) "or-IN" else "en-IN")
-                                    putExtra(RecognizerIntent.EXTRA_PROMPT, if (isOdia) "ଓଡ଼ିଆରେ କୁହନ୍ତୁ" else "Speak your question")
-                                }
-                                runCatching { voiceLauncher.launch(intent) }
-                            },
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Icon(Icons.Filled.Mic, contentDescription = "Voice input", tint = accent.primary)
-                        }
-                        OutlinedTextField(
-                            value = draft,
-                            onValueChange = { draft = it },
-                            placeholder = {
-                                Text(
-                                    when {
-                                        isExecutiveMode -> "Message executive..."
-                                        isOdia -> "ଓଡ଼ିଆରେ ଲେଖନ୍ତୁ କିମ୍ବା ମାଇକ୍ ଦବାନ୍ତୁ..."
-                                        else -> "Type or speak..."
-                                    }
-                                )
-                            },
-                            singleLine = true,
+                        Surface(
+                            color = Color(0xFFF1F5F9),
                             shape = RoundedCornerShape(24.dp),
                             modifier = Modifier.weight(1f)
-                        )
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (isOdia) "or-IN" else "en-IN")
+                                            putExtra(RecognizerIntent.EXTRA_PROMPT, if (isOdia) "ଓଡ଼ିଆରେ କୁହନ୍ତୁ" else "Speak your question")
+                                        }
+                                        runCatching { voiceLauncher.launch(intent) }
+                                    },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    Icon(Icons.Filled.Mic, contentDescription = "Voice input", tint = accent.primary)
+                                }
+                                androidx.compose.material3.TextField(
+                                    value = draft,
+                                    onValueChange = { draft = it },
+                                    placeholder = {
+                                        Text(
+                                            text = when {
+                                                isExecutiveMode -> "Message executive..."
+                                                isOdia -> "ଓଡ଼ିଆରେ ଲେଖନ୍ତୁ..."
+                                                else -> "Ask Quiki AI..."
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = accent.textMuted
+                                        )
+                                    },
+                                    singleLine = true,
+                                    colors = androidx.compose.material3.TextFieldDefaults.colors(
+                                        focusedContainerColor = Color.Transparent,
+                                        unfocusedContainerColor = Color.Transparent,
+                                        focusedIndicatorColor = Color.Transparent,
+                                        unfocusedIndicatorColor = Color.Transparent
+                                    ),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                         Button(
                             onClick = { sendWithContext(draft, clearDraft = true) },
                             enabled = draft.isNotBlank() && !isAiTyping,
                             shape = CircleShape,
                             contentPadding = PaddingValues(0.dp),
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(46.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
                         }
@@ -1443,7 +1393,7 @@ private fun TypingDotsBubble(isExecutive: Boolean) {
     Surface(
         color = Color.White,
         border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 4.dp, bottomEnd = 16.dp)
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 4.dp, bottomEnd = 18.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -1453,7 +1403,7 @@ private fun TypingDotsBubble(isExecutive: Boolean) {
             Text(
                 text = if (isExecutive) "Executive" else "Quiki AI",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                color = if (isExecutive) Color(0xFF059669) else Color(0xFF4F46E5)
+                color = if (isExecutive) Color(0xFF047857) else Color(0xFF4338CA)
             )
             repeat(3) { idx ->
                 val active = (phase.toInt() % 3) == idx
@@ -1461,7 +1411,7 @@ private fun TypingDotsBubble(isExecutive: Boolean) {
                     modifier = Modifier
                         .size(if (active) 7.dp else 5.dp)
                         .clip(CircleShape)
-                        .background((if (isExecutive) Color(0xFF059669) else Color(0xFF4F46E5)).copy(alpha = if (active) 1f else 0.35f))
+                        .background((if (isExecutive) Color(0xFF047857) else Color(0xFF4338CA)).copy(alpha = if (active) 1f else 0.35f))
                 )
             }
         }

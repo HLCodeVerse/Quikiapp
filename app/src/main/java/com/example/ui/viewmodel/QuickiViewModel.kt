@@ -1410,7 +1410,7 @@ class QuickiViewModel(
             try {
                 repository.postTicketMessage(ticketId, message, language)
                     .onSuccess {
-                        loadTicketDetail(ticketId)
+                        repository.getTicketDetail(ticketId).onSuccess { _selectedTicketDetail.value = it }
                         onSent()
                     }
                     .onFailure { emitError(friendlyError(it, "Could not send message.")) }
