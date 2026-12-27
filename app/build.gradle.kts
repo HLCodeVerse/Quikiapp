@@ -21,9 +21,9 @@ android {
 
     applicationId = "com.aistudio.quicki.mkrvqp"
     minSdk = 24
-    targetSdk = 37
-    versionCode = propVersionCode ?: 1
-    versionName = propVersionName ?: "1.0"
+    targetSdk = 35
+    versionCode = propVersionCode ?: 2
+    versionName = propVersionName ?: "1.0.1"
     buildConfigField("String", "GITHUB_REPO", "\"$propGithubRepo\"")
     buildConfigField("String", "API_BASE_URL", "\"https://qback-ft4k.onrender.com\"")
 
@@ -34,17 +34,22 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      storeFile = file("${rootDir}/debug.keystore")
+      storePassword = "android"
+      keyAlias = "androiddebugkey"
+      keyPassword = "android"
+      enableV1Signing = true
+      enableV2Signing = true
+      enableV3Signing = true
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
       storePassword = "android"
       keyAlias = "androiddebugkey"
       keyPassword = "android"
+      enableV1Signing = true
+      enableV2Signing = true
+      enableV3Signing = true
     }
   }
 
