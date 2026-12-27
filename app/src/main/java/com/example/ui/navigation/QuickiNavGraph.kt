@@ -1961,7 +1961,9 @@ private fun AuthenticatedQuickiApp(
                             },
                             onRefresh = { vm.refreshSupportAndPrivacy() },
                             onCreateTicket = { cat, subject, desc, oid, bid, onCreated ->
-                                vm.createSupportTicket(cat, subject, desc, oid, bid) { onCreated() }
+                                vm.createSupportTicket(cat, subject, desc, oid, bid) { ticket -> 
+                                    onCreated(ticket.id) 
+                                }
                             },
                             onOpenTicket = { tid ->
                                 vm.loadTicketDetail(tid)

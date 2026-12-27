@@ -118,7 +118,7 @@ fun HelpAndSupportScreen(
     selectedTicket: SupportTicket?,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
-    onCreateTicket: (category: String, subject: String, description: String, orderId: String?, bookingId: String?, onCreated: () -> Unit) -> Unit,
+    onCreateTicket: (category: String, subject: String, description: String, orderId: String?, bookingId: String?, onCreated: (String) -> Unit) -> Unit,
     onOpenTicket: (String) -> Unit,
     onCloseTicketSheet: () -> Unit,
     onSendTicketMessage: (ticketId: String, message: String, onSent: () -> Unit) -> Unit,
@@ -523,8 +523,9 @@ fun HelpAndSupportScreen(
                     onClick = {
                         val orderId = if (category in setOf("order", "delivery", "food_safety") && refId.isNotBlank()) refId else null
                         val bookingId = if (category == "booking" && refId.isNotBlank()) refId else null
-                        onCreateTicket(category, subject.trim(), description.trim(), orderId, bookingId) {
+                        onCreateTicket(category, subject.trim(), description.trim(), orderId, bookingId) { newTicketId ->
                             showCreateDialog = false
+                            onOpenTicket(newTicketId)
                         }
                     },
                     enabled = subject.trim().length >= 3 && description.trim().length >= 5,
