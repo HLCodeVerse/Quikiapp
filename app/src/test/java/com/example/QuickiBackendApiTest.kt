@@ -226,6 +226,10 @@ class QuickiBackendApiTest {
         val slotErr = QuickiApiException(409, "SLOT_TAKEN", "Locked")
         assertTrue(slotErr.toUserFriendlyMessage().contains("slot", ignoreCase = true))
 
+        assertTrue(QuickiApiException(408, "HTTP_408", "Timeout").toUserFriendlyMessage().contains("too long", ignoreCase = true))
+        assertTrue(QuickiApiException(429, "HTTP_429", "Limited").toUserFriendlyMessage().contains("wait", ignoreCase = true))
+        assertTrue(QuickiApiException(503, "HTTP_503", "Unavailable").toUserFriendlyMessage().contains("temporarily unavailable", ignoreCase = true))
+
         assertNotNull(ApiJsonMapper.parseTimestamp("2026-12-25T08:15:30.123Z"))
     }
 

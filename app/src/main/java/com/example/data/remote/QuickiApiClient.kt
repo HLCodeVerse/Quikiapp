@@ -74,9 +74,10 @@ class QuickiApiClient(
     private var lastWarmupMs: Long = 0L
 
     val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(60, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .writeTimeout(45, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(35, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .callTimeout(45, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .apply {
             if (BuildConfig.DEBUG) {
@@ -1679,7 +1680,8 @@ class QuickiApiClient(
         requireAuth: Boolean = true,
         idempotencyKey: String? = null,
         retryOn401: Boolean = true,
-        retryOnTransient: Boolean = true
+        retryOnTransient: Boolean = true,
+        transientAttempt: Int = 0
     ): Any? = withContext(Dispatchers.IO) {
         val session = prefs.getAuthSessionSnapshot()
         val urlBuilder = "$baseUrl$path".toHttpUrl().newBuilder()
@@ -1707,7 +1709,7 @@ class QuickiApiClient(
             "DELETE" -> if (reqBody != null) reqBuilder.delete(reqBody) else reqBuilder.delete()
         }
 
-        val canRetryColdStart = retryOnTransient && (
+        val canRetryTransientRequest = retryOnTransient && transientAttempt < 2 && (
             upperMethod == "GET" ||
                 path == "/v1/auth/otp/send" ||
                 path == "/v1/auth/otp/verify" ||
@@ -1717,10 +1719,10 @@ class QuickiApiClient(
         val response = try {
             okHttpClient.newCall(reqBuilder.build()).execute()
         } catch (ioe: IOException) {
-            if (canRetryColdStart && (ioe is SocketTimeoutException || ioe is ConnectException)) {
+            if (canRetryTransientRequest && (ioe is SocketTimeoutException || ioe is ConnectException || ioe is UnknownHostException)) {
                 _serverWaking.value = true
                 try {
-                    delay(1_500L)
+                    delay(700L * (transientAttempt + 1))
                     return@withContext requestAny(
                         method = method,
                         path = path,
@@ -1729,7 +1731,8 @@ class QuickiApiClient(
                         requireAuth = requireAuth,
                         idempotencyKey = idempotencyKey,
                         retryOn401 = retryOn401,
-                        retryOnTransient = false
+                        retryOnTransient = retryOnTransient,
+                        transientAttempt = transientAttempt + 1
                     )
                 } finally {
                     _serverWaking.value = false
@@ -1739,17 +1742,17 @@ class QuickiApiClient(
                 is SocketTimeoutException -> throw QuickiApiException(
                     httpStatus = 0,
                     code = "TIMEOUT",
-                    message = "Server timed out while waking up. Please try again in a moment."
+                    message = "Quiki took too long to respond. Please retry in a moment."
                 )
                 is UnknownHostException -> throw QuickiApiException(
                     httpStatus = 0,
-                    code = "NO_INTERNET",
-                    message = "No internet connection. Check Wi-Fi or mobile data and retry."
+                    code = "NETWORK_ERROR",
+                    message = "Couldn't reach Quiki. Check your connection or try again shortly."
                 )
                 else -> throw QuickiApiException(
                     httpStatus = 0,
                     code = "NETWORK_ERROR",
-                    message = "Unable to reach Quiki server. Check internet connection and retry."
+                    message = "Connection to Quiki was interrupted. Please try again."
                 )
             }
         }
@@ -1757,10 +1760,15 @@ class QuickiApiClient(
         val rawBody = response.use { it.body?.string().orEmpty() }
         val status = response.code
 
-        if (canRetryColdStart && status in setOf(502, 503, 504)) {
+        if (canRetryTransientRequest && status in setOf(408, 425, 429, 500, 502, 503, 504, 522, 524, 529)) {
             _serverWaking.value = true
             try {
-                delay(1_500L)
+                val retryAfterMs = response.header("Retry-After")
+                    ?.toLongOrNull()
+                    ?.times(1_000L)
+                    ?.coerceIn(500L, 3_000L)
+                response.close()
+                delay(retryAfterMs ?: (700L * (transientAttempt + 1)))
                 return@withContext requestAny(
                     method = method,
                     path = path,
@@ -1769,7 +1777,8 @@ class QuickiApiClient(
                     requireAuth = requireAuth,
                     idempotencyKey = idempotencyKey,
                     retryOn401 = retryOn401,
-                    retryOnTransient = false
+                    retryOnTransient = retryOnTransient,
+                    transientAttempt = transientAttempt + 1
                 )
             } finally {
                 _serverWaking.value = false
@@ -1787,7 +1796,8 @@ class QuickiApiClient(
                         requireAuth = requireAuth,
                         idempotencyKey = idempotencyKey,
                         retryOn401 = false,
-                        retryOnTransient = retryOnTransient
+                        retryOnTransient = retryOnTransient,
+                        transientAttempt = transientAttempt
                     )
                 }
                 RefreshResult.TRANSIENT_FAILURE -> {
@@ -1809,16 +1819,24 @@ class QuickiApiClient(
         }
 
         val envelope = runCatching { JSONObject(rawBody) }.getOrNull()
-        val errorObj = envelope?.optJSONObject("error")
+        val rawError = envelope?.opt("error")
+        val errorObj = rawError as? JSONObject
         val requestId = envelope?.optStringOrNull("request_id")
 
-        if (status !in 200..299 || errorObj != null) {
-            val code = errorObj?.optStringOrNull("code") ?: "HTTP_$status"
-            val baseMsg = errorObj?.optStringOrNull("message") ?: when (status) {
-                502, 503, 504 -> "Server is starting up or temporarily busy. Please try again."
-                else -> "Request failed ($status)"
-            }
-            val detailsMsg = formatErrorDetails(errorObj?.optJSONObject("details"))
+        if (status !in 200..299 || rawError != null && rawError != JSONObject.NULL) {
+            val code = errorObj?.optStringOrNull("code", "error_code", "errorCode")
+                ?: envelope?.optStringOrNull("code", "error_code")
+                ?: "HTTP_$status"
+            val baseMsg = errorObj?.optStringOrNull("message", "error", "title")
+                ?: (rawError as? String)?.takeIf { it.isNotBlank() }
+                ?: envelope?.optStringOrNull("message", "error_description", "errorDescription")
+                ?: when (status) {
+                    408 -> "The server took too long to respond. Please retry."
+                    429 -> "Too many requests. Please wait a moment and retry."
+                    in 500..599 -> "Quiki is temporarily unavailable. Please try again shortly."
+                    else -> "The request could not be completed (HTTP $status). Please review and retry."
+                }
+            val detailsMsg = formatErrorDetails(errorObj?.opt("details") ?: envelope?.opt("details"))
             val fullMsg = if (!detailsMsg.isNullOrBlank()) "$baseMsg ($detailsMsg)" else baseMsg
             throw QuickiApiException(status, code, fullMsg, requestId)
         }
@@ -1918,16 +1936,18 @@ class QuickiApiClient(
             }
         }
 
-    private fun formatErrorDetails(details: JSONObject?): String? {
-        if (details == null) return null
+    private fun formatErrorDetails(details: Any?): String? {
+        if (details == null || details == JSONObject.NULL) return null
         val parts = mutableListOf<String>()
-        val formErrors = details.optJSONArray("formErrors")
+        val obj = details as? JSONObject
+        val arr = details as? JSONArray
+        val formErrors = obj?.optJSONArray("formErrors")
         if (formErrors != null) {
             for (i in 0 until formErrors.length()) {
                 formErrors.optString(i).takeIf { it.isNotBlank() }?.let { parts.add(it) }
             }
         }
-        val fieldErrors = details.optJSONObject("fieldErrors")
+        val fieldErrors = obj?.optJSONObject("fieldErrors")
         if (fieldErrors != null) {
             val keys = fieldErrors.keys()
             while (keys.hasNext()) {
@@ -1936,10 +1956,22 @@ class QuickiApiClient(
                 val firstErr = arr?.optString(0)?.takeIf { it.isNotBlank() }
                 if (firstErr != null) {
                     parts.add("$field: $firstErr")
+                } else {
+                    fieldErrors.optString(field).takeIf { it.isNotBlank() }?.let { parts.add("$field: $it") }
                 }
             }
         }
-        return parts.takeIf { it.isNotEmpty() }?.joinToString(", ")
+        if (arr != null) {
+            for (index in 0 until arr.length()) {
+                val issue = arr.optJSONObject(index)
+                val issueText = issue?.optStringOrNull("message", "msg", "error")
+                    ?: arr.optString(index).takeIf { it.isNotBlank() }
+                issueText?.let(parts::add)
+            }
+        } else if (obj == null) {
+            details.toString().takeIf { it.isNotBlank() }?.let(parts::add)
+        }
+        return parts.takeIf { it.isNotEmpty() }?.distinct()?.joinToString(", ")?.take(400)
     }
 
     private inline fun <T> JSONArray.mapObjectsWithIndex(transform: (JSONObject, Int) -> T): List<T> =
