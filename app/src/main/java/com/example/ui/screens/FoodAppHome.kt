@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -54,13 +56,17 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -230,7 +236,30 @@ fun FoodAppHome(
         cart.items.groupBy { it.itemId }.mapValues { (_, list) -> list.sumOf { it.quantity } }
     }
 
+    val listState = rememberLazyListState()
+    var revealedStage by remember { mutableIntStateOf(0) }
+    var nearbyLimit by remember { mutableIntStateOf(6) }
+
+    LaunchedEffect(listState, filteredKitchens.size) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            lastVisible to info.totalItemsCount
+        }.collect { (lastVisible, total) ->
+            if (total > 0 && lastVisible >= (total - 2).coerceAtLeast(0)) {
+                if (revealedStage == 0) {
+                    revealedStage = 1
+                } else if (revealedStage == 1 && nearbyLimit < filteredKitchens.size) {
+                    nearbyLimit = (nearbyLimit + 6).coerceAtMost(filteredKitchens.size)
+                } else if (revealedStage < 2) {
+                    revealedStage = 2
+                }
+            }
+        }
+    }
+
     LazyColumn(
+        state = listState,
         modifier = Modifier
             .fillMaxSize()
             .background(Color.White),
@@ -534,7 +563,7 @@ fun FoodAppHome(
         }
 
         // 9. "All Restaurants" — crisp Reference 2 card list on soft neutral band
-        if (foodStores.isNotEmpty()) {
+        if (foodStores.isNotEmpty() && revealedStage >= 1) {
             item(key = "header_nearby_kitchens", contentType = "section_header") {
                 Column(
                     modifier = Modifier
@@ -627,13 +656,14 @@ fun FoodAppHome(
                     }
                 }
             } else {
-                items(filteredKitchens, key = { "nearby_${it.id}" }, contentType = { "kitchen_row" }) { store ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color(0xFFF7F8FA))
-                    ) {
-                        NearbyKitchenCard(
+                items(filteredKitchens.take(nearbyLimit), key = { "nearby_${it.id}" }, contentType = { "kitchen_row" }) { store ->
+                    ScrollRevealSlideUp(key = "nearby_${store.id}") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFFF7F8FA))
+                        ) {
+                            NearbyKitchenCard(
                             store = store,
                             isFavorite = store.id in favStores,
                             onToggleFavorite = { onToggleFavoriteStore(store.id) },
@@ -643,13 +673,14 @@ fun FoodAppHome(
                                 vertical = 6.dp
                             )
                         )
+                        }
                     }
                 }
             }
         }
 
         // 7. "Fast Delivery" on warm golden-cream tint
-        if (fastestStores.isNotEmpty()) {
+        if (revealedStage >= 2 && fastestStores.isNotEmpty()) {
             item(key = "section_fast_delivery", contentType = "fast_delivery") {
                 Column(
                     modifier = Modifier
@@ -677,7 +708,7 @@ fun FoodAppHome(
         }
 
         // 5. "Your Favourites" on warm rose blush tint
-        if (favoriteFoodStores.isNotEmpty()) {
+        if (revealedStage >= 2 && favoriteFoodStores.isNotEmpty()) {
             item(key = "section_saved_kitchens", contentType = "saved_kitchens") {
                 Column(
                     modifier = Modifier
@@ -708,7 +739,7 @@ fun FoodAppHome(
         }
 
         // 6. "Order Again" on subtle lavender mist
-        if (recentOrderedStores.isNotEmpty()) {
+        if (revealedStage >= 2 && recentOrderedStores.isNotEmpty()) {
             item(key = "section_order_again", contentType = "order_again") {
                 Column(
                     modifier = Modifier
@@ -734,7 +765,7 @@ fun FoodAppHome(
         }
 
         // 8. "Vegetarian" dishes on fresh mint tint
-        if (vegFavorites.isNotEmpty()) {
+        if (revealedStage >= 2 && vegFavorites.isNotEmpty()) {
             item(key = "section_veg_favorites", contentType = "dish_carousel") {
                 Column(
                     modifier = Modifier
@@ -774,10 +805,48 @@ fun FoodAppHome(
         }
 
 
+        if (revealedStage < 2 || nearbyLimit < filteredKitchens.size) {
+            item(key = "home_scroll_loader", contentType = "scroll_loader") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = QuickiSpacing.screenHorizontal, vertical = 12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    ShimmerBox(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(64.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                    )
+                }
+            }
+        }
     }
 }
 
-
+@Composable
+private fun ScrollRevealSlideUp(
+    key: Any?,
+    content: @Composable () -> Unit,
+) {
+    val progress = remember(key) { Animatable(0f) }
+    LaunchedEffect(key) {
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing)
+        )
+    }
+    Box(
+        modifier = Modifier.graphicsLayer {
+            val p = progress.value
+            alpha = p
+            translationY = (1f - p) * 28f
+        }
+    ) {
+        content()
+    }
+}
 
 @Composable
 private fun ScreenshotCategoryStripTile(

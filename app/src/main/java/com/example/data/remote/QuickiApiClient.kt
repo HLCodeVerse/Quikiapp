@@ -1555,27 +1555,54 @@ class QuickiApiClient(
     // ---------- Notifications ----------
 
     suspend fun getNotifications(): List<AppNotification> {
-        return getPages("/v1/notifications", "notifications", "items").mapObjects(ApiJsonMapper::parseNotification)
+        return getPages(
+            "/v1/notifications",
+            "notifications",
+            "items",
+            extraQuery = mapOf("audience" to "customer"),
+        ).mapObjects(ApiJsonMapper::parseNotification)
     }
 
     suspend fun markNotificationRead(notificationId: String) {
-        requestAny("POST", "/v1/notifications/$notificationId/read", body = JSONObject(), requireAuth = true)
+        requestAny(
+            "POST",
+            "/v1/notifications/$notificationId/read",
+            query = mapOf("audience" to "customer"),
+            body = JSONObject(),
+            requireAuth = true,
+        )
     }
 
     suspend fun deleteNotification(notificationId: String) {
-        requestAny("DELETE", "/v1/notifications/$notificationId", requireAuth = true)
+        requestAny(
+            "DELETE",
+            "/v1/notifications/$notificationId",
+            query = mapOf("audience" to "customer"),
+            requireAuth = true,
+        )
     }
 
     suspend fun markAllNotificationsRead() {
-        requestAny("POST", "/v1/notifications/read-all", body = JSONObject(), requireAuth = true)
+        requestAny(
+            "POST",
+            "/v1/notifications/read-all",
+            query = mapOf("audience" to "customer"),
+            body = JSONObject(),
+            requireAuth = true,
+        )
     }
 
-    private suspend fun getPages(path: String, vararg keys: String): JSONArray {
+    private suspend fun getPages(
+        path: String,
+        vararg keys: String,
+        extraQuery: Map<String, String> = emptyMap(),
+    ): JSONArray {
         val result = JSONArray()
         val seen = mutableSetOf<String>()
         var cursor: String? = null
         do {
             val query = buildMap {
+                putAll(extraQuery)
                 put("limit", "50")
                 cursor?.let { put("cursor", it) }
             }

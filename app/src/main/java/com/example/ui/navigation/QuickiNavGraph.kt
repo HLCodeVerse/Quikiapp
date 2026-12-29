@@ -610,7 +610,7 @@ private fun AuthenticatedQuickiApp(
         }
     }
 
-    var askedNotificationOnce by remember { mutableStateOf(false) }
+    var askedNotificationForUserId by remember { mutableStateOf<String?>(null) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -618,14 +618,15 @@ private fun AuthenticatedQuickiApp(
             QuickiNotificationHelper.subscribeToUpdatesTopic()
         }
     }
-    LaunchedEffect(profile != null) {
+    LaunchedEffect(profile?.id) {
+        val uid = profile?.id
         if (
-            !askedNotificationOnce &&
-            profile != null &&
+            uid != null &&
+            askedNotificationForUserId != uid &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !QuickiNotificationHelper.hasNotificationPermission(context)
         ) {
-            askedNotificationOnce = true
+            askedNotificationForUserId = uid
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }

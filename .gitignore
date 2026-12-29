@@ -14,6 +14,5 @@ debug.keystore
 *.keystore
 *.jks
 my-upload-key.jks
-app/google-services.json
 .android-preview/
 *-debug.log
