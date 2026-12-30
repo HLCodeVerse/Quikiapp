@@ -428,6 +428,8 @@ fun MobileOtpSignInScreen(
                     errorMessage = when {
                         apiMsg.contains("already used", ignoreCase = true) -> "Code already used. Please request a new code."
                         apiMsg.contains("expired", ignoreCase = true) -> "Code expired. Please request a new code."
+                        apiMsg.contains("not found", ignoreCase = true) -> "OTP session expired. Please request a new code."
+                        apiMsg.isNotBlank() -> apiMsg
                         else -> "Incorrect code. Try again."
                     }
                     shakeTrigger += 1
